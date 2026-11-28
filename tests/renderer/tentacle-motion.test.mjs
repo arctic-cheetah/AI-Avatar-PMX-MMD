@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import {
-  TENTACLE_ACTIONS, TENTACLE_HEIGHT_KEY, TENTACLE_REACTIONS, TENTACLE_SIZE_KEY, TENTACLE_WAVE, TENTACLE_WAVE_KEY, TentacleWave,
+  TENTACLE_ACTIONS, TENTACLE_CURL, TENTACLE_HEIGHT_KEY, TENTACLE_REACTIONS, TENTACLE_SIZE_KEY, TENTACLE_WAVE, TENTACLE_WAVE_KEY, TentacleWave,
   bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks, tentacleHeight, tentacleSize, waveAngles,
 } from "../../renderer/tentacle-motion.js";
 
@@ -581,7 +581,7 @@ test("switching the toggle off eases a reaction out and ignores new moods", () =
 // Playing tentacle actions from the Animation actions buttons (#164, #182).
 
 test("each tentacle action has a button label and a length", () => {
-  assert.deepEqual(Object.keys(TENTACLE_ACTIONS).sort(), ["droop", "perk", "sway", "wave"]);
+  assert.deepEqual(Object.keys(TENTACLE_ACTIONS).sort(), ["curl", "droop", "perk", "sway", "wave"]);
   for (const [name, action] of Object.entries(TENTACLE_ACTIONS)) {
     assert.match(action.label, /^Tentacle /, name);
     assert.ok(action.duration > 0, name);
@@ -644,6 +644,65 @@ test("a played action still respects the toggle and composure", () => {
   const composed = new TentacleWave();
   composed.play("perk");
   assert.ok(trace(composed, "active", 2, { composed: true }).every(([, lift]) => lift === 0));
+});
+
+// #282: the tail tips curl like a question mark, for "hmm?".
+
+/** Each link's extra pitch over its share of the rest arc. */
+const bendsOf = (wave) => Array.from({ length: LINKS }, (_, i) => wave.angles(0.7, i + 1, LINKS).pitch - REST);
+
+test("tentacle curl hooks the tips like a question mark, then eases back to exactly rest", () => {
+  const wave = new TentacleWave();
+  wave.play("curl");
+  assert.equal(wave.playing, "curl");
+  run(wave, "active", 1);
+  const bends = bendsOf(wave);
+  assert.ok(bends.every((bend, i) => i === 0 || bend > bends[i - 1]), "bends more toward the tip");
+  assert.ok(bends.at(-1) > 4 * bends[Math.floor(LINKS / 4)], "mostly at the tip");
+  const total = bends.reduce((a, b) => a + b, 0);
+  const { arc } = TENTACLE_CURL;
+  assert.ok(arc > 0.5 && Math.abs(total - arc) < 0.05 * arc, `curls by its arc: ${total}`);
+  assert.equal(wave.angles(0.7, 9, LINKS).yaw, 0, "no side-to-side without the wave");
+  run(wave, "active", TENTACLE_ACTIONS.curl.duration + 3);
+  assert.equal(wave.playing, null);
+  assert.ok(bendsOf(wave).every((bend) => Math.abs(bend) < 1e-12), "exactly back at rest");
+});
+
+test("tentacle curl eases in and out without a jump, and stopping it eases back", () => {
+  const wave = new TentacleWave();
+  wave.play("curl");
+  let previous = bendsOf(wave).at(-1);
+  const step = () => {
+    wave.update(1 / 60, "active");
+    const tip = bendsOf(wave).at(-1);
+    assert.ok(Math.abs(tip - previous) < 0.02, `tip jumped by ${tip - previous}`);
+    previous = tip;
+  };
+  for (let i = 0; i < 40; i += 1) step();
+  wave.stop();
+  assert.equal(wave.playing, null);
+  assert.ok(previous > 0.05, "was curling");
+  for (let i = 0; i < 4 * 60; i += 1) step();
+  assert.ok(Math.abs(previous) < 1e-12, "settled");
+});
+
+test("tentacle curl adds to the speaking sway, and respects the toggle and composure", () => {
+  const speaking = new TentacleWave();
+  speaking.play("curl");
+  for (let i = 0; i < 60; i += 1) speaking.update(1 / 60, "active", { speaking: true });
+  assert.ok(speaking.gain > 0.2, "still swaying");
+  const still = new TentacleWave();
+  for (let i = 0; i < 60; i += 1) still.update(1 / 60, "active", { speaking: true });
+  const curled = Array.from({ length: LINKS }, (_, i) => speaking.angles(0.7, i + 1, LINKS).pitch - still.angles(0.7, i + 1, LINKS).pitch);
+  assert.ok(curled.at(-1) > 0.05, "the tip curls on top of the sway");
+  const off = new TentacleWave({ enabled: false });
+  off.play("curl");
+  run(off, "active", 1);
+  assert.ok(bendsOf(off).every((bend) => Math.abs(bend) < 1e-12), "toggle off: no curl");
+  const composed = new TentacleWave();
+  composed.play("curl");
+  trace(composed, "active", 1, { composed: true });
+  assert.ok(bendsOf(composed).every((bend) => Math.abs(bend) < 1e-12), "composed: no curl");
 });
 
 const PMX = new URL("../../yidhari-mmd/伊德海莉.pmx", import.meta.url);

@@ -64,7 +64,7 @@ import { installCollapsiblePanel } from "./collapsible-panel.js";
 import { FrameLoop, PopOut, popupWindow } from "./pop-out.js";
 import { IDLE_STATE_LABELS, IdleController, bindIdleSettings, idleBlocked } from "./idle-behaviour.js";
 import {
-  ACTION_LABELS, ARM_CHANNELS, FACE_MORPHS, IDLE_MOTION, IdleMotion, bindActionSettings, bindArmDriftSetting, manualPlayBlocked,
+  ACTION_LABELS, ARM_CHANNELS, FACE_MORPHS, IDLE_ACTION_LABELS, IDLE_MOTION, IdleMotion, bindActionSettings, bindArmDriftSetting, manualPlayBlocked,
 } from "./idle-motion.js";
 import { fetchTurn, turnFile } from "./turn-replay.js";
 import { createAmmoLoader } from "./ammo-loader.js";
@@ -329,7 +329,8 @@ function actionCheckboxes(labels, container, prefix) {
   }
   return boxes;
 }
-bindActionSettings(idleMotion, actionCheckboxes(ACTION_LABELS, "#actions", "action"));
+// Only what idle and sleep may pick gets a tick; the speech gestures (#282) only have buttons.
+bindActionSettings(idleMotion, actionCheckboxes(IDLE_ACTION_LABELS, "#actions", "action"));
 // Arm drift (#193) is always on while idle, not a picked action, so it has its own tick and key.
 bindArmDriftSetting(idleMotion, actionCheckboxes({ "arm-drift": "Arm drift" }, "#actions", "idle")["arm-drift"]);
 
@@ -549,17 +550,18 @@ function refreshActionPlay() {
  * the shoulders have no other writer, so they keep their own rest.
  */
 const IDLE_BONES = Object.freeze([
-  { name: "上半身", pitch: [["back", -1]], roll: [["lean", 1]] },
+  // `forward` bows and leans her toward the viewer (#282); `turn` shakes the head, split like the pitch.
+  { name: "上半身", pitch: [["back", -1], ["forward", 1]], roll: [["lean", 1]] },
   { name: "上半身2", pitch: [["chest", -1]], roll: [["shiverWave", 1]] },
-  { name: "首", pitch: [["headPitch", -0.4]] },
-  { name: "頭", pitch: [["headPitch", -0.6], ["bobPitch", 1]], roll: [["tilt", 1], ["bobRoll", 1]] },
+  { name: "首", pitch: [["headPitch", -0.4]], yaw: [["turn", 0.4]] },
+  { name: "頭", pitch: [["headPitch", -0.6], ["bobPitch", 1]], yaw: [["turn", 0.6]], roll: [["tilt", 1], ["bobRoll", 1]] },
   // Her left shoulder is on the right of the screen (#149 shrugs are named by screen side).
   // The signs lift the shoulder tip; 腕 turns back so the arm keeps hanging (#236).
   ...Object.entries(SHOULDER_LIFT).map(([name, { channel, sign }]) => ({
     name, roll: [["shoulders", sign], [channel, sign], ["shiverWave", -0.8 * Math.sign(sign)]], own: true,
   })),
 ]);
-/** @type {{ bone: THREE.Bone, rest: THREE.Quaternion | null, delta: THREE.Quaternion, pitch?: [string, number][], roll?: [string, number][] }[]} */
+/** @type {{ bone: THREE.Bone, rest: THREE.Quaternion | null, delta: THREE.Quaternion, pitch?: [string, number][], yaw?: [string, number][], roll?: [string, number][] }[]} */
 let idleBones = [];
 /** Each shoulder with its arm, to turn the arm back by the shoulder's lift (#236). */
 let shoulderArms = [];
@@ -709,9 +711,9 @@ function setupSway(object) {
  */
 function setupIdleMotion(object) {
   idleBones = [];
-  for (const { name, pitch, roll, own } of IDLE_BONES) {
+  for (const { name, pitch, yaw, roll, own } of IDLE_BONES) {
     const bone = object.skeleton?.getBoneByName(name);
-    if (bone) idleBones.push({ bone, rest: own ? bone.quaternion.clone() : null, delta: new THREE.Quaternion(), pitch, roll });
+    if (bone) idleBones.push({ bone, rest: own ? bone.quaternion.clone() : null, delta: new THREE.Quaternion(), pitch, yaw, roll });
   }
   shoulderArms = [];
   for (const entry of idleBones) {
@@ -802,15 +804,16 @@ function applyYawn() {
  */
 function applyIdleMotion() {
   const sum = (parts = []) => parts.reduce((total, [key, sign]) => total + (idlePose[key] ?? 0) * sign, 0);
-  for (const { bone, rest, delta, pitch, roll } of idleBones) {
+  for (const { bone, rest, delta, pitch, yaw, roll } of idleBones) {
     const x = sum(pitch);
+    const y = sum(yaw);
     const z = sum(roll);
     if (rest) bone.quaternion.copy(rest);
-    if (x === 0 && z === 0) {
+    if (x === 0 && y === 0 && z === 0) {
       delta.identity();
       continue;
     }
-    idleEuler.set(x, 0, z, "YXZ");
+    idleEuler.set(x, y, z, "YXZ");
     bone.quaternion.multiply(delta.setFromEuler(idleEuler));
   }
 }

@@ -124,6 +124,37 @@ export const IDLE_MOTION = Object.freeze({
   /** Shy look-away: eyes and head drop to one side with a shy giggle. */
   shy: Object.freeze({ duration: 3.5, rise: 0.9, x: 0.5, y: 0.45, headPitch: 3 * DEG, tilt: 2 * DEG }),
   /**
+   * Speech gestures (#282), keyed like the sneeze and played on demand only.
+   * A yes nod: two quick dips of the head, the second a little smaller.
+   */
+  nodYes: Object.freeze({
+    keys: Object.freeze([0, 0.2, 0.42, 0.64, 0.86, 1.3]),
+    headPitch: Object.freeze([0, -4.5 * DEG, 0.5 * DEG, -3.5 * DEG, 0, 0]),
+  }),
+  /** A head shake for "no": the head turns side to side, each swing smaller. */
+  headShake: Object.freeze({
+    keys: Object.freeze([0, 0.3, 0.7, 1.1, 1.5, 1.85]),
+    turn: Object.freeze([0, 4 * DEG, -4 * DEG, 3 * DEG, -1.5 * DEG, 0]),
+  }),
+  /**
+   * The spring rate of a quick gesture's own channels (#282): at the usual 8
+   * the nod's two dips blur into one, so these follow their keys closely.
+   */
+  gestureRate: 20,
+  /** A small お辞儀 (ojigi): the upper body and head dip forward, hold, and rise. */
+  bow: Object.freeze({
+    keys: Object.freeze([0, 0.9, 1.5, 2.5]),
+    forward: Object.freeze([0, 8 * DEG, 8 * DEG, 0]),
+    headPitch: Object.freeze([0, -3 * DEG, -3 * DEG, 0]),
+  }),
+  /** Lean in: a little toward the viewer with a curious tilt and a light brow raise. */
+  leanIn: Object.freeze({
+    keys: Object.freeze([0, 0.9, 2.8, 3.6]),
+    forward: Object.freeze([0, 3 * DEG, 3 * DEG, 0]),
+    tilt: Object.freeze([0, 2 * DEG, 2 * DEG, 0]),
+    browRaise: Object.freeze([0, 0.3, 0.3, 0]),
+  }),
+  /**
    * Arm drift (#193): always on while idle, not an action. Sizes in radians;
    * each channel mixes two sine waves (periods in seconds, weights in `mix`)
    * that never line up, and the right of the screen runs `rightScale` slower
@@ -168,7 +199,7 @@ export const IDLE_MOTION = Object.freeze({
 });
 
 const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "back", "headPitch", "shiver", "hum", "lean",
-  "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
+  "turn", "forward", "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
 
 /**
  * Face channels (#149): an action writes a 0-1 weight per channel, and the
@@ -214,6 +245,8 @@ const LIMITS = Object.freeze({
   shy: [0, 1],
   exhale: [0, 1],
   lean: [-IDLE_MOTION.weightShift.lean, IDLE_MOTION.weightShift.lean],
+  turn: [-6 * DEG, 6 * DEG],
+  forward: [0, IDLE_MOTION.bow.forward[1]],
 });
 
 /** Arm drift parts and the IDLE_MOTION.armDrift size each one uses (#193). */
@@ -378,6 +411,16 @@ function keyedPose(t, spec, target) {
   return null;
 }
 
+/**
+ * A keyframed action from an IDLE_MOTION spec: it lasts until its last key.
+ * With `fast`, its channels follow the keys at IDLE_MOTION.gestureRate (#282).
+ */
+const keyedAction = (spec, { fast = false } = {}) => ({
+  create: () => ({ duration: spec.keys.at(-1) }),
+  apply: (motion, target) => keyedPose(motion.t, spec, target),
+  ...(fast ? { fast: Object.freeze(Object.keys(spec).filter((key) => key !== "keys")) } : {}),
+});
+
 /** The sigh's fixed chance (the user, 14 Nov 2026): new actions never take from it. */
 const SIGH_SHARE = 0.15;
 
@@ -390,6 +433,8 @@ const SIGH_SHARE = 0.15;
  * own parameters, including its duration; apply(motion, target) writes pose
  * targets for motion.t seconds in, and returns a glance target or null.
  * To add one: an entry here with a share, an ACTION_LABELS entry and a test.
+ * Gestures for talking (#282) set `idle: false` instead of a share: they
+ * play only on demand, from a button, speech or the agent.
  */
 const ACTION_TABLE = {
   glance: Object.freeze({
@@ -554,23 +599,41 @@ const ACTION_TABLE = {
       return { x: motion.dir * shy.x, y: shy.y, weight: amount };
     },
   }),
+  "nod-yes": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.nodYes, { fast: true }) }),
+  "head-shake": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.headShake, { fast: true }) }),
+  bow: Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bow) }),
+  "lean-in": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.leanIn) }),
 };
 
 const SHARED = Object.values(ACTION_TABLE).reduce((sum, action) => sum + (action.share ?? 0), 0);
 
+/** Whether idle and sleep may pick this action; the speech gestures (#282) may not. */
+const picked = (action) => action.idle !== false;
+
 /**
  * Every action she may do, with its chance as `weight`: a fixed action keeps
- * its own, and the rest split what is left by their relative `share`.
+ * its own, the rest split what is left by their relative `share`, and a
+ * speech gesture (#282) has none.
  */
 export const ACTIONS = Object.freeze(Object.fromEntries(Object.entries(ACTION_TABLE).map(([name, action]) => [
   name,
-  Object.freeze({ ...action, weight: action.fixed ?? (1 - SIGH_SHARE) * (action.share / SHARED) }),
+  Object.freeze({ ...action, weight: picked(action) ? action.fixed ?? (1 - SIGH_SHARE) * (action.share / SHARED) : 0 }),
 ])));
+
+/** The actions idle and sleep pick from, in ACTIONS order. */
+const IDLE_NAMES = Object.freeze(Object.keys(ACTIONS).filter((name) => picked(ACTIONS[name])));
+
+/** Gestures for talking (#282): they play from buttons, speech and the agent, never on their own. */
+export const SPEECH_GESTURES = Object.freeze(Object.keys(ACTIONS).filter((name) => !picked(ACTIONS[name])));
 
 /** Panel labels for the action checkboxes (#149), from the shared catalog (#269, actions.json). */
 export const ACTION_LABELS = Object.freeze(Object.fromEntries(Object.entries(ACTION_CATALOG)
   .filter(([, entry]) => (entry.layer ?? "body") === "body")
   .map(([name, entry]) => [name, entry.label])));
+
+/** Labels for the Actions checkboxes: only what idle and sleep may pick (#282). */
+export const IDLE_ACTION_LABELS = Object.freeze(Object.fromEntries(Object.entries(ACTION_LABELS)
+  .filter(([name]) => IDLE_NAMES.includes(name))));
 
 export const ACTIONS_KEY = "yidhari.actions";
 
@@ -594,7 +657,7 @@ export class IdleMotion {
     this.sleepAction = null;
     this.sleepCycle = null;
     /** Actions that may be picked, in ACTIONS order. */
-    this.actions = Object.keys(ACTIONS);
+    this.actions = [...IDLE_NAMES];
     /** @type {Map<string, { share: number, duration: number }>} Picked like actions; main.js plays them (#49). */
     this.external = new Map();
     /** @type {null | { kind: string, t: number, duration: number, source: string }} The action played from a panel button (#164) or speech (#269). */
@@ -678,10 +741,14 @@ export class IdleMotion {
     }
     this.clock += dt;
     const pose = { glance };
+    const fast = this.manual ? ACTIONS[this.manual.kind].fast : undefined;
     for (const key of ANGLES) {
       const spring = this.springs[key];
       // Eyes and mouth corners move quicker than bones; the yawn keeps its slow, tuned ease.
-      spring.step(target[key], dt, Object.hasOwn(FACE_MORPHS, key) && key !== "yawn" ? IDLE_MOTION.squintRate : IDLE_MOTION.rate);
+      // A quick gesture's own channels follow its keys closely (#282).
+      const rate = Object.hasOwn(FACE_MORPHS, key) && key !== "yawn" ? IDLE_MOTION.squintRate
+        : fast?.includes(key) ? IDLE_MOTION.gestureRate : IDLE_MOTION.rate;
+      spring.step(target[key], dt, rate);
       spring.clamp(...LIMITS[key]);
       pose[key] = spring.settle(target[key], 1e-6);
     }
@@ -702,13 +769,14 @@ export class IdleMotion {
   }
 
   /**
-   * Choose which actions may be picked, awake or asleep; unknown names are ignored.
+   * Choose which actions may be picked, awake or asleep; unknown names and
+   * speech gestures (#282) are ignored.
    * @param {Iterable<string>} names
    * @returns {void}
    */
   setActions(names) {
     const chosen = new Set(names);
-    this.actions = Object.keys(ACTIONS).filter((name) => chosen.has(name));
+    this.actions = IDLE_NAMES.filter((name) => chosen.has(name));
   }
 
   /**
@@ -863,7 +931,7 @@ export function bindActionSettings(motion, boxes, { local } = {}) {
   try {
     local ??= globalThis.localStorage;
   } catch { /* Storage access itself can throw. */ }
-  const names = Object.keys(ACTIONS);
+  const names = IDLE_NAMES;
   let chosen = names;
   try {
     const saved = JSON.parse(local?.getItem(ACTIONS_KEY) ?? "null");

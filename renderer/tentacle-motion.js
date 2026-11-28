@@ -55,6 +55,13 @@ export const TENTACLE_REACTIONS = Object.freeze({
   droop: Object.freeze({ lift: -0.35, moods: Object.freeze(["sleepy", "sad", "sorrowful", "disappointed", "cry"]) }),
 });
 
+/**
+ * A question-mark curl of the tips (#282), played only, never from a mood:
+ * `arc` is shared out by the square of each link's number, so the tips bend
+ * most. It eases in over about `rise` seconds and out over about `fall`.
+ */
+export const TENTACLE_CURL = Object.freeze({ arc: 0.8, rise: 0.4, fall: 0.8 });
+
 const bumpLength = ({ rise, hold, fall }) => rise + hold + fall;
 
 /** Tentacle actions for the Animation actions buttons (#164), lengths in seconds. */
@@ -63,6 +70,7 @@ export const TENTACLE_ACTIONS = Object.freeze({
   perk: Object.freeze({ label: "Tentacle perk", duration: bumpLength(TENTACLE_REACTIONS.perk) }),
   droop: Object.freeze({ label: "Tentacle droop", duration: 4 }),
   sway: Object.freeze({ label: "Tentacle sway", duration: 8 }),
+  curl: Object.freeze({ label: "Tentacle curl", duration: 2.6 }),
 });
 
 /** localStorage key of the panel toggle. */
@@ -140,6 +148,9 @@ export function waveAngles(t, phase, k, count, amplitude) {
   const angle = (2 * Math.PI * t) / period + phase - k * travel;
   return { yaw: size * Math.sin(angle), pitch: size * lift * Math.sin(angle + Math.PI / 2) };
 }
+
+/** 1² + 2² + … + count², to share the curl out by the square of each link's number. */
+const squares = (count) => (count * (count + 1) * (2 * count + 1)) / 6;
 
 /** 0 → 1 with zero slope at both ends. */
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -262,6 +273,8 @@ export class TentacleWave {
     this._bumpLift = 0;
     this._mood = null;
     this._droopMood = false;
+    /** The question-mark curl's arc (#282). */
+    this._curl = new Spring(0);
     /** A played tentacle action: {name, t}. */
     this._manual = null;
     /** The raised rest arc (#229) and the tail height it eases to (#231). */
@@ -430,6 +443,10 @@ export class TentacleWave {
     const liftTarget = droop ? TENTACLE_REACTIONS.droop.lift : 0;
     this._lift.step(liftTarget, delta, SPRING_RATE);
     settleNear(this._lift, liftTarget);
+    const curl = TENTACLE_CURL;
+    const curlTarget = !still && this.playing === "curl" ? curl.arc : 0;
+    this._curl.step(curlTarget, delta, 6.6 / (curlTarget > this._curl.value ? curl.rise : curl.fall));
+    settleNear(this._curl, curlTarget);
     const manualGain = { wave: 1, sway: TENTACLE_WAVE.speakingGain }[this.playing] ?? 0;
     const stateGain = TENTACLE_WAVE.stateGain[state] ?? 0;
     const thinkingGain = thinking ? this.thinkingGain : 0;
@@ -462,7 +479,8 @@ export class TentacleWave {
     // Reactions follow the slider up to the default size, and stop at 0.
     const scale = Math.min(1, this.amplitude / TENTACLE_WAVE.amplitude);
     // The raised rest arc does not follow the slider: it is where the tails rest.
-    const lift = (this.lift * scale + this.restLift) / count;
+    const curl = (this._curl.value * scale * k * k) / squares(count);
+    const lift = (this.lift * scale + this.restLift) / count + curl;
     if (this.gain === 0) return { yaw: 0, pitch: lift };
     const { yaw, pitch } = waveAngles(this.time, phase, k, count, this.amplitude);
     return { yaw: yaw * this.gain, pitch: pitch * this.gain + lift };

@@ -283,6 +283,40 @@ panel picks it up by itself.
 - The first motion waits a full gap after idle begins, and each new idle
   period starts a new gap.
 
+### Speech gestures (#282)
+
+Four more body actions are **gestures for talking**, not idle habits:
+`nod-yes`, `head-shake`, `bow` and `lean-in`. They live in `ACTIONS` with
+`idle: false`, so:
+
+- they have no chance (`weight` 0) and never play on their own, awake or asleep;
+- they get a play button (`ACTION_LABELS`) but no **Actions** checkbox
+  (`IDLE_ACTION_LABELS`), and `setActions()` drops them, even from a saved
+  choice;
+- they play from their buttons, from `[@name]` tags in her speech and from the
+  agent's `play_action` (see [Animation actions while speaking](./speech-actions.md)).
+
+`SPEECH_GESTURES` lists them. Two new pose channels carry them: `turn` (head
+yaw, split 40 % `首` and 60 % `頭`, like the pitch) and `forward` (the upper
+body, `上半身`, pitching toward the viewer).
+
+| Gesture | Length | What moves | Size |
+| --- | --- | --- | --- |
+| `nod-yes` | 1.3 s | Two quick dips of the head for "yes" or "got it", the second a little smaller | keys 4.5° and 3.5°; reached about 3.6° and 2.9° |
+| `head-shake` | 1.85 s | The head turns side to side for "no", each swing smaller than the last | keys 4°, 4°, 3°, 1.5°; reached about 3.5°, 3.4°, 2.5°, 1.3° |
+| `bow` | 2.5 s | A small お辞儀 (ojigi): the upper body and head dip forward (0.9 s), hold (0.6 s), and rise (1 s) | 8° body, 3° head |
+| `lean-in` | 3.6 s | She eases toward the viewer with a curious tilt and a light brow raise, holds, and settles | 3° body, 2° tilt, brows 0.3 |
+
+- The yes nod and the head shake are `quick`, like the sneeze: they may move
+  up to 0.6° a frame. The bow and the lean stay under 0.25°.
+- **Faster springs for the quick two.** At the usual spring rate (8), the
+  nod's two dips blurred into one 2.3° dip, and the shake reached under 3°.
+  So the channels a `fast` gesture writes use `IDLE_MOTION.gestureRate` (20)
+  while it plays; every other channel keeps the usual rate. The "reached"
+  sizes above are measured after the springs.
+- The yes nod is separate from the dozing `nod`, which stays an idle and
+  sleep action and is not speech-safe.
+
 ### Playing an action on demand (#164)
 
 The **Animation actions · 仕草再生** section has one button per action. The

@@ -55,7 +55,23 @@ browser. Each entry has:
 
 **Speech-safe** actions move the head, eyes, brows, shoulders or tails:
 glance, the tilts, the shrugs, the winks, eyebrow raise, look around, weight
-shift, shy look-away, tentacle perk and tentacle droop.
+shift, shy look-away, tentacle perk and tentacle droop, plus the gestures from
+#282: yes nod (`nod-yes`), head shake, bow, lean in and tentacle curl.
+
+**Gestures for talking** (#282): `nod-yes`, `head-shake`, `bow` and
+`lean-in` play only on demand, from tags, `play_action` or their buttons.
+They never join the idle mix (`idle: false` in `ACTIONS`, see
+[Idle behaviours](./idle-behaviours.md#speech-gestures-282)), so she doesn't
+nod at nobody. `tentacle-curl` hooks the tail tips like a question mark, for
+"hmm?" ([Physics](./physics.md#reactions)).
+
+| Tag | Fits |
+| --- | --- |
+| `[@nod-yes]` | Agreeing, "yes", "got it" |
+| `[@head-shake]` | "No", "nope", turning something down |
+| `[@bow]` | Thanks, apologies, greetings |
+| `[@lean-in]` | Listening closely, "tell me more" |
+| `[@tentacle-curl]` | Confusion, "hmm?" |
 
 **Idle and sleep only** actions move the mouth or breath, or read as sleepy,
 so they would fight lip sync: sigh, stretch and yawn, the dozing nod,
@@ -65,7 +81,8 @@ are not speech-safe either, because speech already sways the tails.
 `play_action` can still play these, since she is not speaking then.
 
 To add an action: add it to `ACTIONS` in `renderer/idle-motion.js` and to
-`actions.json`, then run the tests.
+`actions.json`, then run the tests. A gesture meant only for talking gets
+`idle: false` and no `share`, and goes in `SPEECH_GESTURES`.
 
 ## Poses as actions
 

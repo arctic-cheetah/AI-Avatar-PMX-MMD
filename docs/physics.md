@@ -492,7 +492,12 @@ physics still owns them:
 | **Droop** | sleepy, sad, sorrowful, disappointed, cry | Eases down, held while the mood lasts, eases back | −0.35 rad |
 | **Sway** | while she speaks | The wave at 0.35 of its size | |
 | **Ponder** (#225) | while she thinks | The full wave (`thinkingGain` 1), at 0.8 of its pace (`thinkingTempo`) | |
+| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | The tips hook up like a question mark: in over about 0.4 s, held to 2.6 s, then out over about 0.8 s | +0.8 rad, mostly at the tips |
 
+- **The curl** is shared out by the square of each link's number, so the
+  tip links bend most and the root barely moves. It has its own spring, so it
+  adds to the wave, the sway and the other reactions, eases back to exactly
+  rest, and eases out when stopped, composed or switched off.
 - A reaction fires when the mood **changes** to one of its moods. The same
   mood again does nothing. The lift is spread evenly over the 17 links, so
   each tail arcs up or down as one curve.
@@ -551,9 +556,10 @@ the wave played). #116 profiles the whole frame on the Strix Halo.
 
 ### Playing them from Animation actions
 
-The **Animation actions · 仕草再生** section (#164) has four more buttons:
+The **Animation actions · 仕草再生** section (#164) has five more buttons:
 **Tentacle wave** (10 s of the full wave), **Tentacle perk**, **Tentacle droop**
-(held 4 s) and **Tentacle sway** (8 s at the speaking size). They work like
+(held 4 s), **Tentacle sway** (8 s at the speaking size) and **Tentacle curl**
+(#282). They work like
 the body actions: the same button again stops the action and eases back,
 another button switches, and they are gated the same way, as well as when the
 **Tentacle wave** toggle is off. A tentacle action plays alongside a body

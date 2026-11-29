@@ -60,7 +60,7 @@ export const TENTACLE_REACTIONS = Object.freeze({
  * `arc` is shared out by the square of each link's number, so the tips bend
  * most. It eases in over about `rise` seconds and out over about `fall`.
  */
-export const TENTACLE_CURL = Object.freeze({ arc: 0.8, rise: 0.4, fall: 0.8 });
+export const TENTACLE_CURL = Object.freeze({ arc: 1.1, rise: 0.4, fall: 0.8 });
 
 const bumpLength = ({ rise, hold, fall }) => rise + hold + fall;
 

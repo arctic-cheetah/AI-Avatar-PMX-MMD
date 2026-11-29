@@ -125,14 +125,15 @@ export const IDLE_MOTION = Object.freeze({
   shy: Object.freeze({ duration: 3.5, rise: 0.9, x: 0.5, y: 0.45, headPitch: 3 * DEG, tilt: 2 * DEG }),
   /**
    * Speech gestures (#282), keyed like the sneeze and played on demand only.
-   * A yes nod: two quick dips of the head, the second a little smaller.
+   * A yes nod: two dips of the head, the second a little smaller; 4-6° and
+   * 0.4 s slower than the first 1.3 s, as the user asked (29 Nov 2026).
    */
   nodYes: Object.freeze({
-    keys: Object.freeze([0, 0.2, 0.42, 0.64, 0.86, 1.3]),
-    headPitch: Object.freeze([0, -4.5 * DEG, 0.5 * DEG, -3.5 * DEG, 0, 0]),
+    keys: Object.freeze([0, 0.27, 0.57, 0.86, 1.15, 1.7]),
+    headPitch: Object.freeze([0, -6 * DEG, 0.5 * DEG, -5.5 * DEG, 0, 0]),
   }),
   /** A head shake for "no": the head turns side to side, each swing smaller. */
-  headShake: Object.freeze({
+  shakeNo: Object.freeze({
     keys: Object.freeze([0, 0.3, 0.7, 1.1, 1.5, 1.85]),
     turn: Object.freeze([0, 4 * DEG, -4 * DEG, 3 * DEG, -1.5 * DEG, 0]),
   }),
@@ -141,18 +142,22 @@ export const IDLE_MOTION = Object.freeze({
    * the nod's two dips blur into one, so these follow their keys closely.
    */
   gestureRate: 20,
-  /** A small お辞儀 (ojigi): the upper body and head dip forward, hold, and rise. */
-  bow: Object.freeze({
+  /**
+   * A small お辞儀 (ojigi): the upper body and head dip forward, hold, and rise.
+   * "Small" because a bow with a hand comes later (the user, 29 Nov 2026).
+   */
+  bowSmall: Object.freeze({
     keys: Object.freeze([0, 0.9, 1.5, 2.5]),
-    forward: Object.freeze([0, 8 * DEG, 8 * DEG, 0]),
-    headPitch: Object.freeze([0, -3 * DEG, -3 * DEG, 0]),
+    forward: Object.freeze([0, 9 * DEG, 9 * DEG, 0]),
+    headPitch: Object.freeze([0, -5 * DEG, -5 * DEG, 0]),
   }),
-  /** Lean in: a little toward the viewer with a curious tilt and a light brow raise. */
+  /** Lean in: toward the viewer with a curious tilt, a light brow raise and a smile. */
   leanIn: Object.freeze({
     keys: Object.freeze([0, 0.9, 2.8, 3.6]),
-    forward: Object.freeze([0, 3 * DEG, 3 * DEG, 0]),
+    forward: Object.freeze([0, 5 * DEG, 5 * DEG, 0]),
     tilt: Object.freeze([0, 2 * DEG, 2 * DEG, 0]),
     browRaise: Object.freeze([0, 0.3, 0.3, 0]),
+    smile: Object.freeze([0, 0.4, 0.4, 0]),
   }),
   /**
    * Arm drift (#193): always on while idle, not an action. Sizes in radians;
@@ -246,7 +251,7 @@ const LIMITS = Object.freeze({
   exhale: [0, 1],
   lean: [-IDLE_MOTION.weightShift.lean, IDLE_MOTION.weightShift.lean],
   turn: [-6 * DEG, 6 * DEG],
-  forward: [0, IDLE_MOTION.bow.forward[1]],
+  forward: [0, IDLE_MOTION.bowSmall.forward[1]],
 });
 
 /** Arm drift parts and the IDLE_MOTION.armDrift size each one uses (#193). */
@@ -600,8 +605,8 @@ const ACTION_TABLE = {
     },
   }),
   "nod-yes": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.nodYes, { fast: true }) }),
-  "head-shake": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.headShake, { fast: true }) }),
-  bow: Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bow) }),
+  "shake-no": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.shakeNo, { fast: true }) }),
+  "bow-small": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bowSmall) }),
   "lean-in": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.leanIn) }),
 };
 

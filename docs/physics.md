@@ -492,7 +492,7 @@ physics still owns them:
 | **Droop** | sleepy, sad, sorrowful, disappointed, cry | Eases down, held while the mood lasts, eases back | −0.35 rad |
 | **Sway** | while she speaks | The wave at 0.35 of its size | |
 | **Ponder** (#225) | while she thinks | The full wave (`thinkingGain` 1), at 0.8 of its pace (`thinkingTempo`) | |
-| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | The tips hook up like a question mark: in over about 0.4 s, held to 2.6 s, then out over about 0.8 s | +0.8 rad, mostly at the tips |
+| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | The tips hook up like a question mark: in over about 0.4 s, held to 2.6 s, then out over about 0.8 s | +1.1 rad, mostly at the tips (0.8 at first; the user asked for a little more, 29 Nov 2026) |
 
 - **The curl** is shared out by the square of each link's number, so the
   tip links bend most and the root barely moves. It has its own spring, so it

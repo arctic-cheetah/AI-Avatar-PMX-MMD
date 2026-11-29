@@ -56,9 +56,10 @@ browser. Each entry has:
 **Speech-safe** actions move the head, eyes, brows, shoulders or tails:
 glance, the tilts, the shrugs, the winks, eyebrow raise, look around, weight
 shift, shy look-away, tentacle perk and tentacle droop, plus the gestures from
-#282: yes nod (`nod-yes`), head shake, bow, lean in and tentacle curl.
+#282: yes nod (`nod-yes`), no shake (`shake-no`), small bow (`bow-small`),
+lean in and tentacle curl.
 
-**Gestures for talking** (#282): `nod-yes`, `head-shake`, `bow` and
+**Gestures for talking** (#282): `nod-yes`, `shake-no`, `bow-small` and
 `lean-in` play only on demand, from tags, `play_action` or their buttons.
 They never join the idle mix (`idle: false` in `ACTIONS`, see
 [Idle behaviours](./idle-behaviours.md#speech-gestures-282)), so she doesn't
@@ -68,9 +69,9 @@ nod at nobody. `tentacle-curl` hooks the tail tips like a question mark, for
 | Tag | Fits |
 | --- | --- |
 | `[@nod-yes]` | Agreeing, "yes", "got it" |
-| `[@head-shake]` | "No", "nope", turning something down |
-| `[@bow]` | Thanks, apologies, greetings |
-| `[@lean-in]` | Listening closely, "tell me more" |
+| `[@shake-no]` | "No", "nope", turning something down |
+| `[@bow-small]` | Thanks, apologies, greetings (a bow with a hand comes later) |
+| `[@lean-in]` | Listening closely, "tell me more", with a smile |
 | `[@tentacle-curl]` | Confusion, "hmm?" |
 
 **Idle and sleep only** actions move the mouth or breath, or read as sleepy,

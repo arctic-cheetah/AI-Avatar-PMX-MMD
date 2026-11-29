@@ -286,7 +286,7 @@ panel picks it up by itself.
 ### Speech gestures (#282)
 
 Four more body actions are **gestures for talking**, not idle habits:
-`nod-yes`, `head-shake`, `bow` and `lean-in`. They live in `ACTIONS` with
+`nod-yes`, `shake-no`, `bow-small` and `lean-in`. They live in `ACTIONS` with
 `idle: false`, so:
 
 - they have no chance (`weight` 0) and never play on their own, awake or asleep;
@@ -302,10 +302,16 @@ body, `上半身`, pitching toward the viewer).
 
 | Gesture | Length | What moves | Size |
 | --- | --- | --- | --- |
-| `nod-yes` | 1.3 s | Two quick dips of the head for "yes" or "got it", the second a little smaller | keys 4.5° and 3.5°; reached about 3.6° and 2.9° |
-| `head-shake` | 1.85 s | The head turns side to side for "no", each swing smaller than the last | keys 4°, 4°, 3°, 1.5°; reached about 3.5°, 3.4°, 2.5°, 1.3° |
-| `bow` | 2.5 s | A small お辞儀 (ojigi): the upper body and head dip forward (0.9 s), hold (0.6 s), and rise (1 s) | 8° body, 3° head |
-| `lean-in` | 3.6 s | She eases toward the viewer with a curious tilt and a light brow raise, holds, and settles | 3° body, 2° tilt, brows 0.3 |
+| `nod-yes` | 1.7 s | Two dips of the head for "yes" or "got it", the second a little smaller | keys 6° and 5.5°; reached about 5.2° and 4.8° |
+| `shake-no` | 1.85 s | The head turns side to side for "no", each swing smaller than the last | keys 4°, 4°, 3°, 1.5°; reached about 3.5°, 3.4°, 2.5°, 1.3° |
+| `bow-small` | 2.5 s | A small お辞儀 (ojigi): the upper body and head dip forward (0.9 s), hold (0.6 s), and rise (1 s) | 9° body, 5° head |
+| `lean-in` | 3.6 s | She eases toward the viewer with a curious tilt, a light brow raise and a smile, holds, and settles | 5° body, 2° tilt, brows 0.3, smile 0.4 |
+
+**The user's review (29 November 2026)** changed the first sizes:
+- the nod went from 1.3 s and about 3.6°/2.9° to 1.7 s and 4–6°;
+- `head-shake` became `shake-no`, to pair with `nod-yes`;
+- `bow` became `bow-small` and went from 8°/3° to 9° body and 5° head, since a bow with a hand comes later;
+- the lean went from 3° to 5° and gained a smile (`smile` 0.4, the face channel the contented smile uses).
 
 - The yes nod and the head shake are `quick`, like the sneeze: they may move
   up to 0.6° a frame. The bow and the lean stay under 0.25°.

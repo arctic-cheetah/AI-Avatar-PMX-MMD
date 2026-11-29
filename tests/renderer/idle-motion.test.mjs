@@ -1002,7 +1002,7 @@ test("clearing the external actions stops them being picked", () => {
 
 // ---- #282: gestures while speaking: yes nod, head shake, bow, lean in ----
 
-const GESTURES = ["nod-yes", "head-shake", "bow", "lean-in"];
+const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in"];
 
 /** Play a gesture as speech would, from rest, for some seconds while active. */
 function gesture(name, seconds) {
@@ -1063,24 +1063,26 @@ test("the speech gestures play on demand but never join the idle or sleep mix", 
 
 test("a saved idle choice that names a gesture drops it", () => {
   const motion = new IdleMotion();
-  bindActionSettings(motion, {}, { local: storage({ [ACTIONS_KEY]: JSON.stringify(["glance", "nod-yes", "bow"]) }) });
+  bindActionSettings(motion, {}, { local: storage({ [ACTIONS_KEY]: JSON.stringify(["glance", "nod-yes", "bow-small"]) }) });
   assert.deepEqual(motion.actions, ["glance"]);
 });
 
-test("a yes nod: two quick small dips of the head, then rest", () => {
+test("a yes nod: two dips of the head, each 4-6°, then rest", () => {
   const { motion, poses } = gesture("nod-yes", 2.5);
   const pitch = poses.map((p) => p.headPitch);
-  assert.equal(dips(pitch, -2.5 * DEG, -1 * DEG), 2, "two dips");
+  // The user asked for 4-6° dips and a nod 0.3-0.5 s slower than the first 1.3 s (29 Nov 2026).
+  assert.equal(dips(pitch, -4 * DEG, -1 * DEG), 2, "two dips of at least 4°");
   assert.ok(Math.min(...pitch) >= -IDLE_MOTION.nod.angle - 1e-9, "no deeper than the dozing nod");
   assert.ok(Math.max(...pitch) < 1 * DEG, "never tips back much");
   assert.ok(peak(poses, "turn") < 1e-9 && peak(poses, "tilt") < 1e-9, "only the head's pitch moves");
-  assert.ok(ACTIONS["nod-yes"].create(Math.random).duration <= 1.6, "quick");
+  const { duration } = ACTIONS["nod-yes"].create(Math.random);
+  assert.ok(duration >= 1.6 && duration <= 1.8, `0.3-0.5 s slower than 1.3 s: ${duration}`);
   assert.equal(motion.playing, null, "ended");
   assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
 });
 
-test("a head shake: small turns side to side that ease out, then rest", () => {
-  const { motion, poses } = gesture("head-shake", 2.5);
+test("a no shake: small turns side to side that ease out, then rest", () => {
+  const { motion, poses } = gesture("shake-no", 2.5);
   const lobes = swings(poses.map((p) => p.turn), 1.5 * DEG);
   assert.ok(lobes.length >= 3, `three or more swings, got ${lobes.length}`);
   for (let i = 1; i < lobes.length; i += 1) assert.ok(Math.sign(lobes[i]) !== Math.sign(lobes[i - 1]), "they alternate");
@@ -1091,22 +1093,26 @@ test("a head shake: small turns side to side that ease out, then rest", () => {
 });
 
 test("a small bow (お辞儀): the upper body and head dip forward, hold a moment, and rise", () => {
-  const { motion, poses } = gesture("bow", 3);
+  // bow-small: a bow with a hand comes later (the user, 29 Nov 2026).
+  const { motion, poses } = gesture("bow-small", 3);
   const forward = poses.map((p) => p.forward);
   const top = Math.max(...forward);
-  assert.ok(top >= 6 * DEG && top <= 12 * DEG, `bows ${top / DEG}°`);
+  assert.ok(Math.abs(top - 9 * DEG) < 0.3 * DEG, `bows 9° with the upper body: ${top / DEG}°`);
+  const head = Math.min(...poses.map((p) => p.headPitch));
+  assert.ok(Math.abs(head + 5 * DEG) < 0.3 * DEG, `and 5° with the head: ${head / DEG}°`);
   assert.ok(forward.every((value) => value >= -1e-9), "never leans back");
   assert.ok(forward.filter((value) => value > 0.9 * top).length >= 0.3 * 60, "holds for a moment");
-  assert.ok(Math.min(...poses.map((p) => p.headPitch)) < -1.5 * DEG, "the head dips with it");
   assert.ok(peak(poses, "turn") < 1e-9, "no turn");
   assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
 });
 
-test("lean in: she eases a little toward the viewer, curious, holds, and settles", () => {
+test("lean in: she eases toward the viewer, curious and smiling, holds, and settles", () => {
   const { motion, poses } = gesture("lean-in", 4.5);
   const forward = poses.map((p) => p.forward);
   const top = Math.max(...forward);
-  assert.ok(top >= 2 * DEG && top <= 4 * DEG, `leans ${top / DEG}°, less than a bow`);
+  assert.ok(Math.abs(top - 5 * DEG) < 0.3 * DEG, `leans 5° (the user, 29 Nov 2026): ${top / DEG}°`);
+  const smile = peak(poses, "smile");
+  assert.ok(smile >= 0.3 && smile <= 0.6, `a slightly accentuated smile: ${smile}`);
   assert.ok(forward.filter((value) => value > 0.9 * top).length >= 1.5 * 60, "holds while listening");
   assert.ok(peak(poses, "tilt") > 1 * DEG, "a curious tilt");
   const brow = peak(poses, "browRaise");
@@ -1115,7 +1121,7 @@ test("lean in: she eases a little toward the viewer, curious, holds, and settles
 });
 
 test("gestures move smoothly within their limits in every state they may play in", () => {
-  assert.deepEqual(GESTURES.filter((name) => ACTIONS[name].quick), ["nod-yes", "head-shake"]);
+  assert.deepEqual(GESTURES.filter((name) => ACTIONS[name].quick), ["nod-yes", "shake-no"]);
   for (const state of ["active", "idle", "sleepy"]) {
     for (const name of GESTURES) {
       const motion = new IdleMotion();

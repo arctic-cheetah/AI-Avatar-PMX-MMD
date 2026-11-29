@@ -66,7 +66,7 @@ class CatalogTests(unittest.TestCase):
     def test_gestures_are_speech_safe(self):
         for name in ("glance", "tilt-left", "tilt-right", "shrug-both", "wink-left",
                      "eyebrow-raise", "shy-look-away", "tentacle-perk",
-                     "nod-yes", "head-shake", "bow", "lean-in", "tentacle-curl"):
+                     "nod-yes", "shake-no", "bow-small", "lean-in", "tentacle-curl"):
             with self.subTest(name=name):
                 self.assertTrue(ACTIONS[name]["speech"])
 

@@ -661,7 +661,9 @@ test("tentacle curl hooks the tips like a question mark, then eases back to exac
   assert.ok(bends.at(-1) > 4 * bends[Math.floor(LINKS / 4)], "mostly at the tip");
   const total = bends.reduce((a, b) => a + b, 0);
   const { arc } = TENTACLE_CURL;
-  assert.ok(arc > 0.5 && Math.abs(total - arc) < 0.05 * arc, `curls by its arc: ${total}`);
+  // A little more than the first 0.8 rad (the user, 29 Nov 2026).
+  assert.ok(arc >= 1 && arc <= 1.3, `a bigger curl: ${arc}`);
+  assert.ok(Math.abs(total - arc) < 0.05 * arc, `curls by its arc: ${total}`);
   assert.equal(wave.angles(0.7, 9, LINKS).yaw, 0, "no side-to-side without the wave");
   run(wave, "active", TENTACLE_ACTIONS.curl.duration + 3);
   assert.equal(wave.playing, null);

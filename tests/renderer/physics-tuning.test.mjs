@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CHEST_TUNING, DEFAULT_CHEST_TUNING, readTuning, tuneGroup,
+  CHEST_TUNING, DEFAULT_CHEST_TUNING, DEFAULT_HIP_TUNING, HIP_TUNING, readTuning, tuneGroup,
 } from "../../renderer/physics-tuning.js";
 
 const KINEMATIC = 0;
@@ -112,4 +112,78 @@ test("readTuning clamps saved values and falls back to the defaults for nonsense
   assert.ok(!Object.hasOwn(read, "extra"));
   const saved = { damping: 0.35, stiffness: 0.3, mass: 1.5, limit: 1.2, bounce: 0.2 };
   assert.deepEqual(readTuning(JSON.stringify(saved)), saved, "a saved choice round-trips");
+});
+
+// ---- #292: hip and thigh rebound, the same sliders for the hips group ----
+
+/** Her hips as parsed (1 Dec 2026): a loose 尻 body with tiny limits, its rigid 錘 weight, and a chest body. */
+function hipRig() {
+  const body = (name, type, extra = {}) => ({
+    name, type, boneIndex: 0, weight: 1, positionDamping: 1, rotationDamping: 1, restitution: 0, friction: 0.5, ...extra,
+  });
+  const rigidBodies = [
+    body("下半身", KINEMATIC, { positionDamping: 0, rotationDamping: 0 }), // 0
+    body("左尻上", PHYSICS), //                                            1
+    body("左尻上錘", PHYSICS), //                                          2
+    body("左胸上", PHYSICS, { weight: 0.1 }), //                           3
+  ];
+  const joint = (name, a, b, extra = {}) => ({
+    name, rigidBodyIndex1: a, rigidBodyIndex2: b,
+    rotationLimitation1: [-0.14, -0.14, -0.14], rotationLimitation2: [0.14, 0.14, 0.14],
+    translationLimitation1: [0, 0, 0], translationLimitation2: [0, 0, 0],
+    springPosition: [0, 0, 0], springRotation: [80, 0, 80], ...extra,
+  });
+  const locked = {
+    rotationLimitation1: [0, 0, 0], rotationLimitation2: [0, 0, 0],
+    springPosition: [100000, 100000, 100000], springRotation: [100000, 100000, 100000],
+  };
+  const constraints = [
+    joint("左尻上", 0, 1), //             0
+    joint("左尻上錘", 1, 2, locked), //   1
+    joint("左胸上", 0, 3), //             2
+  ];
+  return { rigidBodies, constraints };
+}
+
+const HIP_MODEL = Object.freeze({ damping: 1, stiffness: 1, mass: 1, limit: 1, bounce: 0 });
+
+test("hip sliders: the same five, a wider rotation limit for the tiny model limits, and the model's values as defaults", () => {
+  assert.deepEqual(Object.keys(HIP_TUNING), Object.keys(CHEST_TUNING));
+  assert.ok(HIP_TUNING.limit.max >= 4, `the hips' ±0.05–0.14 rad limits need room: ×${HIP_TUNING.limit.max}`);
+  assert.ok(HIP_TUNING.stiffness.min > 0);
+  assert.deepEqual({ ...DEFAULT_HIP_TUNING }, HIP_MODEL, "nothing changes until the user picks values");
+});
+
+test("readTuning clamps to the group's own sliders", () => {
+  const stored = JSON.stringify({ limit: 3 });
+  assert.equal(readTuning(stored, HIP_TUNING).limit, 3);
+  assert.equal(readTuning(stored).limit, CHEST_TUNING.limit.max, "the chest's range is the default");
+  assert.deepEqual(readTuning(null, HIP_TUNING), DEFAULT_HIP_TUNING);
+});
+
+test("hip tuning changes the hip bodies and their loose joints, and leaves the chest alone", () => {
+  const { rigidBodies, constraints } = hipRig();
+  const tuned = tuneGroup(rigidBodies, constraints, "hips", { damping: 0.3, stiffness: 0.5, mass: 2, limit: 4, bounce: 0.2 });
+  for (const i of [1, 2]) {
+    close(tuned.rigidBodies[i].positionDamping, 0.3);
+    close(tuned.rigidBodies[i].restitution, 0.2);
+    close(tuned.rigidBodies[i].weight, 2);
+  }
+  closeAll(tuned.constraints[0].springRotation, [40, 0, 40]);
+  closeAll(tuned.constraints[0].rotationLimitation2, [0.56, 0.56, 0.56]);
+  assert.deepEqual(tuned.rigidBodies[3], rigidBodies[3], "the chest body");
+  assert.deepEqual(tuned.constraints[2], constraints[2], "the chest joint");
+});
+
+test("a locked joint (no rotation room) keeps its springs, so the 錘 weights stay attached", () => {
+  const { rigidBodies, constraints } = hipRig();
+  const tuned = tuneGroup(rigidBodies, constraints, "hips", { damping: 0.3, stiffness: 0.05, mass: 2, limit: 4, bounce: 0 });
+  assert.deepEqual(tuned.constraints[1], constraints[1]);
+});
+
+test("the hips' model values change nothing", () => {
+  const { rigidBodies, constraints } = hipRig();
+  const tuned = tuneGroup(rigidBodies, constraints, "hips", HIP_MODEL);
+  assert.deepEqual(tuned.rigidBodies, rigidBodies);
+  assert.deepEqual(tuned.constraints, constraints);
 });

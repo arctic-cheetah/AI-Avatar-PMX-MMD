@@ -121,3 +121,19 @@ test("a model without the leg bones still moves the hips, and one without セン
   const empty = new HopRig(new THREE.Skeleton([]));
   assert.doesNotThrow(() => empty.apply(1));
 });
+
+test("review of #289: a held pose that owns the hips or a leg bone blocks the hop; an arm pose does not", () => {
+  const { skeleton, get } = rig();
+  const hopRig = new HopRig(skeleton);
+  const arm = Object.assign(new THREE.Bone(), { name: "右腕" });
+  assert.equal(hopRig.sharesBones([arm]), false, "an arm pose (elated fist) leaves the hop alone");
+  assert.equal(hopRig.sharesBones([arm, get("センター")]), true, "a pose that moves the hips");
+  assert.equal(hopRig.sharesBones([get("左ひざD")]), true, "a pose that bends a leg");
+  assert.equal(hopRig.sharesBones([]), false);
+  assert.equal(new HopRig(new THREE.Skeleton([])).sharesBones([get("センター")]), false, "no rig, nothing shared");
+});
+
+test("review of #289: crouchAngles stays finite when the hip lands on the ankle", () => {
+  const angles = crouchAngles([-5, 0], [-5, 0], 10);
+  for (const angle of Object.values(angles)) assert.ok(Number.isFinite(angle), angle);
+});

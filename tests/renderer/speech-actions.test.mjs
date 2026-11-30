@@ -168,8 +168,8 @@ test("agentEvent validates action events", () => {
   assert.throws(() => agentEvent({ kind: "action", source: "Codex", name: "pose:../x" }, {}));
 });
 
-test("the #282 gestures are speech-safe catalog actions", () => {
-  for (const name of ["nod-yes", "shake-no", "bow-small", "lean-in"]) {
+test("the #282 gestures and the #286 hop are speech-safe catalog actions", () => {
+  for (const name of ["nod-yes", "shake-no", "bow-small", "lean-in", "hop"]) {
     assert.deepEqual(parseActionRef(name, ACTION_CATALOG, { speaking: true }), { layer: "body", name, ref: name }, name);
   }
   assert.deepEqual(parseActionRef("tentacle-curl", ACTION_CATALOG, { speaking: true }),

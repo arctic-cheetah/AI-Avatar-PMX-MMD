@@ -323,6 +323,70 @@ body, `上半身`, pitching toward the viewer).
 - The yes nod is separate from the dozing `nod`, which stays an idle and
   sleep action and is not speech-safe.
 
+### Happy hop (#286)
+
+`hop` is a small, happy jump: she bends her knees, springs up, lands softly
+and settles, smiling the whole way. It is an on-demand gesture like the #282
+ones (`idle: false`), and it is speech-safe, so `[@hop]` fits a "yay!" or
+good news.
+
+| Time | Phase | `hop` (hips, model units) | Other channels |
+| --- | --- | --- | --- |
+| 0–0.35 s | 🙇 Crouch (anticipation) | 0 → −0.9 | `forward` 4°, head −1.5°, smile in |
+| 0.35–0.42 s | Coil | −0.9 held | |
+| 0.42–0.72 s | ⬆️ Take-off to the top | −0.9 → +1.3 | `forward` 0, head +2°, full smile |
+| 0.72–1.0 s | ⬇️ Fall and landing | +1.3 → −0.45 | `forward` 2° |
+| 1.0–1.45 s | 🌸 Settle | −0.45 → 0 | |
+| 1.45–1.9 s | Smile eases out | 0 | smile → 0 |
+
+One model unit is about 8 cm, so she crouches about 7 cm and rises about 10 cm,
+before the spring. The keys ease in and out (smoothstep), so she is fastest
+halfway between the crouch and the top, which is where her feet leave the
+floor. She hangs for a moment at the top, as a real jump does.
+
+**A new channel that moves her.** Every other action only turns bones. `hop`
+is a vertical offset, in model units, that `HopRig` (`renderer/hop-rig.js`)
+applies every frame:
+
+- **Hips.** `センター` moves up or down by `hop` from its rest position. Her
+  whole body follows, including the legs and the physics bones.
+- **Legs while low (`hop` < 0).** Her feet would sink with the hips, so
+  `crouchAngles()` solves each leg as two links in the side view. The knee comes
+  forward, the hip and knee bend, and the ankle undoes their sum, so each foot
+  stays where it was and stays flat. The renderer runs no grant or IK solver,
+  and the skin is weighted to the D-bones, so the rig turns `足D`, `ひざD` and
+  `足首D` directly. `足`, `ひざ` and `足首` carry no weights.
+- **Legs while high (`hop` > 0).** The feet leave the floor with her, and the
+  ankles point the toes down, up to `HOP_RIG.point` (15°) at
+  `HOP_RIG.pointAt` (1 unit).
+- **At 0 it writes nothing.** After writing the rest pose once on the way back,
+  the rig leaves the bones alone, so a held pose that owns a leg keeps it.
+- **A held pose on the hips or legs wins** (review of #289). `HeldPose`
+  applies after the hop and eases each bone it owns from whatever was written
+  this frame. So a pose that set `センター` but not the D-legs, or the reverse,
+  would split the hop: the feet would lift or sink. While a held pose owns any
+  of the hop's bones (`HopRig.sharesBones()`), the hop is applied as 0. An arm
+  pose such as `elated-fist` owns none of them, so `[@pose:elated-fist]`
+  followed by `[@hop]` still hops.
+
+The `hop` channel follows its keys at `IDLE_MOTION.gestureRate` (20), so the
+jump stays crisp. The lean, the head and the smile keep the usual springs, so
+they stay under 0.25° a frame.
+
+**Measured on the model (30 Nov 2026, `?bridge=off` test page):**
+
+| Check | Result |
+| --- | --- |
+| Hips, after the spring | −0.85 crouch, +1.04 top (about 7 cm and 8 cm) |
+| Fastest hip move | 0.15 units a frame at 60 fps, under a real 10 cm jump's take-off speed (0.29) |
+| Ankle while low | Moves at most 0.14 units (about 1 cm). The rig assumes the hips' parent bones are unturned, and the body sway turns them a little |
+| Feet at the top | Rise 1.04 with the hips, toes pointed |
+| 20 hops in a row | No NaN. Tail and hair tips swing up to 5.6 units, against 2.2 when idle, then settle. `センター` is back at its exact rest |
+| Framing (review of #289) | The camera stays still (field of view 32°). At the top the head rises 1.04 units: 45 % of the half-height in `face` (8 units away) and 28 % in `bust` (13 away). Her face and eyes stay in view in both. In `bust`, the top of the hair curl briefly leaves the top edge at the top of the jump |
+
+The side-view grid is in `assets/private/hop-286/` of the main checkout (private
+model, so it isn't committed).
+
 ### Playing an action on demand (#164)
 
 The **Animation actions · 仕草再生** section has one button per action. The

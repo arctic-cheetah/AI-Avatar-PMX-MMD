@@ -57,7 +57,7 @@ browser. Each entry has:
 glance, the tilts, the shrugs, the winks, eyebrow raise, look around, weight
 shift, shy look-away, tentacle perk and tentacle droop, plus the gestures from
 #282: yes nod (`nod-yes`), no shake (`shake-no`), small bow (`bow-small`),
-lean in and tentacle curl.
+lean in and tentacle curl, and the happy hop (`hop`, #286).
 
 **Gestures for talking** (#282): `nod-yes`, `shake-no`, `bow-small` and
 `lean-in` play only on demand, from tags, `play_action` or their buttons.
@@ -73,6 +73,7 @@ nod at nobody. `tentacle-curl` lifts the tails and coils their ends outward like
 | `[@bow-small]` | Thanks, apologies, greetings (a bow with a hand comes later) |
 | `[@lean-in]` | Listening closely, "tell me more", with a smile |
 | `[@tentacle-curl]` | Confusion, "hmm?" |
+| `[@hop]` | "Yay!", good news, a happy greeting: a small jump with a smile (#286, [Happy hop](./idle-behaviours.md#happy-hop-286)) |
 
 **Idle and sleep only** actions move the mouth or breath, or read as sleepy,
 so they would fight lip sync: sigh, stretch and yawn, the dozing nod,

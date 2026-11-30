@@ -1002,7 +1002,7 @@ test("clearing the external actions stops them being picked", () => {
 
 // ---- #282: gestures while speaking: yes nod, head shake, bow, lean in ----
 
-const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in"];
+const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in", "hop"];
 
 /** Play a gesture as speech would, from rest, for some seconds while active. */
 function gesture(name, seconds) {
@@ -1118,6 +1118,28 @@ test("lean in: she eases toward the viewer, curious and smiling, holds, and sett
   const brow = peak(poses, "browRaise");
   assert.ok(brow > 0.1 && brow <= 0.5, `a light brow raise, not surprise: ${brow}`);
   assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
+});
+
+test("happy hop (#286): she crouches, springs up, lands softly and settles, smiling", () => {
+  const { motion, poses } = gesture("hop", 2.2);
+  const hop = poses.map((p) => p.hop);
+  const top = Math.max(...hop);
+  const apex = hop.indexOf(top);
+  const crouch = Math.min(...hop.slice(0, apex));
+  const landing = Math.min(...hop.slice(apex));
+  assert.ok(crouch < -0.5, `bends the knees before take-off: ${crouch}`);
+  assert.ok(top > 0.9 && top <= 2, `a small jump, not a big one: ${top}`);
+  assert.ok(landing < -0.2 && landing > crouch, `lands with a smaller bend than the crouch: ${landing}`);
+  assert.ok(apex / 60 > 0.4 && apex / 60 < 1, `in the air within a second: ${apex / 60} s`);
+  assert.ok(poses[apex].smile > 0.6, "smiling at the top");
+  assert.ok(peak(poses, "smile") <= 1, "a smile, not a grin past the morphs");
+  const lean = poses[hop.indexOf(crouch)].forward;
+  assert.ok(lean > 2 * DEG, `leans into the crouch: ${lean / DEG}°`);
+  assert.ok(poses[apex].headPitch > 0, "the head lifts at the top");
+  // A real 10 cm jump leaves the floor at about 1.4 m/s, 0.29 units a frame at 60 fps; stay under that.
+  for (let i = 1; i < hop.length; i += 1) assert.ok(Math.abs(hop[i] - hop[i - 1]) < 0.25, `the hips never jump a frame: ${i}`);
+  const settled = play(motion, "active", 1).at(-1);
+  assert.ok(isRest(settled) && settled.hop === 0, "settles with the hips back at rest");
 });
 
 test("gestures move smoothly within their limits in every state they may play in", () => {

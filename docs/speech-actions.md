@@ -63,7 +63,7 @@ lean in and tentacle curl.
 `lean-in` play only on demand, from tags, `play_action` or their buttons.
 They never join the idle mix (`idle: false` in `ACTIONS`, see
 [Idle behaviours](./idle-behaviours.md#speech-gestures-282)), so she doesn't
-nod at nobody. `tentacle-curl` swings the tail tips sideways and outward like a question mark, for
+nod at nobody. `tentacle-curl` lifts the tails and coils their ends outward like a fern's fiddlehead, for
 "hmm?" ([Physics](./physics.md#reactions)).
 
 | Tag | Fits |

@@ -11,12 +11,12 @@ import { classifyBody } from "./physics-groups.js";
 
 /** Slider specs. Damping and bounce are set; the rest scale the model's values. */
 export const CHEST_TUNING = Object.freeze({
-  damping: Object.freeze({ label: "Damping · 減衰", min: 0, max: 1, step: 0.05, default: 1 }),
+  damping: Object.freeze({ label: "Damping · 減衰", min: 0, max: 1, step: 0.05, default: 0.4 }),
   // A spring of 0 switches Bullet's spring off, so the scale stops above it.
-  stiffness: Object.freeze({ label: "Spring stiffness · 硬さ", min: 0.05, max: 2, step: 0.05, default: 1, scale: true }),
-  mass: Object.freeze({ label: "Mass · 重さ", min: 0.25, max: 4, step: 0.25, default: 1, scale: true }),
+  stiffness: Object.freeze({ label: "Spring stiffness · 硬さ", min: 0.05, max: 2, step: 0.05, default: 0.5, scale: true }),
+  mass: Object.freeze({ label: "Mass · 重さ", min: 0.25, max: 4, step: 0.25, default: 3.25, scale: true }),
   limit: Object.freeze({ label: "Rotation limit · 可動域", min: 0.25, max: 2, step: 0.05, default: 1, scale: true }),
-  bounce: Object.freeze({ label: "Bounce · 弾み", min: 0, max: 1, step: 0.05, default: 0 }),
+  bounce: Object.freeze({ label: "Bounce · 弾み", min: 0, max: 1, step: 0.05, default: 0.5 }),
 });
 
 /** The model's own values: tuning with these changes nothing. */

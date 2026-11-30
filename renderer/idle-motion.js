@@ -455,6 +455,7 @@ const SIGH_SHARE = 0.15;
  * To add one: an entry here with a share, an ACTION_LABELS entry and a test.
  * Gestures for talking (#282) set `idle: false` instead of a share: they
  * play only on demand, from a button, speech or the agent.
+ * `sleep: false` keeps an idle action out of the sleep mix (the happy hop).
  */
 const ACTION_TABLE = {
   glance: Object.freeze({
@@ -619,12 +620,13 @@ const ACTION_TABLE = {
       return { x: motion.dir * shy.x, y: shy.y, weight: amount };
     },
   }),
+  // Idle may pick it as rarely as a shrug, but she never hops in her sleep.
+  // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
+  hop: Object.freeze({ share: 0.5, sleep: false, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
   "nod-yes": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.nodYes, { fast: true }) }),
   "shake-no": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.shakeNo, { fast: true }) }),
   "bow-small": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bowSmall) }),
   "lean-in": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.leanIn) }),
-  // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
-  hop: Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
 };
 
 const SHARED = Object.values(ACTION_TABLE).reduce((sum, action) => sum + (action.share ?? 0), 0);
@@ -728,7 +730,7 @@ export class IdleMotion {
       } else {
         this.gapLeft -= dt;
         if (this.gapLeft <= 0) {
-          this.current = this.#pick();
+          this.current = this.#pick(false);
           if (!this.current) this.gapLeft = this.#gap(); // nothing ticked: stay still
         }
       }
@@ -742,7 +744,7 @@ export class IdleMotion {
         const cycle = Math.floor(stateTime / sleepActionEvery);
         if (cycle !== this.sleepCycle) {
           this.sleepCycle = cycle;
-          this.sleepMotion = this.#pick();
+          this.sleepMotion = this.#pick(true);
           this.sleepAction = this.sleepMotion?.kind ?? null;
         }
         const motion = this.sleepMotion;
@@ -763,7 +765,9 @@ export class IdleMotion {
     }
     this.clock += dt;
     const pose = { glance };
-    const fast = this.manual ? ACTIONS[this.manual.kind].fast : undefined;
+    // A quick action's own channels follow its keys closely, from a button, speech or an idle pick (the hop).
+    const playing = this.manual ?? (state === "idle" && !this.current?.external ? this.current : null);
+    const fast = playing ? ACTIONS[playing.kind].fast : undefined;
     for (const key of ANGLES) {
       const spring = this.springs[key];
       // Eyes and mouth corners move quicker than bones; the yawn keeps its slow, tuned ease.
@@ -877,9 +881,13 @@ export class IdleMotion {
     return within(IDLE_MOTION.gap, this.random());
   }
 
-  /** A new instance of a ticked action, by weight; null when nothing is ticked. */
-  #pick() {
-    const names = [...this.actions, ...this.external.keys()];
+  /**
+   * A new instance of a ticked action, by weight; null when nothing may play.
+   * @param {boolean} asleep Leave out the actions marked `sleep: false`.
+   */
+  #pick(asleep) {
+    const actions = asleep ? this.actions.filter((name) => ACTIONS[name].sleep !== false) : this.actions;
+    const names = [...actions, ...this.external.keys()];
     if (names.length === 0) return null;
     // Ticked actions keep their relative chances.
     const weight = (name) => ACTIONS[name]?.weight ?? this.externalWeight(name);

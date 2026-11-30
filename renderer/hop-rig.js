@@ -39,7 +39,8 @@ export function crouchAngles(thigh, shin, drop) {
   const l2 = Math.hypot(...shin);
   // The ankle seen from the lowered hip.
   const v = [thigh[0] + shin[0] + drop, thigh[1] + shin[1]];
-  const reach = Math.hypot(...v);
+  // Never 0, so the direction below stays finite even with the hip on the ankle (review of #289).
+  const reach = Math.max(Math.hypot(...v), 1e-9);
   const d = Math.min(l1 + l2 - 1e-9, Math.max(Math.abs(l1 - l2) + 1e-9, reach));
   const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
   const across = Math.sqrt(Math.max(0, l1 * l1 - along * along));
@@ -76,6 +77,18 @@ export class HopRig {
       });
     }
     this.active = false;
+    /** Every bone the hop writes, so a held pose that owns one can win (review of #289). */
+    this.bones = new Set([...(centre ? [centre] : []), ...this.legs.flatMap((leg) => leg.bones.map(({ bone }) => bone))]);
+  }
+
+  /**
+   * Whether any of these bones is one the hop writes.
+   * @param {...Iterable<THREE.Bone>} groups Bones another layer owns, such as a held pose's.
+   * @returns {boolean}
+   */
+  sharesBones(...groups) {
+    for (const bones of groups) for (const bone of bones) if (this.bones.has(bone)) return true;
+    return false;
   }
 
   /**

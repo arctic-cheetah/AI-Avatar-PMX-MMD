@@ -822,7 +822,9 @@ function applyIdleMotion() {
     idleEuler.set(x, y, z, "YXZ");
     bone.quaternion.multiply(delta.setFromEuler(idleEuler));
   }
-  hopRig?.apply(idlePose.hop ?? 0);
+  // A held pose that owns the hips or a leg wins over the hop, or the feet would lift or sink (review of #289).
+  const heldHop = heldPose?.playing && hopRig?.sharesBones(heldPose.targets.keys(), heldPose.fade?.from.keys() ?? []);
+  hopRig?.apply(heldHop ? 0 : idlePose.hop ?? 0);
 }
 
 /**

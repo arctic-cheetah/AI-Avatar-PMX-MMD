@@ -90,6 +90,21 @@ export function speechMayPlayPose({ playing, startedBy }) {
 }
 
 /**
+ * Whether a speech or agent pose whose hold is up should keep holding this
+ * frame (#287), so it eases out onto the thinking arm in one move, not via
+ * rest: while the thinking arm rises, or while she speaks and the next clip
+ * begins the thinking mood. Never for a pose the user started.
+ * @param {{ spoken: boolean, speaking: boolean, thinkingActive: boolean, thinkingWeight: number,
+ *   nextMood: string | null }} status nextMood: the mood of the clip that is queued or starting next.
+ * @returns {boolean}
+ */
+export function keepSpeechPose({ spoken, speaking, thinkingActive, thinkingWeight, nextMood }) {
+  if (!spoken) return false;
+  if (thinkingActive && thinkingWeight < 1) return true;
+  return speaking && !thinkingActive && nextMood === "thinking";
+}
+
+/**
  * A pose sidecar's speech settings (`<name>.json`): speech on by default, the hold clamped.
  * @param {unknown} data Parsed JSON, or null when there is none.
  * @returns {{ speech: boolean, speechHold: number }}

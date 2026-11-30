@@ -70,7 +70,7 @@ import { fetchTurn, turnFile } from "./turn-replay.js";
 import { createAmmoLoader } from "./ammo-loader.js";
 import { filterPhysics } from "./physics-groups.js";
 import { PhysicsLayer } from "./physics-layer.js";
-import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose } from "./speech-actions.js";
+import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
@@ -239,6 +239,8 @@ let speech = null;
 let speechClip = null;
 /** @type {{ clip: Promise<import("./speech-player.js").SpeechClip>, expression: string, weight: number, text: string, filler?: boolean }[]} */
 const speechQueue = [];
+/** The mood of the clip taken off the queue but not started yet, or null (#287). */
+let startingMood = null;
 /** Bumped on every new response or stop, so stale clip loads are discarded. */
 let liveRun = 0;
 /** Counts clips started, so a delayed action (#269) plays only during its own clip. */
@@ -1770,6 +1772,7 @@ async function playNextSpeech() {
   let run = liveRun;
   while (speechQueue.length > 0) {
     const next = speechQueue.shift();
+    startingMood = next.weight > 0 ? next.expression : null;
     try {
       const clip = await next.clip;
       if (run !== liveRun) {
@@ -1778,6 +1781,7 @@ async function playNextSpeech() {
         continue;
       }
       applyMood(next.expression, next.weight);
+      startingMood = null;
       const started = await speech.play(clip);
       if (run !== liveRun) {
         run = liveRun;
@@ -1808,11 +1812,19 @@ async function playNextSpeech() {
     }
   }
   speechStarting = false;
+  startingMood = null;
   syncReplayControls();
   if (!speech.playing) {
     // The last queued clip could not be played; the response may still be over.
     relaxAfterSpeech();
   }
+}
+
+/** @returns {string | null} The mood the next clip starts, starting or queued, or null (#287). */
+function nextClipMood() {
+  if (startingMood) return startingMood;
+  const next = speechQueue[0];
+  return next && next.weight > 0 ? next.expression : null;
 }
 
 /** @returns {boolean} Whether no clip is playing, loading or queued. */
@@ -2677,7 +2689,14 @@ function animate() {
   // Only a reload while she yawns crossfades; update() finishes that crossfade.
   yawnPose?.update(delta);
   yawnPose?.apply();
-  heldPose?.update(delta);
+  // A speech pose waits for the thinking arm under it, then eases out onto it (#287).
+  heldPose?.update(delta, { keep: keepSpeechPose({
+    spoken: spokenSource(heldPoseSource),
+    speaking: !speechIdle(),
+    thinkingActive: thinkingPose.active,
+    thinkingWeight: thinkingPose.weight,
+    nextMood: nextClipMood(),
+  }) });
   heldPose?.apply();
   refreshHeldPoseButtons();
   followIdlePoseAction();

@@ -1,0 +1,108 @@
+// Hand clearance audit (#205). Run tools/morph-grid/setup.js first (bridge
+// mocked), optionally set globalThis.__handClearance = { out, grid, actions }
+// with browser_evaluate, then run this file with browser_run_code_unsafe.
+// It plays every body action in both idle poses, samples both wrists each
+// frame, and returns the Markdown report and the failures. With `out`, it also
+// saves a grid of the listed actions (and any failing one) at their peak, in
+// front, three-quarter and side views. See docs/hand-clearance.md.
+async (page) => {
+  page.setDefaultTimeout(900000);
+  const spec = await page.evaluate(() => globalThis.__handClearance ?? {});
+  const run = await page.evaluate(async ({ actions: only }) => {
+    const { summarise, failures, report } = await import('/tools/hand-clearance/clearance.js');
+    const preview = globalThis.__yidhariPreview;
+    if (!preview?.mesh) throw new Error('Open the renderer with tools/morph-grid/setup.js first.');
+    const skeleton = preview.mesh.skeleton;
+    const Vector = skeleton.bones[0].position.constructor;
+    const wrist = (name) => Math.abs(skeleton.getBoneByName(name).getWorldPosition(new Vector()).x);
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Only the action may move the arms: no sway, cursor gaze or arm drift.
+    const toggles = ['#sway-toggle', '#cursor-gaze-toggle',
+      ...[...document.querySelectorAll('#actions input')].filter((box) => /arm-drift/.test(box.id + box.name + box.value)).map((box) => `#${CSS.escape(box.id)}`)];
+    const was = Object.fromEntries(toggles.map((selector) => [selector, document.querySelector(selector)?.checked]));
+    for (const selector of toggles) if (document.querySelector(selector)?.checked) document.querySelector(selector).click();
+    const poseButtons = [...document.querySelectorAll('#rest-pose-controls button')];
+    const startPose = poseButtons.find((button) => button.getAttribute('aria-pressed') === 'true');
+    const buttons = [...document.querySelectorAll('#action-play-controls button[data-action]')]
+      .filter((button) => !only || only.includes(button.dataset.action));
+    const results = [];
+    for (const poseButton of poseButtons) {
+      poseButton.click();
+      await wait(2500);
+      for (const button of buttons) {
+        await wait(400);
+        const t0 = performance.now();
+        const samples = [{ t: 0, right: wrist('右手首'), left: wrist('左手首') }];
+        button.click();
+        while (performance.now() - t0 < 7000) {
+          await frame();
+          samples.push({ t: (performance.now() - t0) / 1000, right: wrist('右手首'), left: wrist('左手首') });
+          if (button.getAttribute('aria-pressed') !== 'true' && performance.now() - t0 > 800) break;
+        }
+        await wait(1000);
+        const pose = poseButton.textContent.trim().toLowerCase();
+        results.push({ pose, action: button.dataset.action, ...summarise(samples) });
+      }
+    }
+    startPose?.click();
+    for (const selector of toggles) {
+      const box = document.querySelector(selector);
+      if (box && box.checked !== was[selector]) box.click();
+    }
+    return { results, report: report(results), failures: failures(results) };
+  }, spec);
+
+  if (!spec.out) return { report: run.report, failures: run.failures };
+
+  // The grid: each listed or failing action at its peak, in three views, for both poses.
+  const names = [...new Set([...(spec.grid ?? []), ...run.failures.map(({ action }) => action)])];
+  const views = [['front', 0], ['three-quarter', Math.PI / 4], ['side', Math.PI / 2]];
+  const shots = [];
+  const canvas = await page.locator('canvas').first().boundingBox();
+  const clip = { x: Math.max(0, canvas.x), y: canvas.y, width: Math.min(canvas.width, 520), height: canvas.height };
+  const setup = async (rotation) => page.evaluate(async (rotation) => {
+    const physics = document.querySelector('#physics-toggle');
+    if (physics?.checked) physics.click();
+    for (const selector of ['#sway-toggle', '#cursor-gaze-toggle']) {
+      const box = document.querySelector(selector);
+      if (box?.checked) box.click();
+    }
+    globalThis.__yidhariPreview.frameCamera('bust');
+    globalThis.__yidhariPreview.mesh.rotation.y = rotation;
+  }, rotation);
+  await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2);
+  for (const pose of [...new Set(run.results.map((result) => result.pose))]) {
+    await page.getByRole('button', { name: pose, exact: false }).first().click();
+    await page.waitForTimeout(2500);
+    for (const [view, rotation] of views) {
+      await setup(rotation);
+      await page.mouse.wheel(0, 900);
+      await page.waitForTimeout(800);
+      shots.push([`${pose} · rest · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
+      for (const name of names) {
+        const result = run.results.find((entry) => entry.pose === pose && entry.action === name);
+        if (!result) continue;
+        await page.locator(`#action-play-controls button[data-action="${name}"]`).click();
+        await page.waitForTimeout(Math.max(100, result.peak * 1000));
+        shots.push([`${pose} · ${name} @ ${result.peak.toFixed(1)} s · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
+        await page.waitForTimeout(4000);
+      }
+    }
+  }
+  await page.evaluate(() => {
+    globalThis.__yidhariPreview.mesh.rotation.y = 0;
+    const physics = document.querySelector('#physics-toggle');
+    if (physics && !physics.checked) physics.click();
+    globalThis.__yidhariPreview.frameCamera('bust');
+  });
+  const cols = views.length * (names.length + 1);
+  const escape = (text) => String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const width = Math.round(clip.width / 2);
+  const grid = await page.context().newPage();
+  await grid.setContent(`<style>body{margin:0;background:#222;color:#fff;font:13px sans-serif;display:grid;align-content:start;grid-template-columns:repeat(${Math.min(cols, 6)},${width}px);gap:4px;width:${Math.min(cols, 6) * (width + 4)}px}figure{margin:0}img{display:block;width:${width}px}figcaption{padding:2px 6px}</style>`
+    + shots.map(([label, png]) => `<figure><img src="data:image/png;base64,${png}"><figcaption>${escape(label)}</figcaption></figure>`).join(''));
+  await grid.screenshot({ path: spec.out, fullPage: true });
+  await grid.close();
+  return { report: run.report, failures: run.failures, grid: `${shots.length} cells → ${spec.out}` };
+}

@@ -159,7 +159,7 @@ An optional sidecar next to the VPD, committed with it so it travels with
 | --- | --- | --- |
 | `label`, `description` | none | Shown to the agent in the `play_action` description |
 | `speech` | `true` | Whether the pose may play while she speaks. A big two-arm pose can opt out |
-| `speechHold` | `2` s | How long she holds it while speaking (clamped to 0.5–4 s). Buttons and idle picks keep the 4 s hold |
+| `speechHold` | `2` s | How long she holds it while speaking (clamped to 0.5–4 s), at least. A `thinking` clip next keeps it until the thinking arm is up (#287). Buttons and idle picks keep the 4 s hold |
 
 A missing or unreadable sidecar gives the defaults.
 
@@ -197,7 +197,10 @@ list shows the first one only. Uploads refuse such pairs.
 - **Layering.** Body actions play through `IdleMotion` on top of the speech
   body sway, so they ease in and out through the same springs. A button or
   the next speech action switches, as before.
-- **Poses while speaking** play for their `speechHold`. Whether a pose may
+- **Poses while speaking** play for their `speechHold`, kept longer while the
+  thinking arm rises or the next clip starts the `thinking` mood, so a pose
+  hands over to the hand-to-chin pose in one move whatever the headline's
+  length (#287, see [Handing over to the thinking arm](./held-poses.md#handing-over-to-the-thinking-arm-287)). Whether a pose may
   replace the one showing, and whether she is speaking, are checked again
   after the pose's settings and file load, right before it plays (review of
   #271), so a button pose started meanwhile is kept. An unknown pose lists the
@@ -235,5 +238,7 @@ but any `[@…]` tag it writes is still parsed, and never spoken.
   and the tentacle actions, action references, the gate, the toggle and the
   bridge-client checks.
 - `tests/renderer/held-pose.test.mjs`: `quietMouth`.
+- `tests/renderer/pose-handover.test.mjs`: the pose → thinking handover for
+  short and long headlines (#287).
 - Replays: `tests/test_replay_store.py` (the action in `turn.json`),
   `tests/renderer/speech-replay.test.mjs` and `turn-replay.test.mjs`.

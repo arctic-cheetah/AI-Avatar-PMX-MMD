@@ -14,6 +14,8 @@ const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "
   "turn", "forward"];
 /** The actions idle and sleep pick from; the speech gestures (#282) only play on demand. */
 const NAMES = Object.keys(ACTIONS).filter((name) => ACTIONS[name].idle !== false);
+/** The ones sleep may pick too: all but the happy hop (`sleep: false`). */
+const SLEEP_NAMES = NAMES.filter((name) => ACTIONS[name].sleep !== false);
 
 /** Random numbers from a fixed list, repeating the last one. */
 const scripted = (...values) => {
@@ -39,11 +41,13 @@ function play(motion, state, seconds, { fps = 60, from = 0, every = 0 } = {}) {
 }
 
 /** A random roll that picks the named action when all are ticked, whatever the weights are. */
-function rollFor(name) {
+function rollFor(name, { asleep = false } = {}) {
+  const names = asleep ? SLEEP_NAMES : Object.keys(ACTIONS);
+  const total = names.reduce((sum, key) => sum + ACTIONS[key].weight, 0);
   let start = 0;
-  for (const [key, action] of Object.entries(ACTIONS)) {
-    if (key === name) return start + action.weight / 2;
-    start += action.weight;
+  for (const key of names) {
+    if (key === name) return (start + ACTIONS[key].weight / 2) / total;
+    start += ACTIONS[key].weight;
   }
   throw new Error(`No action ${name}`);
 }
@@ -58,7 +62,7 @@ function awake(name, seconds = 5) {
 
 /** Play the named action as the first sleep action (interval 30 s), until it has eased back. */
 function asleep(name, seconds = 5) {
-  const motion = new IdleMotion({ random: scripted(rollFor(name), 0.9, 0) });
+  const motion = new IdleMotion({ random: scripted(rollFor(name, { asleep: true }), 0.9, 0) });
   play(motion, "sleepy", 29.9, { every: 30 });
   const poses = play(motion, "sleepy", seconds, { from: 29.9, every: 30 });
   return { kind: motion.sleepAction, poses };
@@ -85,7 +89,7 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
   assert.deepEqual(NAMES, ["glance", "tilt-left", "tilt-right", "shrug-left", "shrug-right", "shrug-both", "sigh", "stretch-yawn", "nod", "sneeze",
     "wink-left", "wink-right", "look-around", "shiver", "hiccup", "nodding-off",
     "humming-bob", "contented-smile", "eyebrow-raise", "deep-breath",
-    "sniffle", "neck-roll", "weight-shift", "shy-look-away"]);
+    "sniffle", "neck-roll", "weight-shift", "shy-look-away", "hop"]);
   // The sigh is fixed at 15 % (the user, 14 Nov 2026): new actions never take from it.
   assert.ok(Math.abs(ACTIONS.sigh.weight - 0.15) < 1e-12, "the sigh keeps 15 %");
   const total = Object.values(ACTIONS).reduce((sum, action) => sum + action.weight, 0);
@@ -389,10 +393,11 @@ const SHOWS = {
   "neck-roll": (poses) => peak(poses, "headPitch") > 2 * DEG && peak(poses, "tilt") > 1.5 * DEG,
   "weight-shift": (poses) => peak(poses, "lean") > 2 * DEG,
   "shy-look-away": (poses) => peak(poses, "shy") > 0.9 && poses.some((p) => p.glance && p.glance.y > 0.3),
+  hop: (poses) => Math.max(...poses.map((p) => p.hop)) > 0.8 && Math.min(...poses.map((p) => p.hop)) < -0.5,
 };
 
-test("every action also plays while asleep", () => {
-  for (const name of NAMES) {
+test("every action but the hop also plays while asleep", () => {
+  for (const name of SLEEP_NAMES) {
     const { kind, poses } = asleep(name);
     assert.equal(kind, name);
     assert.ok(SHOWS[name](poses), `${name} shows while asleep`);
@@ -407,7 +412,7 @@ test("each sleepy interval picks its action at random from all of them", () => {
     play(motion, "sleepy", 0.1, { from: k * 20 - 0.05, every: 20 });
     seen.add(motion.sleepAction);
   }
-  assert.deepEqual([...seen].sort(), [...NAMES].sort());
+  assert.deepEqual([...seen].sort(), [...SLEEP_NAMES].sort());
 });
 
 test("a new sleepy period starts its interval count again", () => {

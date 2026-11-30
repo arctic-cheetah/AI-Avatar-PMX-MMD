@@ -151,7 +151,10 @@ test("hip sliders: the same five, a wider rotation limit for the tiny model limi
   assert.deepEqual(Object.keys(HIP_TUNING), Object.keys(CHEST_TUNING));
   assert.ok(HIP_TUNING.limit.max >= 4, `the hips' ±0.05–0.14 rad limits need room: ×${HIP_TUNING.limit.max}`);
   assert.ok(HIP_TUNING.stiffness.min > 0);
-  assert.deepEqual({ ...DEFAULT_HIP_TUNING }, HIP_MODEL, "nothing changes until the user picks values");
+});
+
+test("the hip defaults are the user's pick from the hop test (1 Dec 2026)", () => {
+  assert.deepEqual({ ...DEFAULT_HIP_TUNING }, { damping: 0.95, stiffness: 1, mass: 3.25, limit: 1.95, bounce: 0 });
 });
 
 test("readTuning clamps to the group's own sliders", () => {

@@ -308,6 +308,8 @@ so their place in the frame doesn't matter to physics.
 | Physics · 物理 | `yidhari.physics` | on |
 | Chest physics · 胸 | `yidhari.physics.chest` | off |
 | Hip physics · 腰 | `yidhari.physics.hips` | off |
+| Chest tuning (#290) | `yidhari.physics.chest.tuning` | the user's pick (damping 0.4, stiffness ×0.5, mass ×3.25, limit ×1, bounce 0.5) |
+| Hip tuning (#292) | `yidhari.physics.hips.tuning` | the user's pick (damping 0.95, stiffness ×1, mass ×3.25, limit ×1.95, bounce 0) |
 | Physics steps (65–120 /s) | `yidhari.physics.rate` | 120 |
 | Tentacle wave · 触手 | `yidhari.tentacles` | on |
 | Wave size (0–6) | `yidhari.tentacles.size` | 0.4 |
@@ -315,6 +317,109 @@ so their place in the frame doesn't matter to physics.
 The main toggle is the kill-switch. The chest and hip toggles change their
 groups independently (a change rebuilds), and they keep their choice while
 physics is off. `bindStoredToggle` takes `defaultOn: false` for these.
+
+### Chest tuning (#290)
+
+During the happy hop (#286) the user saw that her chest stayed still while her
+hair and tails had inertia, even with **Chest physics · 胸** on. The model's
+own values (read from the loaded PMX on 30 Nov 2026) explain it:
+
+| Setting | Model value | Effect |
+| --- | --- | --- |
+| Damping, linear and angular | 1.0 on every moving chest body | Bullet's maximum: any wobble stops at once |
+| Joint rotation springs `胸上` / `胸下` | 100 / 80 / 100 | Stiff, so they snap straight back |
+| Joint rotation spring `胸上2` | 20 | Softer, but still damped |
+| Mass | 0.1–0.2 | Light, so little follow-through |
+| Rotation limit | up to 0.7 rad | |
+| Restitution | 0 | |
+
+Five sliders under the chest toggle override these before MMDPhysics builds.
+The defaults are the user's pick from testing the hop (1 Dec 2026). The
+model's own values (damping 1, every scale ×1, bounce 0) still change nothing:
+
+| Slider | Range | Default | What it does |
+| --- | --- | --- | --- |
+| Damping · 減衰 | 0–1 | 0.4 | Sets linear and angular damping. Lower lets the chest rebound for longer |
+| Spring stiffness · 硬さ | ×0.05–×2 | ×0.5 | Scales the joints' rotation and position springs. Lower is softer, slower and bigger |
+| Mass · 重さ | ×0.25–×4 | ×3.25 | Scales the bodies' mass. Heavier lags further behind the body |
+| Rotation limit · 可動域 | ×0.25–×2 | ×1 | Scales the joints' rotation limits, so the chest can swing further |
+| Bounce · 弾み | 0–1 | 0.5 | Sets restitution: how much a body bounces off another (on contact only) |
+
+- **Saved.** The values are saved as JSON in `yidhari.physics.chest.tuning`,
+  clamped on read. **Reset** goes back to the defaults (the user's pick).
+- **Applied on release.** A change rebuilds the physics (`PhysicsLayer.rebuild()`),
+  as the group toggles do, once the slider is released. Dragging only updates the number.
+- **Chest only.** `tuneGroup()` in `renderer/physics-tuning.js` copies only
+  the chest group's dynamic bodies and the joints that touch them. Kinematic
+  anchors, other groups and the parsed model stay as they are. It runs before
+  `filterPhysics()`, so body indices don't change.
+- **Stiffness has a floor.** It stops at ×0.05, because a spring of 0 switches
+  Bullet's spring off and the chest would hang loose.
+- **Chest physics must be on** for the sliders to do anything, since the
+  chest group is only simulated when its toggle is ticked.
+
+**Measured on the model** (30 Nov 2026, `?bridge=off` page): the furthest any
+chest bone moves from its rest place relative to `上半身2`, during one action:
+
+| Tuning | Small bow | Shrug both |
+| --- | --- | --- |
+| Model values (damping 1, ×1, ×1, ×1, 0) | 0.02 | |
+| Damping 0.3, stiffness ×0.3 | 0.05 | |
+| Loosest (damping 0, stiffness ×0.05, mass ×4, limit ×2) | 0.21 | 0.22 |
+
+No NaN at any setting. At the model's values the movement is back to 0.02.
+These were measured before the user picked the defaults.
+
+### Hip tuning (#292)
+
+Her hips and thighs didn't rebound either. The `hips` group's own values (16
+dynamic bodies: `左/右尻上`, `尻下`, `ひざ2`, `足2` and their `錘` weights,
+read on 1 Dec 2026) have the same cause, with even tighter limits:
+
+| Setting | Model value |
+| --- | --- |
+| Damping, linear and angular | 1.0 on every body |
+| Joint rotation springs | 80 / 0 / 80 |
+| Rotation limits | ±0.05–0.14 rad |
+| `錘` weight joints | Springs 100000, limits 0: locked |
+| Mass | 1 |
+| Restitution | 0 |
+
+The same five sliders sit under **Hip physics · 腰**, saved in
+`yidhari.physics.hips.tuning`, with **Reset hip tuning**. They work like the
+chest's (`tuneGroup(…, "hips", …)`), with two differences:
+
+- **Rotation limit goes up to ×6.** The model's limits are so small that even
+  a soft spring can barely swing at ×2.
+- **Locked joints are left alone.** A joint with no rotation room (every limit
+  0) is how a `錘` weight hangs on its body, so its springs and limits are
+  never scaled. The weights stay attached however soft the rest gets. (No chest
+  joint is locked, so this changes nothing there.)
+
+The defaults are the user's pick from testing the hop (1 Dec 2026). They keep
+the damping high and give the hips heavier bodies and twice the room to swing.
+The model's own values (damping 1, every scale ×1, bounce 0) still change nothing.
+
+**Measured on the model** (1 Dec 2026, `?bridge=off` page with the hop, hip
+physics on). This is the furthest the four `尻` bones turn from where they were,
+over one hop, for two hops in a row. The `ひざ2` and `足2` bones are left out,
+because the hop's own knee bend turns their parents.
+
+| Tuning | Hop 1 | Hop 2 |
+| --- | --- | --- |
+| Model values | 8.4° | 8.9° |
+| Damping 0.4, stiffness ×0.5, mass ×2, limit ×4, bounce 0.3 | 9.1° | 23.4° (still swinging from hop 1) |
+| Loosest (damping 0, ×0.05, ×4, ×6, bounce 1) | 55° | 76°: floppy, but no NaN |
+
+**Reset** brought it back to 8.2° (measured at the model's values, before the user picked the defaults).
+
+| Slider | Range | Default |
+| --- | --- | --- |
+| Damping · 減衰 | 0–1 | 0.95 |
+| Spring stiffness · 硬さ | ×0.05–×2 | ×1 |
+| Mass · 重さ | ×0.25–×4 | ×3.25 |
+| Rotation limit · 可動域 | ×0.25–×6 | ×1.95 |
+| Bounce · 弾み | 0–1 | 0 |
 
 ## Tentacle wave (#182)
 

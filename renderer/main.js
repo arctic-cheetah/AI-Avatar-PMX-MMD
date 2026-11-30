@@ -70,6 +70,7 @@ import {
 import { fetchTurn, turnFile } from "./turn-replay.js";
 import { createAmmoLoader } from "./ammo-loader.js";
 import { filterPhysics } from "./physics-groups.js";
+import { CHEST_TUNING, HIP_TUNING, readTuning, tuneGroup } from "./physics-tuning.js";
 import { PhysicsLayer } from "./physics-layer.js";
 import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
@@ -2401,7 +2402,10 @@ async function buildPhysics(groups) {
   const rigBones = data.bones.map((bone) => ({ name: bone.name, parent: bone.parentIndex }));
   // The loader's copies, not the raw PMX: it turns 40 physics+bone (type 2)
   // chain bodies into type 1, which stops them vibrating against their parent.
-  const loaded = object.geometry.userData.MMD;
+  // The chest's and hips' own values damp them still (#290, #292): the sliders override them before filtering.
+  const { rigidBodies, constraints } = object.geometry.userData.MMD;
+  const chest = tuneGroup(rigidBodies, constraints, "chest", chestTuning.get());
+  const loaded = tuneGroup(chest.rigidBodies, chest.constraints, "hips", hipTuning.get());
   // Only the curl's root keeps physics; the rest of the spiral follows it rigidly.
   const rigid = pinnedBones(rigBones, RIGID_STRANDS);
   const filtered = filterPhysics(loaded.rigidBodies, loaded.constraints, groups,
@@ -2503,6 +2507,55 @@ bindStoredToggle(chestPhysicsToggle, "yidhari.physics.chest", (on) => physics.se
   { defaultOn: false });
 bindStoredToggle(hipPhysicsToggle, "yidhari.physics.hips", (on) => physics.setGroup("hips", on),
   { defaultOn: false });
+
+/**
+ * Tuning sliders for one physics group (#290 chest, #292 hips): built from the
+ * group's specs, saved under `yidhari.physics.<group>.tuning`, and applied by
+ * rebuilding the physics when a slider is let go.
+ * @param {string} group Physics group id.
+ * @param {Record<string, { label: string, min: number, max: number, step: number, default: number, scale?: boolean }>} specs
+ * @returns {{ get: () => ReturnType<typeof readTuning> }} The group's current tuning, for buildPhysics().
+ */
+function bindTuningSliders(group, specs) {
+  const key = `yidhari.physics.${group}.tuning`;
+  let stored = null;
+  try { stored = localStorage.getItem(key); } catch { /* Use the defaults. */ }
+  let tuning = readTuning(stored, specs);
+  const panel = document.querySelector(`#${group}-tuning`);
+  const inputs = {};
+  const text = (name, value) => (specs[name].scale ? `×${value.toFixed(2)}` : value.toFixed(2));
+  const apply = (next) => {
+    tuning = readTuning(JSON.stringify(next), specs);
+    for (const [name, { input, output }] of Object.entries(inputs)) {
+      input.value = String(tuning[name]);
+      output.textContent = text(name, tuning[name]);
+    }
+    try { localStorage.setItem(key, JSON.stringify(tuning)); } catch { /* Session-only. */ }
+    if (physics.groups.has(group)) physics.rebuild();
+  };
+  for (const [name, spec] of Object.entries(specs)) {
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const id = `${group}-tuning-${name}`;
+    const label = Object.assign(document.createElement("label"), { htmlFor: id, textContent: spec.label });
+    const input = Object.assign(document.createElement("input"), {
+      id, type: "range", min: String(spec.min), max: String(spec.max), step: String(spec.step), value: String(tuning[name]),
+    });
+    const output = Object.assign(document.createElement("output"), { textContent: text(name, tuning[name]) });
+    output.htmlFor = id;
+    // Dragging shows the number; letting go rebuilds once.
+    input.addEventListener("input", () => { output.textContent = text(name, Number(input.value)); });
+    input.addEventListener("change", () => apply({ ...tuning, [name]: Number(input.value) }));
+    row.append(label, input, output);
+    panel.insertBefore(row, panel.lastElementChild);
+    inputs[name] = { input, output };
+  }
+  document.querySelector(`#${group}-tuning-reset`).addEventListener("click", () => apply({}));
+  return { get: () => tuning };
+}
+
+const chestTuning = bindTuningSliders("chest", CHEST_TUNING);
+const hipTuning = bindTuningSliders("hips", HIP_TUNING);
 
 /**
  * Capture the rest pose of every bone a dynamic body drives, then let physics

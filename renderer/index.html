@@ -142,7 +142,13 @@
       <label class="check"><input id="sway-toggle" type="checkbox" checked disabled>Slow sway · ゆらぎ</label>
       <label class="check" title="Hair, hat, tails, bag and chains move with her. Switch off to save CPU."><input id="physics-toggle" type="checkbox" checked>Physics · 物理</label>
       <label class="check sub-check"><input id="chest-physics-toggle" type="checkbox">Chest physics · 胸</label>
+      <div id="chest-tuning" class="sub-sliders" title="How her chest rebounds and jiggles (#290). Applied when you let go of a slider; needs Chest physics on.">
+        <button id="chest-tuning-reset" type="button">Reset chest tuning</button>
+      </div>
       <label class="check sub-check"><input id="hip-physics-toggle" type="checkbox">Hip physics · 腰</label>
+      <div id="hips-tuning" class="sub-sliders" title="How her hips and thighs rebound and jiggle (#292). Applied when you let go of a slider; needs Hip physics on.">
+        <button id="hips-tuning-reset" type="button">Reset hip tuning</button>
+      </div>
       <div class="slider-row" title="How many physics steps per second. 120 (two per 60 fps frame) is the smoothest; 65 is the model's default.">
         <label for="physics-rate">Physics steps</label>
         <input id="physics-rate" type="range" min="65" max="120" step="5" value="120">

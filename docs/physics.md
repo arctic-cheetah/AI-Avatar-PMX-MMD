@@ -308,6 +308,7 @@ so their place in the frame doesn't matter to physics.
 | Physics · 物理 | `yidhari.physics` | on |
 | Chest physics · 胸 | `yidhari.physics.chest` | off |
 | Hip physics · 腰 | `yidhari.physics.hips` | off |
+| Chest tuning (#290) | `yidhari.physics.chest.tuning` | the model's values |
 | Physics steps (65–120 /s) | `yidhari.physics.rate` | 120 |
 | Tentacle wave · 触手 | `yidhari.tentacles` | on |
 | Wave size (0–6) | `yidhari.tentacles.size` | 0.4 |
@@ -315,6 +316,45 @@ so their place in the frame doesn't matter to physics.
 The main toggle is the kill-switch. The chest and hip toggles change their
 groups independently (a change rebuilds), and they keep their choice while
 physics is off. `bindStoredToggle` takes `defaultOn: false` for these.
+
+### Chest tuning (#290)
+
+During the happy hop (#286) the user saw that her chest stayed still while her
+hair and tails had inertia, even with **Chest physics · 胸** on. The model's
+own values (read from the loaded PMX on 30 Nov 2026) explain it:
+
+| Setting | Model value | Effect |
+| --- | --- | --- |
+| Damping, linear and angular | 1.0 on every moving chest body | Bullet's maximum: any wobble stops at once |
+| Joint rotation springs `胸上` / `胸下` | 100 / 80 / 100 | Stiff, so they snap straight back |
+| Joint rotation spring `胸上2` | 20 | Softer, but still damped |
+| Mass | 0.1–0.2 | Light, so little follow-through |
+| Rotation limit | up to 0.7 rad | |
+| Restitution | 0 | |
+
+Five sliders under the chest toggle override these before MMDPhysics builds.
+Their defaults are the model's values, so nothing changes until one moves:
+
+| Slider | Range | Default | What it does |
+| --- | --- | --- | --- |
+| Damping · 減衰 | 0–1 | 1 | Sets linear and angular damping. Lower lets the chest rebound for longer |
+| Spring stiffness · 硬さ | ×0.05–×2 | ×1 | Scales the joints' rotation and position springs. Lower is softer, slower and bigger |
+| Mass · 重さ | ×0.25–×4 | ×1 | Scales the bodies' mass. Heavier lags further behind the body |
+| Rotation limit · 可動域 | ×0.25–×2 | ×1 | Scales the joints' rotation limits, so the chest can swing further |
+| Bounce · 弾み | 0–1 | 0 | Sets restitution: how much a body bounces off another (on contact only) |
+
+- **Saved.** The values are saved as JSON in `yidhari.physics.chest.tuning`,
+  clamped on read. **Reset** goes back to the model's values.
+- **Applied on release.** A change rebuilds the physics (`PhysicsLayer.rebuild()`),
+  as the group toggles do, once the slider is released. Dragging only updates the number.
+- **Chest only.** `tuneGroup()` in `renderer/physics-tuning.js` copies only
+  the chest group's dynamic bodies and the joints that touch them. Kinematic
+  anchors, other groups and the parsed model stay as they are. It runs before
+  `filterPhysics()`, so body indices don't change.
+- **Stiffness has a floor.** It stops at ×0.05, because a spring of 0 switches
+  Bullet's spring off and the chest would hang loose.
+- **Chest physics must be on** for the sliders to do anything, since the
+  chest group is only simulated when its toggle is ticked.
 
 ## Tentacle wave (#182)
 

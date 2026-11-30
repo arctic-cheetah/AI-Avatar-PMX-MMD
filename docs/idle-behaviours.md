@@ -326,9 +326,15 @@ body, `上半身`, pitching toward the viewer).
 ### Happy hop (#286)
 
 `hop` is a small, happy jump: she bends her knees, springs up, lands softly
-and settles, smiling the whole way. It is an on-demand gesture like the #282
-ones (`idle: false`), and it is speech-safe, so `[@hop]` fits a "yay!" or
-good news.
+and settles, smiling the whole way. It is speech-safe, so `[@hop]` fits a
+"yay!" or good news.
+
+**While idle too** (the user asked on 1 Dec 2026). The hop started as an
+on-demand gesture like the #282 ones. Now idle may pick it with a shrug's
+share (½ a glance), so a happy hop now and then is rare, and it has its own
+**Actions** tick. It is the one action marked `sleep: false`: she never hops
+in her sleep, even with only the hop ticked. The sleep interval then simply
+passes with nothing played.
 
 | Time | Phase | `hop` (hips, model units) | Other channels |
 | --- | --- | --- | --- |

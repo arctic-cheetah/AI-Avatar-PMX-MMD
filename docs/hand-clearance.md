@@ -53,7 +53,9 @@ renderer, like the [comparison grids](./pmx-morph-catalog.md#comparison-grids):
 
 1. **`tools/morph-grid/setup.js`** opens the renderer at 1280×800 and mocks
    the bridge socket, so the audit page never takes over the live avatar's
-   voice.
+   voice. On another server, open `…/renderer/?bridge=off` and mock the
+   socket the same way: `serve.py --no-bridge` alone does not stop the page
+   connecting to a running bridge.
 2. **Optional spec**, set with `browser_evaluate`:
 
    ```js
@@ -75,3 +77,24 @@ renderer, like the [comparison grids](./pmx-morph-catalog.md#comparison-grids):
 Side and three-quarter views turn the whole model about its vertical axis,
 after the measurements. Physics is off while the grid is taken, so the hair
 does not swing with the turn.
+
+## Results (1 December 2026)
+
+Run on the private model with the bridge mocked, on a test page with
+`?bridge=off`. Line: |x| ≥ 2.33 (the natural pose's resting wrists at 2.43,
+less 0.1). **All 56 runs pass** (28 body actions × 2 idle poses).
+
+| Action | Clean pose: inward R / L, lowest | Natural pose: inward R / L, lowest | Note |
+| --- | --- | --- | --- |
+| Shrugs, sigh, sneeze, hiccup, deep breath, bow, lean and the other head and face actions | 0.00 / 0.00, 2.80 | 0.00 / 0.00, 2.43 | The #236 counter keeps the arms hanging |
+| `shiver` | 0.04 / 0.03, 2.76 | 0.04 / 0.03, 2.39 | The tremble |
+| `weight-shift` | 0.00 / 0.06, 2.76 | 0.06 / 0.00, 2.37 | The 3° lean carries an arm with it |
+| `stretch-yawn` | 1.84 / 0.47, 0.96 / 2.35 | 1.53 / 0.09, 0.90 / 2.35 | Her right hand rises under her chin (#270, exempt); the other arm lands at 2.35 in both poses |
+
+Before #236, the 12° shrug moved her right hand 1.34 in, to about 1.64 from
+her centre.
+
+The labelled grid of the stretch, shrug, bow and weight shift, in front,
+three-quarter and side views for both poses, is in
+`assets/private/hand-clearance/audit-v1.png` (gitignored): no hand passes
+into her body.

@@ -20,15 +20,15 @@ export const CHEST_TUNING = Object.freeze({
 });
 
 /**
- * Hip sliders (#292): the model's own values until the user picks theirs. The
- * hips' rotation limits are tiny (±0.05–0.14 rad), so the limit goes to ×6.
+ * Hip sliders (#292), with the user's pick from the hop test (1 Dec 2026) as
+ * defaults. The hips' rotation limits are tiny (±0.05–0.14 rad), so the limit goes to ×6.
  */
 export const HIP_TUNING = Object.freeze({
   ...CHEST_TUNING,
-  damping: Object.freeze({ ...CHEST_TUNING.damping, default: 1 }),
+  damping: Object.freeze({ ...CHEST_TUNING.damping, default: 0.95 }),
   stiffness: Object.freeze({ ...CHEST_TUNING.stiffness, default: 1 }),
-  mass: Object.freeze({ ...CHEST_TUNING.mass, default: 1 }),
-  limit: Object.freeze({ ...CHEST_TUNING.limit, max: 6, default: 1 }),
+  mass: Object.freeze({ ...CHEST_TUNING.mass, default: 3.25 }),
+  limit: Object.freeze({ ...CHEST_TUNING.limit, max: 6, default: 1.95 }),
   bounce: Object.freeze({ ...CHEST_TUNING.bounce, default: 0 }),
 });
 
@@ -37,7 +37,7 @@ const defaults = (specs) => Object.freeze(Object.fromEntries(Object.entries(spec
 
 /** The user's pick from testing the hop (1 Dec 2026); damping 1, ×1 scales and bounce 0 would be the model's own values. */
 export const DEFAULT_CHEST_TUNING = defaults(CHEST_TUNING);
-/** The hips' model values, until the user picks theirs (#292). */
+/** The user's hip pick (#292). */
 export const DEFAULT_HIP_TUNING = defaults(HIP_TUNING);
 
 /**

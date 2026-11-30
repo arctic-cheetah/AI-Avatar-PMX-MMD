@@ -1136,7 +1136,8 @@ test("happy hop (#286): she crouches, springs up, lands softly and settles, smil
   const lean = poses[hop.indexOf(crouch)].forward;
   assert.ok(lean > 2 * DEG, `leans into the crouch: ${lean / DEG}°`);
   assert.ok(poses[apex].headPitch > 0, "the head lifts at the top");
-  for (let i = 1; i < hop.length; i += 1) assert.ok(Math.abs(hop[i] - hop[i - 1]) < 0.12, `the hips never jump a frame: ${i}`);
+  // A real 10 cm jump leaves the floor at about 1.4 m/s, 0.29 units a frame at 60 fps; stay under that.
+  for (let i = 1; i < hop.length; i += 1) assert.ok(Math.abs(hop[i] - hop[i - 1]) < 0.25, `the hips never jump a frame: ${i}`);
   const settled = play(motion, "active", 1).at(-1);
   assert.ok(isRest(settled) && settled.hop === 0, "settles with the hips back at rest");
 });

@@ -44,6 +44,37 @@ her mouth to lip sync. An optional `<name>.json` next to the VPD gives it a
 description for the agent, or keeps it out of speech. See
 [Animation actions while speaking](./speech-actions.md#poses-as-actions).
 
+### Handing over to the thinking arm (#287)
+
+A speech pose eases out onto whatever the layers under it wrote. When the
+thinking pose (#217) is already up, the raised fist of `elated-fist` flows
+straight to the hand under her chin in one move, as in this narration:
+
+```text
+[@pose:elated-fist] [excited] The hop ticket is open! [@tilt-right] [thinking] It's medium, not hard.
+```
+
+The user called it 偶然の傑作 (gūzen no kessaku, an accidental masterpiece).
+At first it only worked for a short first sentence. The release starts 3 s
+after the clip starts: 1 s to ease in, then the 2 s `speechHold`. Measured on
+the 30 Nov 2026 clips:
+
+| Headline | Clip | Thinking arm rises | Result before the fix |
+| --- | --- | --- | --- |
+| "The hop ticket is open!" | 1.58 s | at 1.6 s, up by 2.6 s | The fist eased onto the raised arm in one move |
+| "Hai, here comes the combo once more, just for you!" | 3.01 s | from 3.1 s | Both eased at once, so the fist sank toward a half-raised arm, then rose again |
+
+So while she speaks, a speech or agent pose now keeps its hold past its time
+(`keepSpeechPose()` in `speech-actions.js`, `HeldPose.update(delta, { keep })`):
+
+- while the thinking arm is rising (thinking on, weight below 1), or
+- while the next clip, queued or starting, begins the `thinking` mood.
+
+Once the arm is fully up, the pose eases out onto it. The hold never ends
+earlier than before. Without thinking ahead, it ends on time. A pose you
+started from a button or `?pose=` keeps its own time. When speech stops, the
+pose is let go.
+
 ## Uploading a pose from the page
 
 Under the pose buttons, **Upload VPD** sends a `.vpd` file to `serve.py`, which
@@ -152,3 +183,6 @@ Blender.
 reference under a changed rest, the bone mask, missing names, frame-rate-
 independent easing, reversing, release, morphs and swapping poses, on the
 synthetic arm rig.
+`tests/renderer/pose-handover.test.mjs` plays the fist → chin narration frame
+by frame in main.js's layer order for 1.58 s, 3.01 s and 6 s headlines, and
+checks that the arm never drops back toward rest on the way.

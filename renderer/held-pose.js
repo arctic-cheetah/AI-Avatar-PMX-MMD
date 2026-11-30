@@ -319,8 +319,13 @@ export class HeldPose {
     this.driven = Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0;
   }
 
-  /** @param {number} delta Seconds since the last frame. */
-  update(delta) {
+  /**
+   * @param {number} delta Seconds since the last frame.
+   * @param {{ keep?: boolean }} [options] keep: once a played pose's hold is
+   *   up, keep holding it this frame instead of easing out, such as for the
+   *   thinking arm to rise under it (#287). It never ends a hold early.
+   */
+  update(delta, { keep = false } = {}) {
     let rest = Number.isFinite(delta) && delta > 0 ? delta : 0;
     // First: the hold timing below returns early while the pose plays.
     if (this.fade) this.fade.ease.update(rest);
@@ -332,7 +337,7 @@ export class HeldPose {
       const kept = Math.min(rest, this.remaining);
       this.remaining -= kept;
       rest -= kept;
-      if (this.remaining > 0) return;
+      if (this.remaining > 0 || keep) return;
       this.stop();
     }
     this.ease.update(rest);

@@ -399,6 +399,19 @@ chest's (`tuneGroup(…, "hips", …)`), with two differences:
 The defaults are the model's values until the user picks theirs by eye
 during a hop, as with the chest.
 
+**Measured on the model** (1 Dec 2026, `?bridge=off` page with the hop, hip
+physics on). This is the furthest the four `尻` bones turn from where they were,
+over one hop, for two hops in a row. The `ひざ2` and `足2` bones are left out,
+because the hop's own knee bend turns their parents.
+
+| Tuning | Hop 1 | Hop 2 |
+| --- | --- | --- |
+| Model values | 8.4° | 8.9° |
+| Damping 0.4, stiffness ×0.5, mass ×2, limit ×4, bounce 0.3 | 9.1° | 23.4° (still swinging from hop 1) |
+| Loosest (damping 0, ×0.05, ×4, ×6, bounce 1) | 55° | 76°: floppy, but no NaN |
+
+**Reset** brings it back to 8.2°.
+
 | Slider | Range | Default |
 | --- | --- | --- |
 | Damping · 減衰 | 0–1 | 1 |

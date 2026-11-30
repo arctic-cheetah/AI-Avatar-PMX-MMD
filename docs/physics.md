@@ -309,7 +309,7 @@ so their place in the frame doesn't matter to physics.
 | Chest physics · 胸 | `yidhari.physics.chest` | off |
 | Hip physics · 腰 | `yidhari.physics.hips` | off |
 | Chest tuning (#290) | `yidhari.physics.chest.tuning` | the user's pick (damping 0.4, stiffness ×0.5, mass ×3.25, limit ×1, bounce 0.5) |
-| Hip tuning (#292) | `yidhari.physics.hips.tuning` | the model's values |
+| Hip tuning (#292) | `yidhari.physics.hips.tuning` | the user's pick (damping 0.95, stiffness ×1, mass ×3.25, limit ×1.95, bounce 0) |
 | Physics steps (65–120 /s) | `yidhari.physics.rate` | 120 |
 | Tentacle wave · 触手 | `yidhari.tentacles` | on |
 | Wave size (0–6) | `yidhari.tentacles.size` | 0.4 |
@@ -396,8 +396,9 @@ chest's (`tuneGroup(…, "hips", …)`), with two differences:
   never scaled. The weights stay attached however soft the rest gets. (No chest
   joint is locked, so this changes nothing there.)
 
-The defaults are the model's values until the user picks theirs by eye
-during a hop, as with the chest.
+The defaults are the user's pick from testing the hop (1 Dec 2026). They keep
+the damping high and give the hips heavier bodies and twice the room to swing.
+The model's own values (damping 1, every scale ×1, bounce 0) still change nothing.
 
 **Measured on the model** (1 Dec 2026, `?bridge=off` page with the hop, hip
 physics on). This is the furthest the four `尻` bones turn from where they were,
@@ -410,14 +411,14 @@ because the hop's own knee bend turns their parents.
 | Damping 0.4, stiffness ×0.5, mass ×2, limit ×4, bounce 0.3 | 9.1° | 23.4° (still swinging from hop 1) |
 | Loosest (damping 0, ×0.05, ×4, ×6, bounce 1) | 55° | 76°: floppy, but no NaN |
 
-**Reset** brings it back to 8.2°.
+**Reset** brought it back to 8.2° (measured at the model's values, before the user picked the defaults).
 
 | Slider | Range | Default |
 | --- | --- | --- |
-| Damping · 減衰 | 0–1 | 1 |
+| Damping · 減衰 | 0–1 | 0.95 |
 | Spring stiffness · 硬さ | ×0.05–×2 | ×1 |
-| Mass · 重さ | ×0.25–×4 | ×1 |
-| Rotation limit · 可動域 | ×0.25–×6 | ×1 |
+| Mass · 重さ | ×0.25–×4 | ×3.25 |
+| Rotation limit · 可動域 | ×0.25–×6 | ×1.95 |
 | Bounce · 弾み | 0–1 | 0 |
 
 ## Tentacle wave (#182)

@@ -382,6 +382,7 @@ they stay under 0.25° a frame.
 | Ankle while low | Moves at most 0.14 units (about 1 cm). The rig assumes the hips' parent bones are unturned, and the body sway turns them a little |
 | Feet at the top | Rise 1.04 with the hips, toes pointed |
 | 20 hops in a row | No NaN. Tail and hair tips swing up to 5.6 units, against 2.2 when idle, then settle. `センター` is back at its exact rest |
+| Framing (review of #289) | The camera stays still (field of view 32°). At the top the head rises 1.04 units: 45 % of the half-height in `face` (8 units away) and 28 % in `bust` (13 away). Her face and eyes stay in view in both. In `bust`, the top of the hair curl briefly leaves the top edge at the top of the jump |
 
 The side-view grid is in `assets/private/hop-286/` of the main checkout (private
 model, so it isn't committed).

@@ -329,12 +329,12 @@ body, `上半身`, pitching toward the viewer).
 and settles, smiling the whole way. It is speech-safe, so `[@hop]` fits a
 "yay!" or good news.
 
-**While idle too** (the user asked on 1 Dec 2026). The hop started as an
-on-demand gesture like the #282 ones. Now idle may pick it with a shrug's
-share (½ a glance), so a happy hop now and then is rare, and it has its own
-**Actions** tick. It is the one action marked `sleep: false`: she never hops
-in her sleep, even with only the hop ticked. The sleep interval then simply
-passes with nothing played. An idle pick keeps the hop's fast hip spring
+**While idle and asleep too** (the user asked on 1 Dec 2026). The hop
+started as an on-demand gesture like the #282 ones. Now idle and sleep may
+pick it with a shrug's share (½ a glance), so a happy hop now and then is
+rare, and it has its own **Actions** tick. She hops in her sleep as well:
+first it was kept out of sleep, then the user asked for sleepy hops for fun
+(面白い, omoshiroi). An idle or sleep pick keeps the hop's fast hip spring
 (`fast`), which before only button and speech plays had; without it the
 jump blurred into a soft bob.
 

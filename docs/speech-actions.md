@@ -73,7 +73,7 @@ nod at nobody. `tentacle-curl` lifts the tails and coils their ends outward like
 | `[@bow-small]` | Thanks, apologies, greetings (a bow with a hand comes later) |
 | `[@lean-in]` | Listening closely, "tell me more", with a smile |
 | `[@tentacle-curl]` | Confusion, "hmm?" |
-| `[@hop]` | "Yay!", good news, a happy greeting: a small jump with a smile (#286, [Happy hop](./idle-behaviours.md#happy-hop-286)). Idle may also pick it, but sleep never does |
+| `[@hop]` | "Yay!", good news, a happy greeting: a small jump with a smile (#286, [Happy hop](./idle-behaviours.md#happy-hop-286)). Idle and sleep may also pick it |
 
 **Idle and sleep only** actions move the mouth or breath, or read as sleepy,
 so they would fight lip sync: sigh, stretch and yawn, the dozing nod,
@@ -84,9 +84,7 @@ are not speech-safe either, because speech already sways the tails.
 
 To add an action: add it to `ACTIONS` in `renderer/idle-motion.js` and to
 `actions.json`, then run the tests. A gesture meant only for talking gets
-`idle: false` and no `share`, and goes in `SPEECH_GESTURES`. An action that
-idle may pick but sleep should not, like the hop, gets a `share` and
-`sleep: false`.
+`idle: false` and no `share`, and goes in `SPEECH_GESTURES`.
 
 ## Poses as actions
 

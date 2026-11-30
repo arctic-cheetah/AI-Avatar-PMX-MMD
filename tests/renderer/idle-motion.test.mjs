@@ -14,8 +14,6 @@ const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "
   "turn", "forward"];
 /** The actions idle and sleep pick from; the speech gestures (#282) only play on demand. */
 const NAMES = Object.keys(ACTIONS).filter((name) => ACTIONS[name].idle !== false);
-/** The ones sleep may pick too: all but the happy hop (`sleep: false`). */
-const SLEEP_NAMES = NAMES.filter((name) => ACTIONS[name].sleep !== false);
 
 /** Random numbers from a fixed list, repeating the last one. */
 const scripted = (...values) => {
@@ -41,13 +39,11 @@ function play(motion, state, seconds, { fps = 60, from = 0, every = 0 } = {}) {
 }
 
 /** A random roll that picks the named action when all are ticked, whatever the weights are. */
-function rollFor(name, { asleep = false } = {}) {
-  const names = asleep ? SLEEP_NAMES : Object.keys(ACTIONS);
-  const total = names.reduce((sum, key) => sum + ACTIONS[key].weight, 0);
+function rollFor(name) {
   let start = 0;
-  for (const key of names) {
-    if (key === name) return (start + ACTIONS[key].weight / 2) / total;
-    start += ACTIONS[key].weight;
+  for (const [key, action] of Object.entries(ACTIONS)) {
+    if (key === name) return start + action.weight / 2;
+    start += action.weight;
   }
   throw new Error(`No action ${name}`);
 }
@@ -62,7 +58,7 @@ function awake(name, seconds = 5) {
 
 /** Play the named action as the first sleep action (interval 30 s), until it has eased back. */
 function asleep(name, seconds = 5) {
-  const motion = new IdleMotion({ random: scripted(rollFor(name, { asleep: true }), 0.9, 0) });
+  const motion = new IdleMotion({ random: scripted(rollFor(name), 0.9, 0) });
   play(motion, "sleepy", 29.9, { every: 30 });
   const poses = play(motion, "sleepy", seconds, { from: 29.9, every: 30 });
   return { kind: motion.sleepAction, poses };
@@ -396,8 +392,8 @@ const SHOWS = {
   hop: (poses) => Math.max(...poses.map((p) => p.hop)) > 0.8 && Math.min(...poses.map((p) => p.hop)) < -0.5,
 };
 
-test("every action but the hop also plays while asleep", () => {
-  for (const name of SLEEP_NAMES) {
+test("every action also plays while asleep, the happy hop included", () => {
+  for (const name of NAMES) {
     const { kind, poses } = asleep(name);
     assert.equal(kind, name);
     assert.ok(SHOWS[name](poses), `${name} shows while asleep`);
@@ -412,7 +408,7 @@ test("each sleepy interval picks its action at random from all of them", () => {
     play(motion, "sleepy", 0.1, { from: k * 20 - 0.05, every: 20 });
     seen.add(motion.sleepAction);
   }
-  assert.deepEqual([...seen].sort(), [...SLEEP_NAMES].sort());
+  assert.deepEqual([...seen].sort(), [...NAMES].sort());
 });
 
 test("a new sleepy period starts its interval count again", () => {
@@ -1190,6 +1186,7 @@ test("stopping a gesture halfway eases her back without a jump", () => {
 test("idle may pick the happy hop, as rarely as a shrug, and it has an Actions tick", () => {
   assert.ok(NAMES.includes("hop"), "in the idle mix");
   assert.ok(!SPEECH_GESTURES.includes("hop"), "no longer an on-demand-only gesture");
+  assert.notEqual(ACTIONS.hop.sleep, false, "sleep may pick it too");
   assert.ok(Math.abs(ACTIONS.hop.weight - ACTIONS["shrug-left"].weight) < 1e-12, "the same chance as a shrug");
   assert.equal(IDLE_ACTION_LABELS.hop, "Happy hop");
   const { kind, poses } = awake("hop", 2.5);
@@ -1198,16 +1195,13 @@ test("idle may pick the happy hop, as rarely as a shrug, and it has an Actions t
   assert.ok(Math.min(...poses.map((p) => p.hop)) < -0.5, "after a crouch");
 });
 
-test("asleep, the happy hop is never picked, even when it is the only tick", () => {
-  const motion = new IdleMotion({ random: seeded(3) });
-  motion.setActions(["hop"]);
-  assert.ok(play(motion, "sleepy", 200, { fps: 10, every: 20 }).every(isRest), "she sleeps on");
-  assert.equal(motion.sleepAction, null);
-  const mixed = new IdleMotion({ random: seeded(5) });
-  for (let i = 0; i < 60; i += 1) {
-    play(mixed, "sleepy", 20, { fps: 5, from: i * 20, every: 20 });
-    assert.notEqual(mixed.sleepAction, "hop", `interval ${i}`);
-  }
+test("asleep, she hops in her sleep (the user, 1 Dec 2026), as crisply as awake", () => {
+  const sleeping = asleep("hop", 2.5);
+  assert.equal(sleeping.kind, "hop");
+  const awakeHop = awake("hop", 2.5);
+  const top = (poses) => Math.max(...poses.map((p) => p.hop));
+  assert.ok(top(sleeping.poses) > 0.8, "she leaves the floor asleep");
+  assert.ok(Math.abs(top(sleeping.poses) - top(awakeHop.poses)) < 0.05, "the fast hip spring, as when awake");
 });
 
 test("while awake and idle, a hop-only tick hops", () => {

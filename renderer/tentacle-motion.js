@@ -56,12 +56,32 @@ export const TENTACLE_REACTIONS = Object.freeze({
 });
 
 /**
- * A question-mark curl of the tips (#282), played only, never from a mood:
- * each tail swings sideways and outward, away from her (the user's pick B,
- * 30 Nov 2026). `arc` is shared out by the square of each link's number, so
- * the tips bend most. It eases in over about `rise` seconds and out over about `fall`.
+ * The fiddlehead curl (#282), played only, never from a mood. The last
+ * `links` of each tail coil sideways and outward, away from her, in an
+ * Archimedean spiral of `turn` radians (spiralBends); the stem links before
+ * them lift by `lift` between them, so the coil faces the camera. The user
+ * picked spiral A (270° on 10 links) and the lifted stems on 30 Nov 2026.
+ * The curl eases in over about `rise` seconds and out over about `fall`.
  */
-export const TENTACLE_CURL = Object.freeze({ arc: 1.1, rise: 0.4, fall: 0.8 });
+export const TENTACLE_CURL = Object.freeze({ turn: 1.5 * Math.PI, links: 10, lift: 1, rise: 1, fall: 1 });
+
+/**
+ * Per-link bends of an Archimedean spiral, r = a + bθ with a = b, walked from
+ * the tip with links of length 1: s(θ) = bθ + bθ²/2, so θ(s) = √(1 + 2s/b) − 1.
+ * @param {number} links Links in the coil.
+ * @param {number} turn Total bend of the coil, in radians.
+ * @returns {number[]} Radians per link, from the coil's first link to the tip; they add up to `turn`.
+ */
+export function spiralBends(links, turn) {
+  if (!(turn > 0)) return Array(links).fill(0);
+  const b = links / (turn + (turn * turn) / 2);
+  const theta = (s) => Math.sqrt(1 + (2 * s) / b) - 1;
+  // Link j from the tip spans θ(j - 1) to θ(j).
+  return Array.from({ length: links }, (_, i) => theta(links - i) - theta(links - i - 1));
+}
+
+/** The fiddlehead's coil, from its first link to the tip. */
+const COIL = Object.freeze(spiralBends(TENTACLE_CURL.links, TENTACLE_CURL.turn));
 
 const bumpLength = ({ rise, hold, fall }) => rise + hold + fall;
 
@@ -71,7 +91,7 @@ export const TENTACLE_ACTIONS = Object.freeze({
   perk: Object.freeze({ label: "Tentacle perk", duration: bumpLength(TENTACLE_REACTIONS.perk) }),
   droop: Object.freeze({ label: "Tentacle droop", duration: 4 }),
   sway: Object.freeze({ label: "Tentacle sway", duration: 8 }),
-  curl: Object.freeze({ label: "Tentacle curl", duration: 2.6 }),
+  curl: Object.freeze({ label: "Tentacle curl", duration: 3.2 }),
 });
 
 /** localStorage key of the panel toggle. */
@@ -152,9 +172,6 @@ export function waveAngles(t, phase, k, count, amplitude) {
   const angle = (2 * Math.PI * t) / period + phase - k * travel;
   return { yaw: size * Math.sin(angle), pitch: size * lift * Math.sin(angle + Math.PI / 2) };
 }
-
-/** 1² + 2² + … + count², to share the curl out by the square of each link's number. */
-const squares = (count) => (count * (count + 1) * (2 * count + 1)) / 6;
 
 /** 0 → 1 with zero slope at both ends. */
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -356,7 +373,7 @@ export class TentacleWave {
     this._bumpLift = 0;
   }
 
-  /** @returns {number} This frame's question-mark curl along each tail, in radians (#282). */
+  /** @returns {number} This frame's fiddlehead curl, from 0 (none) to 1 (full) (#282). */
   get curl() {
     return this._curl.value;
   }
@@ -453,8 +470,9 @@ export class TentacleWave {
     this._lift.step(liftTarget, delta, SPRING_RATE);
     settleNear(this._lift, liftTarget);
     const curl = TENTACLE_CURL;
-    const curlTarget = !still && this.playing === "curl" ? curl.arc : 0;
+    const curlTarget = !still && this.playing === "curl" ? 1 : 0;
     this._curl.step(curlTarget, delta, 6.6 / (curlTarget > this._curl.value ? curl.rise : curl.fall));
+    this._curl.clamp(0, 1);
     settleNear(this._curl, curlTarget);
     const manualGain = { wave: 1, sway: TENTACLE_WAVE.speakingGain }[this.playing] ?? 0;
     const stateGain = TENTACLE_WAVE.stateGain[state] ?? 0;
@@ -489,9 +507,15 @@ export class TentacleWave {
     // Reactions follow the slider up to the default size, and stop at 0.
     const scale = Math.min(1, this.amplitude / TENTACLE_WAVE.amplitude);
     // The raised rest arc does not follow the slider: it is where the tails rest.
-    const lift = (this.lift * scale + this.restLift) / count;
-    // The curl swings each tail sideways, away from her (#282).
-    const curl = this._curl.value === 0 ? 0 : (outward * this._curl.value * scale * k * k) / squares(count);
+    let lift = (this.lift * scale + this.restLift) / count;
+    // The fiddlehead (#282): the stem lifts, and the last links coil sideways, away from her.
+    let curl = 0;
+    const amount = this._curl.value * scale;
+    if (amount !== 0) {
+      const stem = count - COIL.length;
+      if (k <= stem) lift += (amount * TENTACLE_CURL.lift) / stem;
+      else curl = outward * amount * COIL[k - stem - 1];
+    }
     if (this.gain === 0) return { yaw: curl, pitch: lift };
     const { yaw, pitch } = waveAngles(this.time, phase, k, count, this.amplitude);
     return { yaw: yaw * this.gain + curl, pitch: pitch * this.gain + lift };

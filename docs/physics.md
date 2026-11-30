@@ -356,6 +356,17 @@ Their defaults are the model's values, so nothing changes until one moves:
 - **Chest physics must be on** for the sliders to do anything, since the
   chest group is only simulated when its toggle is ticked.
 
+**Measured on the model** (30 Nov 2026, `?bridge=off` page): the furthest any
+chest bone moves from its rest place relative to `上半身2`, during one action:
+
+| Tuning | Small bow | Shrug both |
+| --- | --- | --- |
+| Model values (damping 1, ×1, ×1, ×1, 0) | 0.02 | |
+| Damping 0.3, stiffness ×0.3 | 0.05 | |
+| Loosest (damping 0, stiffness ×0.05, mass ×4, limit ×2) | 0.21 | 0.22 |
+
+No NaN at any setting, and **Reset** brings the movement back to 0.02.
+
 ## Tentacle wave (#182)
 
 While she idles, a slow wave travels along her four tails, from the root to

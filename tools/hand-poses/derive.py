@@ -1,9 +1,12 @@
 """Derive the thumbs-up and middle-finger poses from elated-fist's raised left fist.
 
-Usage: python tools/hand-poses/derive.py [poses_dir] [json overrides]
+Usage: python tools/hand-poses/derive.py <out_dir> [json overrides]
 
-With no overrides it writes the committed poses (see docs/held-poses.md,
-"Hand poses made from elated-fist"). Overrides for comparison grids:
+It reads assets/poses/elated-fist.vpd and writes thumbs-up and middle-finger
+VPDs into out_dir. With no overrides they are the first, derived version;
+the committed poses were then polished in Blender (see docs/held-poses.md,
+"Hand poses: thumbs up and middle finger"), so it refuses to overwrite an
+existing file. Overrides for comparison grids:
   {"suffix": "-try", "ttwist": -75, "mtwist": -45, "tuck": 50,
    "tuck_axis": [-1, 0, 0]}
 """
@@ -53,13 +56,16 @@ def write(path, bones, edit, morphs):
                   f"  {fmt(edit(name, q))};\t\t// Quaternion x,y,z,w", "}", ""]
     for i, (name, weight) in enumerate(morphs):
         lines += [f"Morph{i}{{{name}", f"  {weight:.6f};\t\t\t\t// weight", "}", ""]
-    path.write_bytes("\r\n".join(lines).encode("shift_jis"))
+    with path.open("xb") as out:  # never overwrite a pose, polished or not
+        out.write("\r\n".join(lines).encode("shift_jis"))
 
 
 def main():
-    poses = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "assets" / "poses"
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    poses = Path(sys.argv[1])
     opts = {**DEFAULTS, **(json.loads(sys.argv[2]) if len(sys.argv) > 2 else {})}
-    bones = read_bones(poses / "elated-fist.vpd")
+    bones = read_bones(ROOT / "assets" / "poses" / "elated-fist.vpd")
     tuck = quat(opts["tuck_axis"], opts["tuck"])
 
     def thumbs_up(name, q):

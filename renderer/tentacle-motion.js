@@ -57,8 +57,9 @@ export const TENTACLE_REACTIONS = Object.freeze({
 
 /**
  * A question-mark curl of the tips (#282), played only, never from a mood:
- * `arc` is shared out by the square of each link's number, so the tips bend
- * most. It eases in over about `rise` seconds and out over about `fall`.
+ * each tail swings sideways and outward, away from her (the user's pick B,
+ * 30 Nov 2026). `arc` is shared out by the square of each link's number, so
+ * the tips bend most. It eases in over about `rise` seconds and out over about `fall`.
  */
 export const TENTACLE_CURL = Object.freeze({ arc: 1.1, rise: 0.4, fall: 0.8 });
 
@@ -113,8 +114,10 @@ const SPRING_RATE = 6.6 / TENTACLE_WAVE.ease;
 /**
  * Find her tail chains in the rig.
  * @param {string[]} boneNames Every bone name, in rig order.
- * @returns {{name: string, phase: number, links: {index: number, k: number}[]}[]}
+ * @returns {{name: string, phase: number, outward: number, links: {index: number, k: number}[]}[]}
  *   One entry per tail, its links sorted from the root (k = 1) to the tip.
+ *   `outward` is the yaw sign that bends the tail away from her (#282): +yaw
+ *   moves every tip toward -x, the side her right (右) tails grow on.
  */
 export function tailChains(boneNames) {
   const chains = new Map();
@@ -128,6 +131,7 @@ export function tailChains(boneNames) {
   return [...chains].map(([name, links], i) => ({
     name,
     phase: TENTACLE_WAVE.phases[name] ?? (2 * Math.PI * (i + 0.5)) / (fallback + 1),
+    outward: name.startsWith("左") ? -1 : 1,
     links: links.sort((a, b) => a.k - b.k),
   }));
 }
@@ -352,6 +356,11 @@ export class TentacleWave {
     this._bumpLift = 0;
   }
 
+  /** @returns {number} This frame's question-mark curl along each tail, in radians (#282). */
+  get curl() {
+    return this._curl.value;
+  }
+
   /** @returns {number} The eased rest arc along each tail, in radians. */
   get restLift() {
     return this._rest.value;
@@ -473,16 +482,18 @@ export class TentacleWave {
    * @param {number} phase The tail's phase.
    * @param {number} k Link number, 1 at the root.
    * @param {number} count Links in the tail.
+   * @param {number} [outward] The tail's yaw sign away from her, from tailChains (#282).
    * @returns {{yaw: number, pitch: number}} Radians.
    */
-  angles(phase, k, count) {
+  angles(phase, k, count, outward = 1) {
     // Reactions follow the slider up to the default size, and stop at 0.
     const scale = Math.min(1, this.amplitude / TENTACLE_WAVE.amplitude);
     // The raised rest arc does not follow the slider: it is where the tails rest.
-    const curl = (this._curl.value * scale * k * k) / squares(count);
-    const lift = (this.lift * scale + this.restLift) / count + curl;
-    if (this.gain === 0) return { yaw: 0, pitch: lift };
+    const lift = (this.lift * scale + this.restLift) / count;
+    // The curl swings each tail sideways, away from her (#282).
+    const curl = this._curl.value === 0 ? 0 : (outward * this._curl.value * scale * k * k) / squares(count);
+    if (this.gain === 0) return { yaw: curl, pitch: lift };
     const { yaw, pitch } = waveAngles(this.time, phase, k, count, this.amplitude);
-    return { yaw: yaw * this.gain, pitch: pitch * this.gain + lift };
+    return { yaw: yaw * this.gain + curl, pitch: pitch * this.gain + lift };
   }
 }

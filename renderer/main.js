@@ -2549,8 +2549,9 @@ const tentacleQuat = new THREE.Quaternion();
  */
 function setupTentacles(object) {
   const bones = object.skeleton?.bones ?? [];
-  tentacles = tailChains(bones.map((bone) => bone.name)).map(({ phase, links }) => ({
+  tentacles = tailChains(bones.map((bone) => bone.name)).map(({ phase, outward, links }) => ({
     phase,
+    outward,
     links: links.map(({ index, k }) => ({
       bone: bones[index], k, rest: bones[index].quaternion.clone(), base: bones[index].quaternion.clone(),
     })),
@@ -2589,17 +2590,17 @@ function applyTentacleWave(delta) {
       askOpen, previewing: Boolean(audition?.sweeping || globalThis.__yidhariHold),
     }),
   });
-  const moving = tentacleWave.gain > 0 || tentacleWave.lift !== 0 || tentacleWave.restLift !== 0;
+  const moving = tentacleWave.gain > 0 || tentacleWave.lift !== 0 || tentacleWave.restLift !== 0 || tentacleWave.curl !== 0;
   const simulated = physics.status === "on";
   // While a build loads or warms up, physics owns the bones but has not posed them.
   if (!simulated && physics.status === "loading" && physics.enabled) return;
-  for (const { phase, links } of tentacles) {
+  for (const { phase, outward, links } of tentacles) {
     for (const { bone, k, rest, base } of links) {
       if (simulated) base.copy(bone.quaternion);
       else base.copy(rest);
       bone.quaternion.copy(base);
       if (!moving) continue;
-      const { yaw, pitch } = tentacleWave.angles(phase, k, links.length);
+      const { yaw, pitch } = tentacleWave.angles(phase, k, links.length, outward);
       tentacleEuler.set(pitch, yaw, 0, "YXZ");
       bone.quaternion.multiply(tentacleQuat.setFromEuler(tentacleEuler));
     }

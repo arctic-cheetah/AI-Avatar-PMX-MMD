@@ -151,6 +151,20 @@ export const IDLE_MOTION = Object.freeze({
     forward: Object.freeze([0, 9 * DEG, 9 * DEG, 0]),
     headPitch: Object.freeze([0, -5 * DEG, -5 * DEG, 0]),
   }),
+  /**
+   * Happy hop (#286): crouch, spring up, land softly and settle, smiling.
+   * `hop` is the hips' offset in model units (about 8 cm each), not an angle;
+   * HopRig (hop-rig.js) moves センター by it and keeps the feet planted while low.
+   * The keys ease in and out, so she is fastest as her feet leave the floor and
+   * hangs a moment at the top.
+   */
+  hop: Object.freeze({
+    keys: Object.freeze([0, 0.35, 0.42, 0.72, 1.0, 1.45, 1.9]),
+    hop: Object.freeze([0, -0.9, -0.9, 1.3, -0.45, 0, 0]),
+    forward: Object.freeze([0, 4 * DEG, 4 * DEG, 0, 2 * DEG, 0, 0]),
+    headPitch: Object.freeze([0, -1.5 * DEG, -1.5 * DEG, 2 * DEG, 0, 0, 0]),
+    smile: Object.freeze([0, 0.7, 0.8, 1, 1, 0.9, 0]),
+  }),
   /** Lean in: toward the viewer with a curious tilt, a light brow raise and a smile. */
   leanIn: Object.freeze({
     keys: Object.freeze([0, 0.9, 2.8, 3.6]),
@@ -204,7 +218,7 @@ export const IDLE_MOTION = Object.freeze({
 });
 
 const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "back", "headPitch", "shiver", "hum", "lean",
-  "turn", "forward", "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
+  "turn", "forward", "hop", "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
 
 /**
  * Face channels (#149): an action writes a 0-1 weight per channel, and the
@@ -252,6 +266,7 @@ const LIMITS = Object.freeze({
   lean: [-IDLE_MOTION.weightShift.lean, IDLE_MOTION.weightShift.lean],
   turn: [-6 * DEG, 6 * DEG],
   forward: [0, IDLE_MOTION.bowSmall.forward[1]],
+  hop: [Math.min(...IDLE_MOTION.hop.hop), Math.max(...IDLE_MOTION.hop.hop)],
 });
 
 /** Arm drift parts and the IDLE_MOTION.armDrift size each one uses (#193). */
@@ -608,6 +623,8 @@ const ACTION_TABLE = {
   "shake-no": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.shakeNo, { fast: true }) }),
   "bow-small": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bowSmall) }),
   "lean-in": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.leanIn) }),
+  // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
+  hop: Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
 };
 
 const SHARED = Object.values(ACTION_TABLE).reduce((sum, action) => sum + (action.share ?? 0), 0);

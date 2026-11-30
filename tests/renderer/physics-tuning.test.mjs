@@ -53,9 +53,16 @@ test("the five sliders: damping, stiffness, mass, rotation limit and bounce, eac
   assert.ok(CHEST_TUNING.damping.max <= 1 && CHEST_TUNING.bounce.max <= 1, "Bullet's ranges");
 });
 
-test("the defaults are the model's own values, so nothing changes", () => {
+/** The model's own values: damping 1, every scale ×1, no bounce. */
+const MODEL = Object.freeze({ damping: 1, stiffness: 1, mass: 1, limit: 1, bounce: 0 });
+
+test("the defaults are the user's pick from the hop test (1 Dec 2026)", () => {
+  assert.deepEqual({ ...DEFAULT_CHEST_TUNING }, { damping: 0.4, stiffness: 0.5, mass: 3.25, limit: 1, bounce: 0.5 });
+});
+
+test("the model's own values change nothing", () => {
   const { rigidBodies, constraints } = rig();
-  const tuned = tuneGroup(rigidBodies, constraints, "chest", DEFAULT_CHEST_TUNING);
+  const tuned = tuneGroup(rigidBodies, constraints, "chest", MODEL);
   assert.deepEqual(tuned.rigidBodies, rigidBodies);
   assert.deepEqual(tuned.constraints, constraints);
 });

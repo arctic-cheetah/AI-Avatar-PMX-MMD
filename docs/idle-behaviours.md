@@ -366,6 +366,19 @@ The `hop` channel follows its keys at `IDLE_MOTION.gestureRate` (20), so the
 jump stays crisp. The lean, the head and the smile keep the usual springs, so
 they stay under 0.25° a frame.
 
+**Measured on the model (30 Nov 2026, `?bridge=off` test page):**
+
+| Check | Result |
+| --- | --- |
+| Hips, after the spring | −0.85 crouch, +1.04 top (about 7 cm and 8 cm) |
+| Fastest hip move | 0.15 units a frame at 60 fps, under a real 10 cm jump's take-off speed (0.29) |
+| Ankle while low | Moves at most 0.14 units (about 1 cm). The rig assumes the hips' parent bones are unturned, and the body sway turns them a little |
+| Feet at the top | Rise 1.04 with the hips, toes pointed |
+| 20 hops in a row | No NaN. Tail and hair tips swing up to 5.6 units, against 2.2 when idle, then settle. `センター` is back at its exact rest |
+
+The side-view grid is in `assets/private/hop-286/` of the main checkout (private
+model, so it isn't committed).
+
 ### Playing an action on demand (#164)
 
 The **Animation actions · 仕草再生** section has one button per action. The

@@ -94,6 +94,28 @@ test("a group change while on restores, disposes and rebuilds with the new set",
   assert.deepEqual(log, [["update", 1, 0.02]]);
 });
 
+test("rebuild (#290) while on restores, disposes and builds again with the same groups", async () => {
+  const { layer, log, builds } = harness();
+  await layer.setEnabled(true);
+  log.length = 0;
+  await layer.rebuild();
+  assert.deepEqual(builds[1].groups, builds[0].groups);
+  assert.deepEqual(log, [
+    ["restore"], ["dispose", 0], ["build", 1], ["reset", 1], ["warmup", 1, PHYSICS_WARMUP_CYCLES],
+  ]);
+});
+
+test("rebuild (#290) while off only drops the stale build, and enable builds fresh", async () => {
+  const { layer, log, builds } = harness();
+  await layer.setEnabled(true);
+  await layer.setEnabled(false);
+  log.length = 0;
+  await layer.rebuild();
+  assert.deepEqual(log, [["dispose", 0]]);
+  await layer.setEnabled(true);
+  assert.equal(builds.length, 2);
+});
+
 test("chest and hips switch independently", async () => {
   const { layer } = harness();
   await layer.setGroup("hips", true);

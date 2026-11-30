@@ -169,6 +169,40 @@ Blender.
 - **No IK or grant solving.** The renderer runs no IK or grant solver, and
   poses from the add-on hold the deform bones directly, so none is needed.
 
+## Hand poses: thumbs up and middle finger
+
+`thumbs-up` and `middle-finger` (added 1 Dec 2026, the second one for fun)
+were made in two steps:
+
+1. **Derived.** Blender was busy in another session, so
+   `tools/hand-poses/derive.py` made a first version from `elated-fist`'s
+   raised left fist: it turns the forearm and straightens the thumb or the
+   middle finger, and keeps the arm the user posed.
+2. **Polished in Blender** by the user, who adjusted the arm, wrist, thumb,
+   head tilt and face. The committed files are the polished ones, so
+   `derive.py` no longer reproduces them. Running it again would overwrite
+   that work; it is kept only to show how the first version was made.
+
+| Pose | Forearm twist (`左手捩`) | Hand | Also |
+| --- | --- | --- | --- |
+| 👍 `thumbs-up` | 75°, so the thumb points up | thumb nearly straight (6–21° per joint), the rest curled as in the fist | head tilt (`首`), wink (`ウィンク`), smile (`笑い`, `にやり`, `お`) |
+| 🖕 `middle-finger` | 45°, so the back of the hand faces the viewer | middle finger straight (`左中指１–３` at bind), thumb tucked 55–60° over the curled fingers | head tilt (`首`), right wink (`ウィンク右`), smirk (`にやり`, `にやり２`, `お`) |
+
+- **The twist axis** for the first version is the forearm's direction in
+  `左手捩`'s frame, measured in the renderer with `elated-fist` held, and
+  converted to VPD's left-handed frame (x and y negated).
+- **Picked from grids.** For the first version, the twist was tried at 0,
+  ±30, 45, 60, 75, 90, 120 and 180°. Turning the wrist (`左手首`) alone barely
+  showed. For the middle finger, a 50° thumb tuck around each of ±x, ±y and
+  ±z was tried, and −x hid the thumb best. The grids are in
+  `assets/private/thumbs-up/`.
+- **Idle and speech.** Both get a button and an **Actions** tick like any
+  pose, ticked by default, and both may play while she speaks. Untick
+  `middle-finger` under **Actions** to keep it out of the idle mix.
+- **To refine them again**, open the VPD with the Yidhari Poses add-on
+  (#261) and save over it. The tests check what makes each sign read, not
+  exact angles, so small changes keep them passing.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it
@@ -183,6 +217,10 @@ Blender.
 reference under a changed rest, the bone mask, missing names, frame-rate-
 independent easing, reversing, release, morphs and swapping poses, on the
 synthetic arm rig.
+`tests/renderer/hand-poses.test.mjs` checks the two hand poses: the arm
+within 15° of `elated-fist`, which fingers are straight, curled or tucked,
+the twist within 10°, and that each sidecar survives the bridge's character
+filter.
 `tests/renderer/pose-handover.test.mjs` plays the fist → chin narration frame
 by frame in main.js's layer order for 1.58 s, 3.01 s and 6 s headlines, and
 checks that the arm never drops back toward rest on the way.

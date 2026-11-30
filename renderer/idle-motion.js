@@ -619,12 +619,13 @@ const ACTION_TABLE = {
       return { x: motion.dir * shy.x, y: shy.y, weight: amount };
     },
   }),
+  // Idle and sleep may pick it as rarely as a shrug (she hops in her sleep too, for fun).
+  // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
+  hop: Object.freeze({ share: 0.5, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
   "nod-yes": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.nodYes, { fast: true }) }),
   "shake-no": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.shakeNo, { fast: true }) }),
   "bow-small": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bowSmall) }),
   "lean-in": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.leanIn) }),
-  // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
-  hop: Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
 };
 
 const SHARED = Object.values(ACTION_TABLE).reduce((sum, action) => sum + (action.share ?? 0), 0);
@@ -763,7 +764,10 @@ export class IdleMotion {
     }
     this.clock += dt;
     const pose = { glance };
-    const fast = this.manual ? ACTIONS[this.manual.kind].fast : undefined;
+    // A quick action's own channels follow its keys closely, from a button, speech, or an idle or sleep pick (the hop).
+    const picked = state === "idle" ? this.current : state === "sleepy" ? this.sleepMotion : null;
+    const playing = this.manual ?? (picked && !picked.external && picked.t < picked.duration ? picked : null);
+    const fast = playing ? ACTIONS[playing.kind].fast : undefined;
     for (const key of ANGLES) {
       const spring = this.springs[key];
       // Eyes and mouth corners move quicker than bones; the yawn keeps its slow, tuned ease.

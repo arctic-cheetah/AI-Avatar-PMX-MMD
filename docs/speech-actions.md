@@ -73,7 +73,7 @@ nod at nobody. `tentacle-curl` lifts the tails and coils their ends outward like
 | `[@bow-small]` | Thanks, apologies, greetings (a bow with a hand comes later) |
 | `[@lean-in]` | Listening closely, "tell me more", with a smile |
 | `[@tentacle-curl]` | Confusion, "hmm?" |
-| `[@hop]` | "Yay!", good news, a happy greeting: a small jump with a smile (#286, [Happy hop](./idle-behaviours.md#happy-hop-286)) |
+| `[@hop]` | "Yay!", good news, a happy greeting: a small jump with a smile (#286, [Happy hop](./idle-behaviours.md#happy-hop-286)). Idle and sleep may also pick it |
 
 **Idle and sleep only** actions move the mouth or breath, or read as sleepy,
 so they would fight lip sync: sigh, stretch and yawn, the dozing nod,

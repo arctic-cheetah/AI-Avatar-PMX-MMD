@@ -85,7 +85,7 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
   assert.deepEqual(NAMES, ["glance", "tilt-left", "tilt-right", "shrug-left", "shrug-right", "shrug-both", "sigh", "stretch-yawn", "nod", "sneeze",
     "wink-left", "wink-right", "look-around", "shiver", "hiccup", "nodding-off",
     "humming-bob", "contented-smile", "eyebrow-raise", "deep-breath",
-    "sniffle", "neck-roll", "weight-shift", "shy-look-away"]);
+    "sniffle", "neck-roll", "weight-shift", "shy-look-away", "hop"]);
   // The sigh is fixed at 15 % (the user, 14 Nov 2026): new actions never take from it.
   assert.ok(Math.abs(ACTIONS.sigh.weight - 0.15) < 1e-12, "the sigh keeps 15 %");
   const total = Object.values(ACTIONS).reduce((sum, action) => sum + action.weight, 0);
@@ -96,7 +96,7 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
     "shrug-both": 0.5, "stretch-yawn": 3, nod: 1, sneeze: 0.5,
     "wink-left": 0.5, "wink-right": 0.5, "look-around": 1, shiver: 0.5, hiccup: 0.5, "nodding-off": 1,
     "humming-bob": 1, "contented-smile": 1, "eyebrow-raise": 0.5, "deep-breath": 1,
-    sniffle: 0.5, "neck-roll": 0.5, "weight-shift": 1, "shy-look-away": 0.5 };
+    sniffle: 0.5, "neck-roll": 0.5, "weight-shift": 1, "shy-look-away": 0.5, hop: 0.5 };
   for (const [name, share] of Object.entries(relative)) {
     const expected = (share / relative.glance) * ACTIONS.glance.weight;
     assert.ok(Math.abs(ACTIONS[name].weight - expected) < 1e-9, `${name} keeps its share relative to a glance`);
@@ -389,9 +389,10 @@ const SHOWS = {
   "neck-roll": (poses) => peak(poses, "headPitch") > 2 * DEG && peak(poses, "tilt") > 1.5 * DEG,
   "weight-shift": (poses) => peak(poses, "lean") > 2 * DEG,
   "shy-look-away": (poses) => peak(poses, "shy") > 0.9 && poses.some((p) => p.glance && p.glance.y > 0.3),
+  hop: (poses) => Math.max(...poses.map((p) => p.hop)) > 0.8 && Math.min(...poses.map((p) => p.hop)) < -0.5,
 };
 
-test("every action also plays while asleep", () => {
+test("every action also plays while asleep, the happy hop included", () => {
   for (const name of NAMES) {
     const { kind, poses } = asleep(name);
     assert.equal(kind, name);
@@ -1002,7 +1003,9 @@ test("clearing the external actions stops them being picked", () => {
 
 // ---- #282: gestures while speaking: yes nod, head shake, bow, lean in ----
 
-const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in", "hop"];
+const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in"];
+/** Everything speech may play from this file: the gestures and the happy hop, which idle may also pick. */
+const SPEECH_BODY = [...GESTURES, "hop"];
 
 /** Play a gesture as speech would, from rest, for some seconds while active. */
 function gesture(name, seconds) {
@@ -1145,7 +1148,7 @@ test("happy hop (#286): she crouches, springs up, lands softly and settles, smil
 test("gestures move smoothly within their limits in every state they may play in", () => {
   assert.deepEqual(GESTURES.filter((name) => ACTIONS[name].quick), ["nod-yes", "shake-no"]);
   for (const state of ["active", "idle", "sleepy"]) {
-    for (const name of GESTURES) {
+    for (const name of SPEECH_BODY) {
       const motion = new IdleMotion();
       motion.play(name, "speech");
       const limit = (ACTIONS[name].quick ? 0.6 : 0.25) * DEG;
@@ -1165,7 +1168,7 @@ test("gestures move smoothly within their limits in every state they may play in
 });
 
 test("stopping a gesture halfway eases her back without a jump", () => {
-  for (const name of GESTURES) {
+  for (const name of SPEECH_BODY) {
     const motion = new IdleMotion();
     motion.play(name, "speech");
     let previous = play(motion, "active", 0.5).at(-1);
@@ -1176,4 +1179,34 @@ test("stopping a gesture halfway eases her back without a jump", () => {
     }
     assert.ok(isRest(previous), `${name} settles`);
   }
+});
+
+// ---- the happy hop while idle ----
+
+test("idle may pick the happy hop, as rarely as a shrug, and it has an Actions tick", () => {
+  assert.ok(NAMES.includes("hop"), "in the idle mix");
+  assert.ok(!SPEECH_GESTURES.includes("hop"), "no longer an on-demand-only gesture");
+  assert.notEqual(ACTIONS.hop.sleep, false, "sleep may pick it too");
+  assert.ok(Math.abs(ACTIONS.hop.weight - ACTIONS["shrug-left"].weight) < 1e-12, "the same chance as a shrug");
+  assert.equal(IDLE_ACTION_LABELS.hop, "Happy hop");
+  const { kind, poses } = awake("hop", 2.5);
+  assert.equal(kind, "hop");
+  assert.ok(Math.max(...poses.map((p) => p.hop)) > 0.8, "she leaves the floor");
+  assert.ok(Math.min(...poses.map((p) => p.hop)) < -0.5, "after a crouch");
+});
+
+test("asleep, she hops in her sleep (the user, 1 Dec 2026), as crisply as awake", () => {
+  const sleeping = asleep("hop", 2.5);
+  assert.equal(sleeping.kind, "hop");
+  const awakeHop = awake("hop", 2.5);
+  const top = (poses) => Math.max(...poses.map((p) => p.hop));
+  assert.ok(top(sleeping.poses) > 0.8, "she leaves the floor asleep");
+  assert.ok(Math.abs(top(sleeping.poses) - top(awakeHop.poses)) < 0.05, "the fast hip spring, as when awake");
+});
+
+test("while awake and idle, a hop-only tick hops", () => {
+  const motion = new IdleMotion({ random: seeded(3) });
+  motion.setActions(["hop"]);
+  const poses = play(motion, "idle", IDLE_MOTION.gap[1] + 3, { fps: 30 });
+  assert.ok(poses.some((p) => p.hop > 0.8), "she hops");
 });

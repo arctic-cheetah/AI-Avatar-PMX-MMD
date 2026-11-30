@@ -334,7 +334,9 @@ on-demand gesture like the #282 ones. Now idle may pick it with a shrug's
 share (½ a glance), so a happy hop now and then is rare, and it has its own
 **Actions** tick. It is the one action marked `sleep: false`: she never hops
 in her sleep, even with only the hop ticked. The sleep interval then simply
-passes with nothing played.
+passes with nothing played. An idle pick keeps the hop's fast hip spring
+(`fast`), which before only button and speech plays had; without it the
+jump blurred into a soft bob.
 
 | Time | Phase | `hop` (hips, model units) | Other channels |
 | --- | --- | --- | --- |

@@ -120,6 +120,15 @@ export class PhysicsLayer {
     if (this._groups.has(id) === Boolean(on)) return;
     if (on) this._groups.add(id);
     else this._groups.delete(id);
+    await this.rebuild();
+  }
+
+  /**
+   * Build again with the same groups, after the build's inputs changed (the
+   * chest tuning, #290). While off, it only drops the stale build.
+   * @returns {Promise<void>}
+   */
+  async rebuild() {
     if (this._run) {
       if (this._enabled) this._restoreBones();
       this._run.dispose();

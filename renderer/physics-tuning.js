@@ -1,0 +1,82 @@
+/**
+ * Chest physics tuning (#290). The model damps its chest bodies at Bullet's
+ * maximum (1.0) with stiff joint springs, so the chest barely moves. These
+ * overrides copy the chest group's parsed bodies and joints before MMDPhysics
+ * builds. See docs/physics.md#chest-tuning-290.
+ *
+ * Pure module: no DOM or Three.js imports, so `node --test` covers it.
+ */
+
+import { classifyBody } from "./physics-groups.js";
+
+/** Slider specs. Damping and bounce are set; the rest scale the model's values. */
+export const CHEST_TUNING = Object.freeze({
+  damping: Object.freeze({ label: "Damping · 減衰", min: 0, max: 1, step: 0.05, default: 1 }),
+  // A spring of 0 switches Bullet's spring off, so the scale stops above it.
+  stiffness: Object.freeze({ label: "Spring stiffness · 硬さ", min: 0.05, max: 2, step: 0.05, default: 1, scale: true }),
+  mass: Object.freeze({ label: "Mass · 重さ", min: 0.25, max: 4, step: 0.25, default: 1, scale: true }),
+  limit: Object.freeze({ label: "Rotation limit · 可動域", min: 0.25, max: 2, step: 0.05, default: 1, scale: true }),
+  bounce: Object.freeze({ label: "Bounce · 弾み", min: 0, max: 1, step: 0.05, default: 0 }),
+});
+
+/** The model's own values: tuning with these changes nothing. */
+export const DEFAULT_CHEST_TUNING = Object.freeze(Object.fromEntries(
+  Object.entries(CHEST_TUNING).map(([key, spec]) => [key, spec.default]),
+));
+
+/**
+ * Read a saved tuning: clamp each value to its slider, and use the default for
+ * anything missing or not a number.
+ * @param {string | null} stored JSON from localStorage.
+ * @returns {{ damping: number, stiffness: number, mass: number, limit: number, bounce: number }}
+ */
+export function readTuning(stored) {
+  let saved = {};
+  try {
+    const parsed = JSON.parse(stored ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) saved = parsed;
+  } catch { /* Defaults. */ }
+  return Object.fromEntries(Object.entries(CHEST_TUNING).map(([key, spec]) => {
+    const value = saved[key];
+    return [key, typeof value === "number" && Number.isFinite(value) ? Math.min(spec.max, Math.max(spec.min, value)) : spec.default];
+  }));
+}
+
+const scaled = (values, factor) => (Array.isArray(values) ? values.map((value) => value * factor) : values);
+
+/**
+ * Override one group's dynamic bodies and the joints that touch them. Nothing
+ * is mutated, and the arrays keep their order, so filterPhysics() still works.
+ * @template {{name: string, type: number}} B
+ * @template {{rigidBodyIndex1: number, rigidBodyIndex2: number}} C
+ * @param {B[]} rigidBodies Parsed rigid body params.
+ * @param {C[]} constraints Parsed joint params.
+ * @param {string} group Group id, such as "chest".
+ * @param {typeof DEFAULT_CHEST_TUNING} tuning
+ * @returns {{ rigidBodies: B[], constraints: C[] }}
+ */
+export function tuneGroup(rigidBodies, constraints, group, tuning) {
+  const tuned = new Set();
+  const bodies = rigidBodies.map((body, index) => {
+    if (classifyBody(body) !== group) return body;
+    tuned.add(index);
+    return {
+      ...body,
+      positionDamping: tuning.damping,
+      rotationDamping: tuning.damping,
+      restitution: tuning.bounce,
+      weight: body.weight * tuning.mass,
+    };
+  });
+  const joints = constraints.map((joint) => {
+    if (!tuned.has(joint.rigidBodyIndex1) && !tuned.has(joint.rigidBodyIndex2)) return joint;
+    return {
+      ...joint,
+      springPosition: scaled(joint.springPosition, tuning.stiffness),
+      springRotation: scaled(joint.springRotation, tuning.stiffness),
+      rotationLimitation1: scaled(joint.rotationLimitation1, tuning.limit),
+      rotationLimitation2: scaled(joint.rotationLimitation2, tuning.limit),
+    };
+  });
+  return { rigidBodies: bodies, constraints: joints };
+}

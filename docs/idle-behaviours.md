@@ -361,6 +361,13 @@ applies every frame:
   `HOP_RIG.pointAt` (1 unit).
 - **At 0 it writes nothing.** After writing the rest pose once on the way back,
   the rig leaves the bones alone, so a held pose that owns a leg keeps it.
+- **A held pose on the hips or legs wins** (review of #289). `HeldPose`
+  applies after the hop and eases each bone it owns from whatever was written
+  this frame. So a pose that set `センター` but not the D-legs, or the reverse,
+  would split the hop: the feet would lift or sink. While a held pose owns any
+  of the hop's bones (`HopRig.sharesBones()`), the hop is applied as 0. An arm
+  pose such as `elated-fist` owns none of them, so `[@pose:elated-fist]`
+  followed by `[@hop]` still hops.
 
 The `hop` channel follows its keys at `IDLE_MOTION.gestureRate` (20), so the
 jump stays crisp. The lean, the head and the smile keep the usual springs, so

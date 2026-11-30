@@ -46,6 +46,7 @@ import { handAngles, thinkingFidgetAngles } from "./thinking-fidget.js";
 import { REST_POSES, bindRestPoseSetting, relaxArms } from "./rest-pose.js";
 import { buildHandDriftRig } from "./hand-drift-rig.js";
 import { SHOULDER_LIFT, counterShoulder } from "./shoulder-lift.js";
+import { HopRig } from "./hop-rig.js";
 import { GazeController, normalisePointer, clampEyePitch } from "./gaze-tracking.js";
 import { CameraGaze } from "./camera-gaze.js";
 import { CameraControls } from "./camera-controls.js";
@@ -567,6 +568,8 @@ const IDLE_BONES = Object.freeze([
 let idleBones = [];
 /** Each shoulder with its arm, to turn the arm back by the shoulder's lift (#236). */
 let shoulderArms = [];
+/** The happy hop's hips and legs (#286); null until the model loads. */
+let hopRig = null;
 /**
  * Arm drift bones (#193). Her right arm is on the left of the screen. The
  * upper arms turn in the shoulder's frame (x swings forward and back, z
@@ -717,6 +720,7 @@ function setupIdleMotion(object) {
     const bone = object.skeleton?.getBoneByName(name);
     if (bone) idleBones.push({ bone, rest: own ? bone.quaternion.clone() : null, delta: new THREE.Quaternion(), pitch, yaw, roll });
   }
+  hopRig = object.skeleton ? new HopRig(object.skeleton) : null;
   shoulderArms = [];
   for (const entry of idleBones) {
     const arm = SHOULDER_LIFT[entry.bone.name] && object.skeleton.getBoneByName(SHOULDER_LIFT[entry.bone.name].arm);
@@ -818,6 +822,7 @@ function applyIdleMotion() {
     idleEuler.set(x, y, z, "YXZ");
     bone.quaternion.multiply(delta.setFromEuler(idleEuler));
   }
+  hopRig?.apply(idlePose.hop ?? 0);
 }
 
 /**

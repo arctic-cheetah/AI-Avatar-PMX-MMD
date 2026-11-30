@@ -309,6 +309,7 @@ so their place in the frame doesn't matter to physics.
 | Chest physics · 胸 | `yidhari.physics.chest` | off |
 | Hip physics · 腰 | `yidhari.physics.hips` | off |
 | Chest tuning (#290) | `yidhari.physics.chest.tuning` | the user's pick (damping 0.4, stiffness ×0.5, mass ×3.25, limit ×1, bounce 0.5) |
+| Hip tuning (#292) | `yidhari.physics.hips.tuning` | the model's values |
 | Physics steps (65–120 /s) | `yidhari.physics.rate` | 120 |
 | Tentacle wave · 触手 | `yidhari.tentacles` | on |
 | Wave size (0–6) | `yidhari.tentacles.size` | 0.4 |
@@ -368,6 +369,43 @@ chest bone moves from its rest place relative to `上半身2`, during one action
 
 No NaN at any setting. At the model's values the movement is back to 0.02.
 These were measured before the user picked the defaults.
+
+### Hip tuning (#292)
+
+Her hips and thighs didn't rebound either. The `hips` group's own values (16
+dynamic bodies: `左/右尻上`, `尻下`, `ひざ2`, `足2` and their `錘` weights,
+read on 1 Dec 2026) have the same cause, with even tighter limits:
+
+| Setting | Model value |
+| --- | --- |
+| Damping, linear and angular | 1.0 on every body |
+| Joint rotation springs | 80 / 0 / 80 |
+| Rotation limits | ±0.05–0.14 rad |
+| `錘` weight joints | Springs 100000, limits 0: locked |
+| Mass | 1 |
+| Restitution | 0 |
+
+The same five sliders sit under **Hip physics · 腰**, saved in
+`yidhari.physics.hips.tuning`, with **Reset hip tuning**. They work like the
+chest's (`tuneGroup(…, "hips", …)`), with two differences:
+
+- **Rotation limit goes up to ×6.** The model's limits are so small that even
+  a soft spring can barely swing at ×2.
+- **Locked joints are left alone.** A joint with no rotation room (every limit
+  0) is how a `錘` weight hangs on its body, so its springs and limits are
+  never scaled. The weights stay attached however soft the rest gets. (No chest
+  joint is locked, so this changes nothing there.)
+
+The defaults are the model's values until the user picks theirs by eye
+during a hop, as with the chest.
+
+| Slider | Range | Default |
+| --- | --- | --- |
+| Damping · 減衰 | 0–1 | 1 |
+| Spring stiffness · 硬さ | ×0.05–×2 | ×1 |
+| Mass · 重さ | ×0.25–×4 | ×1 |
+| Rotation limit · 可動域 | ×0.25–×6 | ×1 |
+| Bounce · 弾み | 0–1 | 0 |
 
 ## Tentacle wave (#182)
 

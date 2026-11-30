@@ -25,9 +25,21 @@ top. That is the drift's own range, checked in #193 and #199, not an action's.
 
 ## The guard
 
-`failures()` flags any wrist that moves more than `HAND_CLEARANCE.tolerance`
-(0.05) toward her centre during an action. One hand is exempt: during
-`stretch-yawn` her right hand comes up under her chin on purpose (#270).
+The guard is a **line**, not a limit on how far a hand moves. Each wrist must
+stay at least `restLine() − HAND_CLEARANCE.margin` from her centre line:
+
+- `restLine()` is the closest resting wrist of the natural idle pose
+  (`HAND_CLEARANCE.linePose`), measured in the same run. That pose already
+  lets her hands touch her thighs, as a person's would (#204), so it marks
+  how close is fine.
+- The margin is 0.1.
+- One hand is exempt: during `stretch-yawn` her right hand comes up under her
+  chin on purpose (#270).
+
+The user chose the line on 1 December 2026, over a 0.05 limit on each
+wrist's inward move. That limit flagged two moves that don't clip: the
+weight shift's 3° lean, which carries an arm 0.06 with it, and the
+stretch's other arm, which lands 0.47 in from the clean pose.
 
 The pure logic lives in `tools/hand-clearance/clearance.js` and is covered by
 `tests/renderer/hand-clearance.test.mjs`. The browser part needs the private

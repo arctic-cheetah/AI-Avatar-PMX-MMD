@@ -19,7 +19,7 @@ export const CHEST_TUNING = Object.freeze({
   bounce: Object.freeze({ label: "Bounce · 弾み", min: 0, max: 1, step: 0.05, default: 0.5 }),
 });
 
-/** The model's own values: tuning with these changes nothing. */
+/** The user's pick from testing the hop (1 Dec 2026); damping 1, ×1 scales and bounce 0 would be the model's own values. */
 export const DEFAULT_CHEST_TUNING = Object.freeze(Object.fromEntries(
   Object.entries(CHEST_TUNING).map(([key, spec]) => [key, spec.default]),
 ));

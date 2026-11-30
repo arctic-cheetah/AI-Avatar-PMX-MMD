@@ -1,0 +1,65 @@
+# Hand clearance audit (#205)
+
+Some actions used to swing Yidhari's hands into her hips and thighs. The worst
+was the shrug: a 12° shoulder roll swung the whole arm inward like a pendulum.
+#236 fixed the cause: `counterShoulder()` turns `腕` back by the shoulder's
+rotation (see [Idle behaviours](./idle-behaviours.md)). This audit checks
+every action on the real model, so a new action or hand pose (#275, #283,
+#284) can't quietly bring the problem back.
+
+## What it measures
+
+For each body action and each idle pose (#204, clean and natural), the audit
+plays the action from its Animation actions button and samples both wrists
+(`右手首`, `左手首`) every frame. The measure is each wrist's distance from her
+centre line, |x|. Her hip joints sit at |x| 1.11.
+
+- **Inward:** the deepest move toward her centre, compared with the rest
+  sample taken just before the action starts.
+- **Lowest |x|:** the closest each wrist comes to her centre line.
+- **Peak:** when the deepest move happens, so a grid can show that moment.
+
+The run is deterministic: body sway, cursor gaze and arm drift are off, so
+only the action moves the arms. Arm drift (#193) can add up to 1.5° inward on
+top. That is the drift's own range, checked in #193 and #199, not an action's.
+
+## The guard
+
+`failures()` flags any wrist that moves more than `HAND_CLEARANCE.tolerance`
+(0.05) toward her centre during an action. One hand is exempt: during
+`stretch-yawn` her right hand comes up under her chin on purpose (#270).
+
+The pure logic lives in `tools/hand-clearance/clearance.js` and is covered by
+`tests/renderer/hand-clearance.test.mjs`. The browser part needs the private
+model, so it runs as a script, not in the test suite.
+
+## Running it
+
+The scripts run through the Playwright MCP server's `browser_run_code_unsafe`
+tool (`filename` parameter) while `renderer/serve.py` is serving the
+renderer, like the [comparison grids](./pmx-morph-catalog.md#comparison-grids):
+
+1. **`tools/morph-grid/setup.js`** opens the renderer at 1280×800 and mocks
+   the bridge socket, so the audit page never takes over the live avatar's
+   voice.
+2. **Optional spec**, set with `browser_evaluate`:
+
+   ```js
+   () => { globalThis.__handClearance = {
+     out: '/home/parrot/Code/avatar-yidhari/assets/private/hand-clearance/audit.png',
+     grid: ['stretch-yawn', 'shrug-both', 'bow-small'],
+   }; }
+   ```
+
+   - `actions` limits the run to some catalog names (all body actions by default).
+   - `grid` lists actions to picture at their peak, in front, three-quarter and
+     side views, for both poses. Any action that fails the guard is added.
+   - `out` is where the grid PNG goes. Keep it under the gitignored
+     `assets/private/`, since the model is private.
+3. **`tools/hand-clearance/audit.js`** plays every action in both poses and
+   returns the Markdown report and the failures. It puts the page back to the
+   idle pose and settings it found.
+
+Side and three-quarter views turn the whole model about its vertical axis,
+after the measurements. Physics is off while the grid is taken, so the hair
+does not swing with the turn.

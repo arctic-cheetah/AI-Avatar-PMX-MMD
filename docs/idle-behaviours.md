@@ -275,6 +275,8 @@ panel picks it up by itself.
   drift and the thinking pose, so all three keep working. It is exactly zero
   when the shoulders are at rest. The shiver's tremble keeps its signs: it
   is symmetric, and the counter cancels its arm swing too.
+  [Hand clearance audit](./hand-clearance.md) (#205) measures every action
+  on the model to keep it that way.
 - For previews and comparison grids, `globalThis.__yidhariIdlePose = { tilt, chest,
   shoulders, back, headPitch, glance }` holds a pose (radians, normalised
   glance) until it is set back to `null`.

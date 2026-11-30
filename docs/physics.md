@@ -308,7 +308,7 @@ so their place in the frame doesn't matter to physics.
 | Physics · 物理 | `yidhari.physics` | on |
 | Chest physics · 胸 | `yidhari.physics.chest` | off |
 | Hip physics · 腰 | `yidhari.physics.hips` | off |
-| Chest tuning (#290) | `yidhari.physics.chest.tuning` | the model's values |
+| Chest tuning (#290) | `yidhari.physics.chest.tuning` | the user's pick (damping 0.4, stiffness ×0.5, mass ×3.25, limit ×1, bounce 0.5) |
 | Physics steps (65–120 /s) | `yidhari.physics.rate` | 120 |
 | Tentacle wave · 触手 | `yidhari.tentacles` | on |
 | Wave size (0–6) | `yidhari.tentacles.size` | 0.4 |
@@ -333,18 +333,19 @@ own values (read from the loaded PMX on 30 Nov 2026) explain it:
 | Restitution | 0 | |
 
 Five sliders under the chest toggle override these before MMDPhysics builds.
-Their defaults are the model's values, so nothing changes until one moves:
+The defaults are the user's pick from testing the hop (1 Dec 2026). The
+model's own values (damping 1, every scale ×1, bounce 0) still change nothing:
 
 | Slider | Range | Default | What it does |
 | --- | --- | --- | --- |
-| Damping · 減衰 | 0–1 | 1 | Sets linear and angular damping. Lower lets the chest rebound for longer |
-| Spring stiffness · 硬さ | ×0.05–×2 | ×1 | Scales the joints' rotation and position springs. Lower is softer, slower and bigger |
-| Mass · 重さ | ×0.25–×4 | ×1 | Scales the bodies' mass. Heavier lags further behind the body |
+| Damping · 減衰 | 0–1 | 0.4 | Sets linear and angular damping. Lower lets the chest rebound for longer |
+| Spring stiffness · 硬さ | ×0.05–×2 | ×0.5 | Scales the joints' rotation and position springs. Lower is softer, slower and bigger |
+| Mass · 重さ | ×0.25–×4 | ×3.25 | Scales the bodies' mass. Heavier lags further behind the body |
 | Rotation limit · 可動域 | ×0.25–×2 | ×1 | Scales the joints' rotation limits, so the chest can swing further |
-| Bounce · 弾み | 0–1 | 0 | Sets restitution: how much a body bounces off another (on contact only) |
+| Bounce · 弾み | 0–1 | 0.5 | Sets restitution: how much a body bounces off another (on contact only) |
 
 - **Saved.** The values are saved as JSON in `yidhari.physics.chest.tuning`,
-  clamped on read. **Reset** goes back to the model's values.
+  clamped on read. **Reset** goes back to the defaults (the user's pick).
 - **Applied on release.** A change rebuilds the physics (`PhysicsLayer.rebuild()`),
   as the group toggles do, once the slider is released. Dragging only updates the number.
 - **Chest only.** `tuneGroup()` in `renderer/physics-tuning.js` copies only
@@ -365,7 +366,8 @@ chest bone moves from its rest place relative to `上半身2`, during one action
 | Damping 0.3, stiffness ×0.3 | 0.05 | |
 | Loosest (damping 0, stiffness ×0.05, mass ×4, limit ×2) | 0.21 | 0.22 |
 
-No NaN at any setting, and **Reset** brings the movement back to 0.02.
+No NaN at any setting. At the model's values the movement is back to 0.02.
+These were measured before the user picked the defaults.
 
 ## Tentacle wave (#182)
 

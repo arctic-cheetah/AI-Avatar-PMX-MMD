@@ -22,6 +22,18 @@ async (page) => {
       ...[...document.querySelectorAll('#actions input')].filter((box) => /arm-drift/.test(box.id + box.name + box.value)).map((box) => `#${CSS.escape(box.id)}`)];
     const was = Object.fromEntries(toggles.map((selector) => [selector, document.querySelector(selector)?.checked]));
     for (const selector of toggles) if (document.querySelector(selector)?.checked) document.querySelector(selector).click();
+    // The buttons only play with Idle behaviours on.
+    const idleToggle = document.querySelector('#idle-toggle');
+    const wasIdle = idleToggle?.checked;
+    if (idleToggle && !idleToggle.checked) idleToggle.click();
+    // A full run takes minutes: keep her from turning sleepy, which blocks the buttons
+    // and plays the stretch on its own.
+    const sleepAfter = document.querySelector('#sleep-after');
+    const wasSleepAfter = sleepAfter?.value;
+    if (sleepAfter) {
+      sleepAfter.value = '1440';
+      sleepAfter.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     const poseButtons = [...document.querySelectorAll('#rest-pose-controls button')];
     const startPose = poseButtons.find((button) => button.getAttribute('aria-pressed') === 'true');
     const buttons = [...document.querySelectorAll('#action-play-controls button[data-action]')]
@@ -32,6 +44,10 @@ async (page) => {
       await wait(2500);
       for (const button of buttons) {
         await wait(400);
+        for (let tries = 0; button.disabled && tries < 30; tries += 1) await wait(100);
+        if (button.disabled) {
+          throw new Error(`${button.dataset.action} could not play: ${document.querySelector('#action-play-status')?.textContent}`);
+        }
         const t0 = performance.now();
         const samples = [{ t: 0, right: wrist('右手首'), left: wrist('左手首') }];
         button.click();
@@ -46,6 +62,11 @@ async (page) => {
       }
     }
     startPose?.click();
+    if (idleToggle && idleToggle.checked !== wasIdle) idleToggle.click();
+    if (sleepAfter) {
+      sleepAfter.value = wasSleepAfter;
+      sleepAfter.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     for (const selector of toggles) {
       const box = document.querySelector(selector);
       if (box && box.checked !== was[selector]) box.click();
@@ -73,7 +94,9 @@ async (page) => {
   }, rotation);
   await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2);
   for (const pose of [...new Set(run.results.map((result) => result.pose))]) {
-    await page.getByRole('button', { name: pose, exact: false }).first().click();
+    // The panel may be collapsed, so click through the page rather than a visible locator.
+    await page.evaluate((pose) => [...document.querySelectorAll('#rest-pose-controls button')]
+      .find((button) => button.textContent.trim().toLowerCase() === pose)?.click(), pose);
     await page.waitForTimeout(2500);
     for (const [view, rotation] of views) {
       await setup(rotation);
@@ -83,7 +106,7 @@ async (page) => {
       for (const name of names) {
         const result = run.results.find((entry) => entry.pose === pose && entry.action === name);
         if (!result) continue;
-        await page.locator(`#action-play-controls button[data-action="${name}"]`).click();
+        await page.evaluate((name) => document.querySelector(`#action-play-controls button[data-action="${name}"]`).click(), name);
         await page.waitForTimeout(Math.max(100, result.peak * 1000));
         shots.push([`${pose} · ${name} @ ${result.peak.toFixed(1)} s · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
         await page.waitForTimeout(4000);

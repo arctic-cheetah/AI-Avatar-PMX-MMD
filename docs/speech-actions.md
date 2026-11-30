@@ -175,6 +175,44 @@ committing it.
 If a `git pull` brings two poses whose names differ only by case, the agent's
 list shows the first one only. Uploads refuse such pairs.
 
+### Talking hand poses (#275)
+
+Five poses give her hands something to do while she talks. The tags are
+`[@pose:<name>]`, and every pose has a sidecar, so the agent reads when it fits:
+
+| Pose | Hand | Fits |
+| --- | --- | --- |
+| `explain-palm` | Her right forearm forward at chest height, palm up toward the viewer | Explaining a point |
+| `hand-on-chest` | Her right hand resting on her upper chest | "I" or "me", sincerity, thanks |
+| `point-up` | Her right index finger raised beside her chest | "One thing", an idea |
+| `wave-hi` | Her right palm raised beside her face | Hello and goodbye |
+| `palms-up` | Both palms up in front of her chest | "Who knows?", offering options |
+
+- **Speech:** each sidecar sets `speech: true` and a 2 s `speechHold`.
+- **Arms only:** each VPD holds only that pose's arm and hand bones, from
+  the shoulder down. The other arm stays in her relaxed rest, and no morph is
+  written, so lip sync and moods keep running while she gestures.
+- **Made in Blender** (Goo Engine 4.4, through the Blender connection):
+  - A two-bone solve placed each wrist (the rig has no arm IK).
+  - Turning the forearm twist bone set the palm's direction.
+  - The user then adjusted every pose by hand and added the shoulders.
+  - The working file is `assets/private/blender/talking-poses.blend`.
+- **Clearance:** checked against her body mesh in Blender. A hand vertex
+  counts as clipping when it lies inside the body surface; there are 1,450
+  vertices per hand.
+
+  | Pose | Hand vertices inside her body | Closest to her body |
+  | --- | --- | --- |
+  | `explain-palm` | 0 | 9.5 cm |
+  | `hand-on-chest` | 16, the fingertips resting on her collarbone | touching |
+  | `point-up` | 0 | 4.6 cm |
+  | `wave-hi` | 0 | 3.2 cm |
+  | `palms-up` | 0 / 0 | 10.2 / 9.5 cm |
+
+  The first chest pose put 254 hand vertices through her bust. That's why the
+  hand now rests above it. The grids from front, three-quarter and side are in
+  `assets/private/talking-poses/` (gitignored).
+
 ## In the renderer
 
 - **When.** `playNextSpeech()` plays a clip's action when the clip starts,

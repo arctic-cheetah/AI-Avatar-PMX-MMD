@@ -22,6 +22,11 @@ async (page) => {
       ...[...document.querySelectorAll('#actions input')].filter((box) => /arm-drift/.test(box.id + box.name + box.value)).map((box) => `#${CSS.escape(box.id)}`)];
     const was = Object.fromEntries(toggles.map((selector) => [selector, document.querySelector(selector)?.checked]));
     for (const selector of toggles) if (document.querySelector(selector)?.checked) document.querySelector(selector).click();
+    // The mood loop can pick "thinking", whose pose lifts a hand under her chin
+    // (#217) and would read as an action's move. Hold a neutral face instead.
+    preview.expressions.stopLoop();
+    preview.expressions.setExpression('neutral');
+    const thinking = () => !document.querySelector('#thinking-bubble')?.hidden;
     // The buttons only play with Idle behaviours on.
     const idleToggle = document.querySelector('#idle-toggle');
     const wasIdle = idleToggle?.checked;
@@ -44,7 +49,7 @@ async (page) => {
       await wait(2500);
       for (const button of buttons) {
         await wait(400);
-        for (let tries = 0; button.disabled && tries < 30; tries += 1) await wait(100);
+        for (let tries = 0; (button.disabled || thinking()) && tries < 30; tries += 1) await wait(100);
         if (button.disabled) {
           throw new Error(`${button.dataset.action} could not play: ${document.querySelector('#action-play-status')?.textContent}`);
         }
@@ -54,11 +59,12 @@ async (page) => {
         while (performance.now() - t0 < 7000) {
           await frame();
           samples.push({ t: (performance.now() - t0) / 1000, right: wrist('右手首'), left: wrist('左手首') });
+          if (thinking()) throw new Error(`The thinking pose started during ${button.dataset.action}; stop the mood loop and rerun.`);
           if (button.getAttribute('aria-pressed') !== 'true' && performance.now() - t0 > 800) break;
         }
         await wait(1000);
         const pose = poseButton.textContent.trim().toLowerCase();
-        results.push({ pose, action: button.dataset.action, ...summarise(samples) });
+        results.push({ pose, action: button.dataset.action, length: samples.at(-1).t, ...summarise(samples) });
       }
     }
     startPose?.click();
@@ -81,7 +87,8 @@ async (page) => {
   const views = [['front', 0], ['three-quarter', Math.PI / 4], ['side', Math.PI / 2]];
   const shots = [];
   const canvas = await page.locator('canvas').first().boundingBox();
-  const clip = { x: Math.max(0, canvas.x), y: canvas.y, width: Math.min(canvas.width, 520), height: canvas.height };
+  // The whole canvas: her hands and hips must be in frame.
+  const clip = { x: Math.max(0, canvas.x), y: canvas.y, width: canvas.width + Math.min(0, canvas.x), height: canvas.height };
   const setup = async (rotation) => page.evaluate(async (rotation) => {
     const physics = document.querySelector('#physics-toggle');
     if (physics?.checked) physics.click();
@@ -100,15 +107,21 @@ async (page) => {
     await page.waitForTimeout(2500);
     for (const [view, rotation] of views) {
       await setup(rotation);
-      await page.mouse.wheel(0, 900);
+      // Zoom out from the bust framing until her hips and hands show.
+      for (let step = 0; step < 12; step += 1) {
+        await page.mouse.wheel(0, 150);
+        await page.waitForTimeout(40);
+      }
       await page.waitForTimeout(800);
       shots.push([`${pose} · rest · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
       for (const name of names) {
         const result = run.results.find((entry) => entry.pose === pose && entry.action === name);
         if (!result) continue;
         await page.evaluate((name) => document.querySelector(`#action-play-controls button[data-action="${name}"]`).click(), name);
-        await page.waitForTimeout(Math.max(100, result.peak * 1000));
-        shots.push([`${pose} · ${name} @ ${result.peak.toFixed(1)} s · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
+        // An action whose hands never move in has no peak: show it halfway through.
+        const at = result.peak > 0 ? result.peak : result.length / 2;
+        await page.waitForTimeout(Math.max(100, at * 1000));
+        shots.push([`${pose} · ${name} @ ${at.toFixed(1)} s · ${view}`, (await page.screenshot({ clip })).toString('base64')]);
         await page.waitForTimeout(4000);
       }
     }

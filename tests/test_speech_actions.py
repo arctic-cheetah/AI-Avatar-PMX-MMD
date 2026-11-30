@@ -55,7 +55,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_tentacle_actions_name_their_tentacle_motion(self):
         tentacles = {n: e for n, e in ACTIONS.items() if e.get("layer") == "tentacle"}
-        self.assertEqual({e["target"] for e in tentacles.values()}, {"wave", "perk", "droop", "sway"})
+        self.assertEqual({e["target"] for e in tentacles.values()}, {"wave", "perk", "droop", "sway", "curl"})
 
     def test_mouth_breath_and_sleepy_actions_are_not_speech_safe(self):
         for name in ("sigh", "stretch-yawn", "nod", "nodding-off", "sneeze", "hiccup",
@@ -65,7 +65,8 @@ class CatalogTests(unittest.TestCase):
 
     def test_gestures_are_speech_safe(self):
         for name in ("glance", "tilt-left", "tilt-right", "shrug-both", "wink-left",
-                     "eyebrow-raise", "shy-look-away", "tentacle-perk"):
+                     "eyebrow-raise", "shy-look-away", "tentacle-perk",
+                     "nod-yes", "shake-no", "bow-small", "lean-in", "tentacle-curl"):
             with self.subTest(name=name):
                 self.assertTrue(ACTIONS[name]["speech"])
 

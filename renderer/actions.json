@@ -23,8 +23,13 @@
   "neck-roll": { "label": "Neck roll", "description": "A slow roll of the neck to loosen up.", "speech": false },
   "weight-shift": { "label": "Weight shift", "description": "She shifts her weight from one side to the other, a relaxed settle.", "speech": true },
   "shy-look-away": { "label": "Shy look-away", "description": "A bashful glance down and away, for shyness or being flattered.", "speech": true },
+  "nod-yes": { "label": "Yes nod", "description": "Two quick nods, for agreeing, yes or got it.", "speech": true },
+  "shake-no": { "label": "Shake no", "description": "A small shake of the head, for no, nope or turning something down.", "speech": true },
+  "bow-small": { "label": "Small bow", "description": "A small bow (ojigi), for thanks, an apology or a greeting.", "speech": true },
+  "lean-in": { "label": "Lean in", "description": "She leans closer with a curious tilt and a smile, for listening closely or tell me more.", "speech": true },
   "tentacle-wave": { "label": "Tentacle wave", "layer": "tentacle", "target": "wave", "description": "Ten seconds of her tentacles' full wave.", "speech": false },
   "tentacle-perk": { "label": "Tentacle perk", "layer": "tentacle", "target": "perk", "description": "Her tentacles perk up, for excitement or good news.", "speech": true },
   "tentacle-droop": { "label": "Tentacle droop", "layer": "tentacle", "target": "droop", "description": "Her tentacles droop for a few seconds, for disappointment or sadness.", "speech": true },
+  "tentacle-curl": { "label": "Tentacle curl", "layer": "tentacle", "target": "curl", "description": "Her tentacle tips curl like a question mark, for confusion or hmm?", "speech": true },
   "tentacle-sway": { "label": "Tentacle sway", "layer": "tentacle", "target": "sway", "description": "Eight seconds of a gentle tentacle sway.", "speech": false }
 }

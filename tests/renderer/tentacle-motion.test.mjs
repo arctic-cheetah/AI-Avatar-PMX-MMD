@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import {
-  TENTACLE_ACTIONS, TENTACLE_HEIGHT_KEY, TENTACLE_REACTIONS, TENTACLE_SIZE_KEY, TENTACLE_WAVE, TENTACLE_WAVE_KEY, TentacleWave,
+  TENTACLE_ACTIONS, TENTACLE_CURL, TENTACLE_HEIGHT_KEY, spiralBends, TENTACLE_REACTIONS, TENTACLE_SIZE_KEY, TENTACLE_WAVE, TENTACLE_WAVE_KEY, TentacleWave,
   bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks, tentacleHeight, tentacleSize, waveAngles,
 } from "../../renderer/tentacle-motion.js";
 
@@ -581,7 +581,7 @@ test("switching the toggle off eases a reaction out and ignores new moods", () =
 // Playing tentacle actions from the Animation actions buttons (#164, #182).
 
 test("each tentacle action has a button label and a length", () => {
-  assert.deepEqual(Object.keys(TENTACLE_ACTIONS).sort(), ["droop", "perk", "sway", "wave"]);
+  assert.deepEqual(Object.keys(TENTACLE_ACTIONS).sort(), ["curl", "droop", "perk", "sway", "wave"]);
   for (const [name, action] of Object.entries(TENTACLE_ACTIONS)) {
     assert.match(action.label, /^Tentacle /, name);
     assert.ok(action.duration > 0, name);
@@ -644,6 +644,109 @@ test("a played action still respects the toggle and composure", () => {
   const composed = new TentacleWave();
   composed.play("perk");
   assert.ok(trace(composed, "active", 2, { composed: true }).every(([, lift]) => lift === 0));
+});
+
+// #282: the tails curl like a fern's fiddlehead, for "hmm?". The user picked a
+// sideways, outward curl (30 Nov 2026), then an Archimedean spiral r = a + bθ
+// (candidate A: 270° on the last 10 links), with the stems lifted so the coil
+// faces the camera.
+
+/** Each link's side-to-side bend, for a tail whose outward yaw sign is `outward`. */
+const bendsOf = (wave, outward = 1) => Array.from({ length: LINKS }, (_, i) => wave.angles(0.7, i + 1, LINKS, outward).yaw);
+/** Each link's up-and-down bend over its share of the rest arc. */
+const pitchesOf = (wave, outward = 1) => Array.from({ length: LINKS }, (_, i) => wave.angles(0.7, i + 1, LINKS, outward).pitch - REST);
+const STEM = LINKS - TENTACLE_CURL.links;
+const close = (a, b, tolerance = 1e-9) => Math.abs(a - b) < tolerance;
+
+test("the fiddlehead is candidate A: a 270° spiral on the last 10 links, stems lifted 1 rad", () => {
+  assert.ok(close(TENTACLE_CURL.turn, 1.5 * Math.PI));
+  assert.equal(TENTACLE_CURL.links, 10);
+  assert.ok(close(TENTACLE_CURL.lift, 1));
+});
+
+test("spiralBends follows an Archimedean spiral walked from the tip: tighter toward the tip", () => {
+  const bends = spiralBends(10, 1.5 * Math.PI);
+  assert.equal(bends.length, 10);
+  assert.ok(close(bends.reduce((a, b) => a + b, 0), 1.5 * Math.PI), "adds up to the turn");
+  assert.ok(bends.every((bend, i) => i === 0 || bend > bends[i - 1]), "tighter toward the tip");
+  // r = a + bθ with a = b and links of length 1: s(θ) = bθ + bθ²/2.
+  const b = 10 / (1.5 * Math.PI + (1.5 * Math.PI) ** 2 / 2);
+  const theta = (s) => -1 + Math.sqrt(1 + (2 * s) / b);
+  assert.ok(close(bends.at(-1), theta(1)), "the tip link");
+  assert.ok(close(bends[0], theta(10) - theta(9)), "the first coil link");
+  assert.deepEqual(spiralBends(10, 0), Array(10).fill(0));
+});
+
+test("tailChains gives each tail the yaw sign that bends it away from her", () => {
+  const outward = Object.fromEntries(tailChains(rigNames()).map((chain) => [chain.name, chain.outward]));
+  // Checked on the model: +yaw moves every tip toward -x, the side her right (右) tails grow on.
+  assert.deepEqual(outward, { "左Tail1": -1, "右Tail1": 1, "左Tail2": -1, "右Tail2": 1 });
+});
+
+test("tentacle curl lifts the stems and coils the ends outward like a fiddlehead, then rests exactly", () => {
+  const wave = new TentacleWave();
+  wave.play("curl");
+  assert.equal(wave.playing, "curl");
+  run(wave, "active", 2);
+  assert.ok(wave.curl > 0.97 && wave.curl <= 1, `full: ${wave.curl}`);
+  const coil = spiralBends(TENTACLE_CURL.links, TENTACLE_CURL.turn);
+  const bends = bendsOf(wave);
+  assert.ok(bends.slice(0, STEM).every((bend) => bend === 0), "the stem does not coil");
+  bends.slice(STEM).forEach((bend, i) => assert.ok(close(bend, coil[i] * wave.curl), `coil link ${i}`));
+  assert.deepEqual(bendsOf(wave, -1), bends.map((bend) => 0 - bend), "the other side coils the mirror way");
+  const pitches = pitchesOf(wave);
+  pitches.slice(0, STEM).forEach((pitch) => assert.ok(close(pitch, (TENTACLE_CURL.lift / STEM) * wave.curl), "the stem lifts evenly"));
+  assert.ok(pitches.slice(STEM).every((pitch) => close(pitch, 0)), "the coil keeps its plane");
+  run(wave, "active", TENTACLE_ACTIONS.curl.duration + 4);
+  assert.equal(wave.playing, null);
+  assert.equal(wave.curl, 0);
+  assert.ok(bendsOf(wave).every((bend) => bend === 0) && pitchesOf(wave).every((pitch) => close(pitch, 0, 1e-12)), "exactly back at rest");
+});
+
+test("tentacle curl eases in and out without a jump, and stopping it eases back", () => {
+  const wave = new TentacleWave();
+  wave.play("curl");
+  let previous = 0;
+  const step = () => {
+    wave.update(1 / 60, "active");
+    assert.ok(Math.abs(wave.curl - previous) < 0.05, `jumped by ${wave.curl - previous}`);
+    assert.ok(wave.curl >= 0 && wave.curl <= 1);
+    previous = wave.curl;
+  };
+  for (let i = 0; i < 40; i += 1) step();
+  wave.stop();
+  assert.equal(wave.playing, null);
+  assert.ok(previous > 0.3, "was curling");
+  for (let i = 0; i < 5 * 60; i += 1) step();
+  assert.equal(previous, 0, "settled");
+});
+
+test("tentacle curl adds to the speaking sway, and respects the toggle and composure", () => {
+  const speaking = new TentacleWave();
+  speaking.play("curl");
+  for (let i = 0; i < 90; i += 1) speaking.update(1 / 60, "active", { speaking: true });
+  assert.ok(speaking.gain > 0.2, "still swaying");
+  const still = new TentacleWave();
+  for (let i = 0; i < 90; i += 1) still.update(1 / 60, "active", { speaking: true });
+  const curled = speaking.angles(0.7, LINKS, LINKS, 1).yaw - still.angles(0.7, LINKS, LINKS, 1).yaw;
+  assert.ok(curled > 0.3, "the tip coils on top of the sway");
+  const off = new TentacleWave({ enabled: false });
+  off.play("curl");
+  run(off, "active", 1);
+  assert.equal(off.curl, 0, "toggle off: no curl");
+  const composed = new TentacleWave();
+  composed.play("curl");
+  trace(composed, "active", 1, { composed: true });
+  assert.equal(composed.curl, 0, "composed: no curl");
+});
+
+test("the curl counts as motion, so the tails are posed even with no rest arc", () => {
+  const wave = new TentacleWave();
+  wave.restLift = 0;
+  assert.equal(wave.curl, 0);
+  wave.play("curl");
+  run(wave, "active", 0.5);
+  assert.ok(wave.curl > 0.2, `curl ${wave.curl}`);
 });
 
 const PMX = new URL("../../yidhari-mmd/伊德海莉.pmx", import.meta.url);

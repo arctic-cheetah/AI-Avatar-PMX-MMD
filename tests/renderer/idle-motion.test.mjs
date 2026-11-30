@@ -4,13 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACTIONS, ACTIONS_KEY, ACTION_LABELS, FACE_MORPHS, IDLE_MOTION, IdleMotion, bindActionSettings, bump, manualPlayBlocked,
+  ACTIONS, ACTIONS_KEY, ACTION_LABELS, FACE_MORPHS, IDLE_ACTION_LABELS, IDLE_MOTION, IdleMotion, SPEECH_GESTURES, bindActionSettings, bump,
+  manualPlayBlocked,
 } from "../../renderer/idle-motion.js";
 import { IDLE_TIMING } from "../../renderer/idle-behaviour.js";
 
 const DEG = Math.PI / 180;
-const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "back", "headPitch", "bobPitch", "bobRoll", "lean"];
-const NAMES = Object.keys(ACTIONS);
+const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "back", "headPitch", "bobPitch", "bobRoll", "lean",
+  "turn", "forward"];
+/** The actions idle and sleep pick from; the speech gestures (#282) only play on demand. */
+const NAMES = Object.keys(ACTIONS).filter((name) => ACTIONS[name].idle !== false);
 
 /** Random numbers from a fixed list, repeating the last one. */
 const scripted = (...values) => {
@@ -102,7 +105,8 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
     assert.equal(typeof action.create, "function", name);
     assert.equal(typeof action.apply, "function", name);
   }
-  assert.deepEqual(Object.keys(ACTION_LABELS), NAMES, "every action has a panel label");
+  assert.deepEqual(Object.keys(IDLE_ACTION_LABELS), NAMES, "every idle action has a panel checkbox label");
+  assert.deepEqual(Object.keys(ACTION_LABELS), [...NAMES, ...SPEECH_GESTURES], "every action has a play button label");
 });
 
 test("a shrug is 12°, the size the user picked from rendered comparisons", () => {
@@ -994,4 +998,160 @@ test("clearing the external actions stops them being picked", () => {
   motion.setExternalActions({});
   play(motion, "idle", IDLE_MOTION.gap[1] + 1);
   assert.equal(motion.externalPlaying, null);
+});
+
+// ---- #282: gestures while speaking: yes nod, head shake, bow, lean in ----
+
+const GESTURES = ["nod-yes", "shake-no", "bow-small", "lean-in"];
+
+/** Play a gesture as speech would, from rest, for some seconds while active. */
+function gesture(name, seconds) {
+  const motion = new IdleMotion();
+  assert.equal(motion.play(name, "speech"), true, name);
+  assert.equal(motion.playingSource, "speech", name);
+  return { motion, poses: play(motion, "active", seconds) };
+}
+
+/** How many times `values` dips below `deep` after coming back above `shallow` (both negative). */
+function dips(values, deep, shallow) {
+  let count = 0;
+  let up = true;
+  for (const value of values) {
+    if (up && value < deep) {
+      count += 1;
+      up = false;
+    } else if (!up && value > shallow) {
+      up = true;
+    }
+  }
+  return count;
+}
+
+/** The signed peak of each lobe of `values` beyond `min` on one side of 0. */
+function swings(values, min) {
+  const peaks = [];
+  for (const value of values) {
+    if (Math.abs(value) < min) continue;
+    const last = peaks.at(-1);
+    if (last !== undefined && Math.sign(last.value) === Math.sign(value) && !last.closed) {
+      if (Math.abs(value) > Math.abs(last.value)) last.value = value;
+    } else {
+      peaks.push({ value, closed: false });
+    }
+    for (const lobe of peaks.slice(0, -1)) lobe.closed = true;
+  }
+  return peaks.map(({ value }) => value);
+}
+
+test("the speech gestures play on demand but never join the idle or sleep mix", () => {
+  assert.deepEqual([...SPEECH_GESTURES], GESTURES);
+  for (const name of GESTURES) {
+    assert.ok(Object.hasOwn(ACTIONS, name), name);
+    assert.equal(ACTIONS[name].idle, false, name);
+    assert.equal(ACTIONS[name].weight, 0, `${name} has no idle chance`);
+    assert.ok(!Object.hasOwn(IDLE_ACTION_LABELS, name), `${name} has no idle checkbox`);
+    assert.equal(typeof ACTION_LABELS[name], "string", `${name} has a play button`);
+  }
+  assert.deepEqual(new IdleMotion().actions, NAMES, "not ticked by default");
+  const motion = new IdleMotion({ random: seeded(4) });
+  motion.setActions([...GESTURES, "glance"]);
+  assert.deepEqual(motion.actions, ["glance"], "gestures cannot be ticked for idle");
+  motion.setActions(GESTURES);
+  assert.ok(play(motion, "idle", 120, { fps: 10 }).every(isRest), "she stays still awake");
+  assert.ok(play(motion, "sleepy", 120, { fps: 10, every: 20 }).every(isRest), "and asleep");
+});
+
+test("a saved idle choice that names a gesture drops it", () => {
+  const motion = new IdleMotion();
+  bindActionSettings(motion, {}, { local: storage({ [ACTIONS_KEY]: JSON.stringify(["glance", "nod-yes", "bow-small"]) }) });
+  assert.deepEqual(motion.actions, ["glance"]);
+});
+
+test("a yes nod: two dips of the head, each 4-6°, then rest", () => {
+  const { motion, poses } = gesture("nod-yes", 2.5);
+  const pitch = poses.map((p) => p.headPitch);
+  // The user asked for 4-6° dips and a nod 0.3-0.5 s slower than the first 1.3 s (29 Nov 2026).
+  assert.equal(dips(pitch, -4 * DEG, -1 * DEG), 2, "two dips of at least 4°");
+  assert.ok(Math.min(...pitch) >= -IDLE_MOTION.nod.angle - 1e-9, "no deeper than the dozing nod");
+  assert.ok(Math.max(...pitch) < 1 * DEG, "never tips back much");
+  assert.ok(peak(poses, "turn") < 1e-9 && peak(poses, "tilt") < 1e-9, "only the head's pitch moves");
+  const { duration } = ACTIONS["nod-yes"].create(Math.random);
+  assert.ok(duration >= 1.6 && duration <= 1.8, `0.3-0.5 s slower than 1.3 s: ${duration}`);
+  assert.equal(motion.playing, null, "ended");
+  assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
+});
+
+test("a no shake: small turns side to side that ease out, then rest", () => {
+  const { motion, poses } = gesture("shake-no", 2.5);
+  const lobes = swings(poses.map((p) => p.turn), 1.5 * DEG);
+  assert.ok(lobes.length >= 3, `three or more swings, got ${lobes.length}`);
+  for (let i = 1; i < lobes.length; i += 1) assert.ok(Math.sign(lobes[i]) !== Math.sign(lobes[i - 1]), "they alternate");
+  assert.ok(Math.abs(lobes.at(-1)) < Math.abs(lobes[0]), "the last swing is smaller");
+  assert.ok(peak(poses, "turn") <= 6 * DEG + 1e-9, "small");
+  assert.ok(peak(poses, "headPitch") < 1e-9, "no nod in it");
+  assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
+});
+
+test("a small bow (お辞儀): the upper body and head dip forward, hold a moment, and rise", () => {
+  // bow-small: a bow with a hand comes later (the user, 29 Nov 2026).
+  const { motion, poses } = gesture("bow-small", 3);
+  const forward = poses.map((p) => p.forward);
+  const top = Math.max(...forward);
+  assert.ok(Math.abs(top - 9 * DEG) < 0.3 * DEG, `bows 9° with the upper body: ${top / DEG}°`);
+  const head = Math.min(...poses.map((p) => p.headPitch));
+  assert.ok(Math.abs(head + 5 * DEG) < 0.3 * DEG, `and 5° with the head: ${head / DEG}°`);
+  assert.ok(forward.every((value) => value >= -1e-9), "never leans back");
+  assert.ok(forward.filter((value) => value > 0.9 * top).length >= 0.3 * 60, "holds for a moment");
+  assert.ok(peak(poses, "turn") < 1e-9, "no turn");
+  assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
+});
+
+test("lean in: she eases toward the viewer, curious and smiling, holds, and settles", () => {
+  const { motion, poses } = gesture("lean-in", 4.5);
+  const forward = poses.map((p) => p.forward);
+  const top = Math.max(...forward);
+  assert.ok(Math.abs(top - 5 * DEG) < 0.3 * DEG, `leans 5° (the user, 29 Nov 2026): ${top / DEG}°`);
+  const smile = peak(poses, "smile");
+  assert.ok(smile >= 0.3 && smile <= 0.6, `a slightly accentuated smile: ${smile}`);
+  assert.ok(forward.filter((value) => value > 0.9 * top).length >= 1.5 * 60, "holds while listening");
+  assert.ok(peak(poses, "tilt") > 1 * DEG, "a curious tilt");
+  const brow = peak(poses, "browRaise");
+  assert.ok(brow > 0.1 && brow <= 0.5, `a light brow raise, not surprise: ${brow}`);
+  assert.ok(isRest(play(motion, "active", 1).at(-1)), "settles");
+});
+
+test("gestures move smoothly within their limits in every state they may play in", () => {
+  assert.deepEqual(GESTURES.filter((name) => ACTIONS[name].quick), ["nod-yes", "shake-no"]);
+  for (const state of ["active", "idle", "sleepy"]) {
+    for (const name of GESTURES) {
+      const motion = new IdleMotion();
+      motion.play(name, "speech");
+      const limit = (ACTIONS[name].quick ? 0.6 : 0.25) * DEG;
+      let previous = motion.update(0, state, 0);
+      for (let i = 1; i <= 5 * 60; i += 1) {
+        const pose = motion.update(1 / 60, state, i / 60);
+        assert.ok(Math.abs(pose.tilt) <= IDLE_MOTION.tilt.angle + 1e-9, `${state} ${name} tilt`);
+        assert.ok(Math.abs(pose.turn) <= 6 * DEG + 1e-9, `${state} ${name} turn`);
+        assert.ok(pose.forward >= -1e-9 && pose.forward <= 12 * DEG + 1e-9, `${state} ${name} forward`);
+        for (const key of ANGLES) {
+          assert.ok(Math.abs(pose[key] - previous[key]) < limit, `${state} ${name} ${key} jumped at frame ${i}`);
+        }
+        previous = { ...pose };
+      }
+    }
+  }
+});
+
+test("stopping a gesture halfway eases her back without a jump", () => {
+  for (const name of GESTURES) {
+    const motion = new IdleMotion();
+    motion.play(name, "speech");
+    let previous = play(motion, "active", 0.5).at(-1);
+    motion.stop();
+    for (const pose of play(motion, "active", 2)) {
+      for (const key of ANGLES) assert.ok(Math.abs(pose[key] - previous[key]) < 0.6 * DEG, `${name} ${key}`);
+      previous = pose;
+    }
+    assert.ok(isRest(previous), `${name} settles`);
+  }
 });

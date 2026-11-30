@@ -492,7 +492,34 @@ physics still owns them:
 | **Droop** | sleepy, sad, sorrowful, disappointed, cry | Eases down, held while the mood lasts, eases back | −0.35 rad |
 | **Sway** | while she speaks | The wave at 0.35 of its size | |
 | **Ponder** (#225) | while she thinks | The full wave (`thinkingGain` 1), at 0.8 of its pace (`thinkingTempo`) | |
+| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | A fern's fiddlehead: the stems lift and the ends coil sideways and outward in an Archimedean spiral, facing the camera. In over about 1 s, held to 3.2 s, then out over about 1 s | 270° coil on the last 10 links, stems lifted 1 rad |
 
+- **The curl is a fiddlehead.** `spiralBends(links, turn)` walks an
+  Archimedean spiral, r = a + bθ with a = b, from the tip: with links of
+  length 1, s(θ) = bθ + bθ²/2, and each link bends by its share of θ. So the
+  coil is tightest at the tip (about 1.5 rad on the last link) and opens
+  toward the stem. The last 10 links coil 270° (`TENTACLE_CURL`), the first 7
+  stay straight and lift 1 rad between them.
+- **Its direction** is the side-to-side (yaw) bend. `tailChains()` gives each
+  tail an `outward` sign, the yaw that bends it away from her: +1 for her
+  right tails (`右Tail*`), −1 for her left (`左Tail*`). Checked on the model:
+  +yaw moves every tip toward −x, the side her right tails grow on.
+- **Why the lift.** Her tails reach back and up, so a flat coil lay almost
+  edge-on to the camera (its plane faced the camera by only 0.3–0.65). The
+  user asked for the fiddlehead to show, so the stems lift while it curls.
+  Measured on the model, a 1 rad lift turns the coil plane to face the camera
+  by 0.92–0.98 (1 is face-on). A further 30° tilt of the coil did no better.
+- **How it was chosen** (30 November 2026), from grids in
+  `assets/private/speech-gestures-282/`:
+  - a pitch curl read as a hook across the tails, so the user picked sideways
+    and outward (`curl-direction-grid.png`);
+  - then a fern-like spiral, candidate A, 270° on 10 links (`curl-spiral-grid.png`);
+  - then the lifted stems (`curl-fiddlehead-grid.png`).
+- The curl is a 0–1 amount on its own spring, so it adds to the wave, the
+  sway and the other reactions, eases back to exactly rest, and eases out
+  when stopped, composed or switched off. It counts as motion
+  (`TentacleWave.curl`), so the tails are posed while it plays even when the
+  rest arc is 0.
 - A reaction fires when the mood **changes** to one of its moods. The same
   mood again does nothing. The lift is spread evenly over the 17 links, so
   each tail arcs up or down as one curve.
@@ -551,9 +578,10 @@ the wave played). #116 profiles the whole frame on the Strix Halo.
 
 ### Playing them from Animation actions
 
-The **Animation actions · 仕草再生** section (#164) has four more buttons:
+The **Animation actions · 仕草再生** section (#164) has five more buttons:
 **Tentacle wave** (10 s of the full wave), **Tentacle perk**, **Tentacle droop**
-(held 4 s) and **Tentacle sway** (8 s at the speaking size). They work like
+(held 4 s), **Tentacle sway** (8 s at the speaking size) and **Tentacle curl**
+(#282). They work like
 the body actions: the same button again stops the action and eases back,
 another button switches, and they are gated the same way, as well as when the
 **Tentacle wave** toggle is off. A tentacle action plays alongside a body

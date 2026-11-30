@@ -492,12 +492,23 @@ physics still owns them:
 | **Droop** | sleepy, sad, sorrowful, disappointed, cry | Eases down, held while the mood lasts, eases back | −0.35 rad |
 | **Sway** | while she speaks | The wave at 0.35 of its size | |
 | **Ponder** (#225) | while she thinks | The full wave (`thinkingGain` 1), at 0.8 of its pace (`thinkingTempo`) | |
-| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | The tips hook up like a question mark: in over about 0.4 s, held to 2.6 s, then out over about 0.8 s | +1.1 rad, mostly at the tips (0.8 at first; the user asked for a little more, 29 Nov 2026) |
+| **Curl** (#282) | played only: its button, `[@tentacle-curl]` or `play_action` | The tips swing sideways and outward, away from her head, like a question mark: in over about 0.4 s, held to 2.6 s, then out over about 0.8 s | +1.1 rad, mostly at the tips (0.8 at first; the user asked for a little more, 29 Nov 2026) |
 
 - **The curl** is shared out by the square of each link's number, so the
   tip links bend most and the root barely moves. It has its own spring, so it
   adds to the wave, the sway and the other reactions, eases back to exactly
   rest, and eases out when stopped, composed or switched off.
+- **Its direction** is the side-to-side (yaw) bend, not the up-and-down one.
+  `tailChains()` gives each tail an `outward` sign, the yaw that bends it away
+  from her: +1 for her right tails (`右Tail*`), −1 for her left (`左Tail*`).
+  Checked on the model: +yaw moves every tip toward −x, the side her right
+  tails grow on. The first curl bent the pitch axis. Her tails reach back and
+  up, so that moved the tips about 2.7 units toward the camera, but from the
+  bust camera it read as a hook across the tails. The user picked the
+  sideways, outward curl (B) from a grid of three directions
+  (`assets/private/speech-gestures-282/curl-direction-grid.png`, 30 November 2026).
+- The curl counts as motion (`TentacleWave.curl`), so the tails are posed
+  while it plays even when the rest arc is 0.
 - A reaction fires when the mood **changes** to one of its moods. The same
   mood again does nothing. The lift is spread evenly over the 17 links, so
   each tail arcs up or down as one curve.

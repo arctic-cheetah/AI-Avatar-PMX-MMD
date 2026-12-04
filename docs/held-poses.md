@@ -230,8 +230,8 @@ playback (#49, #242).
 | `axis` | `x`, `y` or `z` | The bone's own local axis |
 | `degrees` | over 0, up to 30 | The swing each way |
 | `phase` | 0 to under 1, default 0 | A lag in cycles, so a forearm can lead and the wrist follow |
-| `hz` | over 0, up to 4 | Swings per second |
-| `cycles` | whole, 1–8, default 3 | Swings before she settles back into the held pose |
+| `hz` | 0.5 to 4 | Swings per second |
+| `cycles` | whole, 1–8, default 3 | Swings before she settles back into the held pose. The whole swing, `cycles / hz`, may last at most 6 s |
 
 **Per-frame step limit.** At 60 fps a bone's swing moves at most
 `degrees × 2π × hz / 60` in one frame. That must be **4° or less**
@@ -260,6 +260,15 @@ shared cases in `tests/pose-motion-cases.json`, so the two can't drift apart.
   another pose fades it out with the pose.
 - Each start plays the swing once: a speech tag, a button, an idle pick, or
   a `?pose=` hold. After the last cycle she holds still.
+- Starting the same pose again while its swing runs (a second tag in one
+  reply, or a replay while it eases out) lets that swing run on to its end
+  instead of restarting it. Restarting would drop the hand back to centre in
+  one frame, up to the full swing (review of #300). Once a swing has ended,
+  the next start plays it again.
+- **Bounded length.** `play()` stretches its hold to fit the swing, so the
+  swing's length is bounded: `hz` is at least 0.5 and `cycles / hz` at most
+  6 s. Without the bounds, a sidecar such as 0.01 Hz × 8 would hold a speech
+  pose for about 800 s, past the `speechHold` range (review of #300).
 - `play()` stretches a short hold so the swing ends before the ease-out
   starts, so she always settles into the still pose first.
 

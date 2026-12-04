@@ -278,14 +278,15 @@ the index fingertip went. Gaps and travel are in model units (one is about
 
 | Pose | Motion | Why this axis | Gap, still → swinging | Fingertip travel |
 | --- | --- | --- | --- | --- |
-| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 2 Hz × 3 (3.14° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
+| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 1.2 Hz × 3 (1.88° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
 | `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 2 Hz × 3 (at most 2.51° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
 
 `point-up` itself stays still, for "one thing" or an idea.
 
 **The user's review (4 December 2026).** The first finger wag ran at 2.5 Hz.
-The user loved it and asked for it a bit slower, so it looks smooth: it is now
-2 Hz. The first wave swung the elbow alone (±8°), and the user asked for the
+The user loved it and asked for it a bit slower, so it looks smooth. 2 Hz
+still looked too fast on the live avatar, so it is now 1.2 Hz: three wags take
+2.5 s. The first wave swung the elbow alone (±8°), and the user asked for the
 wrist to move too.
 
 **Phase in the wave.** For the same sign, elbow x and wrist y turn the hand

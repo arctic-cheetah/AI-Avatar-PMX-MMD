@@ -4,7 +4,10 @@
   "speech": true,
   "speechHold": 2,
   "motion": {
-    "bones": [{ "bone": "右ひじ", "axis": "x", "degrees": 8 }],
+    "bones": [
+      { "bone": "右ひじ", "axis": "x", "degrees": 6 },
+      { "bone": "右手首", "axis": "y", "degrees": 12, "phase": 0.75 }
+    ],
     "hz": 2,
     "cycles": 3
   }

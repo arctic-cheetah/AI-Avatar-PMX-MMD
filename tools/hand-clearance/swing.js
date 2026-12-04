@@ -4,6 +4,8 @@
 // (`…/renderer/?bridge=off`, so the live avatar keeps her voice) once the
 // model has loaded. Optional spec first:
 //   globalThis.__swingSweep = { poses: ['finger-wag', 'wave-hi'], steps: 24 };
+// An entry can also be a candidate to compare before it goes in a sidecar:
+//   { label: 'elbow + wrist', pose: 'wave-hi', motion: { bones: [...], hz: 2, cycles: 3 } }
 // For each pose it loads the VPD and its sidecar motion into the held-pose
 // layer, holds it fully, and steps the swing clock through every moment. At
 // each step it skins the mesh on the CPU and measures the gap between the
@@ -74,10 +76,12 @@ async () => {
 
   const before = { name: held.name, playing: held.playing };
   const rows = [];
-  for (const name of poses) {
+  for (const entry of poses) {
+    const name = typeof entry === 'string' ? entry : entry.pose;
     const vpd = await fetch(`/assets/poses/${encodeURIComponent(name)}.vpd`).then((r) => r.arrayBuffer());
     const sidecar = await fetch(`/assets/poses/${encodeURIComponent(name)}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const { motion = null } = poseSpeechSettings(sidecar);
+    const { motion = null } = poseSpeechSettings(typeof entry === 'string' ? sidecar : { motion: entry.motion });
+    if (typeof entry !== 'string' && entry.motion && !motion) throw new Error(`${entry.label ?? name}: invalid motion block`);
     held.load(name, readVpd(new TextDecoder('shift_jis').decode(vpd)), { motion });
     held.hold(true);
     held.update(10);
@@ -99,7 +103,7 @@ async () => {
     const worst = samples.reduce((a, b) => (b.gap < a.gap ? b : a), still);
     const xs = samples.map((s) => s.tipX);
     rows.push({
-      pose: name,
+      pose: typeof entry === 'string' ? name : entry.label ?? name,
       motion: motion ? motion.bones.map((b) => `${b.bone} ${b.axis} ±${b.degrees}°${b.phase ? ` phase ${b.phase}` : ''}`).join(' + ') + `, ${motion.hz} Hz × ${motion.cycles}` : 'none',
       stillGap: +still.gap.toFixed(3),
       swingGap: +worst.gap.toFixed(3),

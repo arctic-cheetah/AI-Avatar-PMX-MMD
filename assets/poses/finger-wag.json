@@ -5,7 +5,7 @@
   "speechHold": 2,
   "motion": {
     "bones": [{ "bone": "右手首", "axis": "y", "degrees": 15 }],
-    "hz": 2.5,
+    "hz": 2,
     "cycles": 3
   }
 }

@@ -253,7 +253,7 @@ shared cases in `tests/pose-motion-cases.json`, so the two can't drift apart.
 
 - The swing waits until the pose has eased nearly all the way in
   (`SWING_START`, weight 0.9). Otherwise most of a short wag would be lost
-  inside the ease-in: 3 cycles at 2.5 Hz take 1.2 s, and the ease is about 1 s.
+  inside the ease-in: 3 cycles at 2 Hz take 1.5 s, and the ease is about 1 s.
 - The sine starts at 0 and the swing ramps in over its first half-cycle and
   tapers over its last, so nothing snaps.
 - It is scaled by the pose's weight, so an early stop or a crossfade to
@@ -278,26 +278,38 @@ the index fingertip went. Gaps and travel are in model units (one is about
 
 | Pose | Motion | Why this axis | Gap, still → swinging | Fingertip travel |
 | --- | --- | --- | --- | --- |
-| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 2.5 Hz × 3 (3.93° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
-| `wave-hi` | `右ひじ` x ±8°, 2 Hz × 3 (1.68° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change; y and z add depth | 0.40 → 0.23 (her head) | 0.67 |
+| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 2 Hz × 3 (3.14° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
+| `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 2 Hz × 3 (at most 2.51° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
 
 `point-up` itself stays still, for "one thing" or an idea.
 
+**The user's review (4 December 2026).** The first finger wag ran at 2.5 Hz.
+The user loved it and asked for it a bit slower, so it looks smooth: it is now
+2 Hz. The first wave swung the elbow alone (±8°), and the user asked for the
+wrist to move too.
+
+**Phase in the wave.** For the same sign, elbow x and wrist y turn the hand
+in opposite directions, so a phase of 0.5 puts them in step. A phase of 0.75
+puts the wrist a quarter-cycle behind the elbow, so the hand flaps after the
+forearm, as in a real wave.
+
 The wave's swing is symmetric, and her raised hand already rests close to her
-head, so the inward half sets the limit. Larger or two-bone waves travel
-further but come closer, swept with the forearm leading and the wrist
-following (`phase`):
+head, so the inward half sets the limit. Swept candidates (2 Hz × 3):
 
 | Wave candidate | Closest gap | Fingertip travel |
 | --- | --- | --- |
-| `右ひじ` x 8° (chosen) | 0.23 | 0.67 |
+| `右ひじ` x 6° + `右手首` y 12°, phase 0.75 (chosen) | 0.25 | 0.67 |
+| `右ひじ` x 8° alone (first version) | 0.23 | 0.67 |
 | `右手首` y 15° alone | 0.29 | 0.54 |
-| `右ひじ` x 6° + `右手首` y 10°, phase 0.6 | 0.19 | 0.81 |
-| `右ひじ` x 8° + `右手首` y 8°, phase 0.55 | 0.15 | 0.95 |
-| `右ひじ` x 8° + `右手首` y 12°, phase 0.6 | 0.13 | 1.03 |
+| `右ひじ` x 7° + `右手首` y 12°, phase 0.8 | 0.26 | 0.61 |
+| `右ひじ` x 8° + `右手首` y 12°, phase 0.75 | 0.21 | 0.79 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.75 | 0.22 | 0.75 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.1 (the wrist undoes the elbow) | 0.32 | 0.43 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.6 | 0.14 | 0.98 |
 
-A bigger wave would need the held `wave-hi` hand moved a little further out
-in Blender first, so the inward swing has room.
+The wrist in step with the elbow (phase near 0.5) travels furthest but comes
+closest to her head. A bigger wave would need the held `wave-hi` hand moved a
+little further out in Blender first, so the inward swing has room.
 
 ## Limits
 

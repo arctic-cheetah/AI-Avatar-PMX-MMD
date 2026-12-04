@@ -213,6 +213,42 @@ Five poses give her hands something to do while she talks. The tags are
   hand now rests above it. The grids from front, three-quarter and side are in
   `assets/private/talking-poses/` (gitignored).
 
+### One-arm poses, set 2 (#283)
+
+Eight more poses for everyday talk. Each has a sidecar so the agent knows
+when it fits:
+
+| Pose | Hand | Fits | While speaking |
+| --- | --- | --- | --- |
+| `finger-heart` | Her left thumb crossed over a half-raised index finger (a finger heart, the "love V") | Love, affection, "I like you" | ✅ |
+| `hand-to-ear` | Her right hand raised beside her ear | Listening, "pardon?", waiting for an answer | ✅ |
+| `chotto-wave` | Her right hand upright and side-on in front of her chin (ちょっと, chotto) | "No, not me!", a modest denial | ✅ |
+| `so-so` | Her right hand flat, palm down, above her chest | "Kinda", "so-so", "maybe" | ✅ |
+| `finger-to-lips` | Her right index finger at her lips, nails to the front | "It's a secret" | ❌ It covers her lips, so idle and `play_action` only |
+| `two-fingers-up` | Two fingers raised | "Two", the second step | ✅ |
+| `three-fingers-up` | Three fingers raised | "Three", the third step | ✅ |
+| `four-fingers-up` | Four fingers raised | "Four", the fourth step | ✅ |
+
+- **Counting:** `point-up` (#275) is "one". The user posed the counting
+  poses, and their faces stay as they made them, with no morph.
+- **The wink:** the five new poses wear the face from the user's
+  `thumbs-up`: `ウィンク` 1, `にやり` 0.6, `笑い` 0.3 and `お` 0.25. The user
+  asked for it on 4 December 2026. While she speaks, `HeldPose.quietMouth`
+  leaves the mouth to lip sync, so only the wink and the smile show.
+- **How they were made:**
+  - Drafted in Blender (Goo Engine 4.4), using the arm solve and palm search
+    from #275.
+  - `finger-heart` starts from the user's `thumbs-up` fist. The index finger
+    is raised halfway and the thumb crosses over it. The user then tweaked
+    the thumb and index finger by hand.
+  - The working file is `assets/private/blender/one-arm-poses.blend`.
+- **Clearance**, against her body mesh including her hair: no hand vertex is
+  inside her for any pose. `hand-to-ear` first went 71 vertices into her bob
+  and was moved out to 3.8 cm. `finger-heart` and `finger-to-lips` rest
+  against her collar and lips. The grids are in
+  `assets/private/talking-poses/` (gitignored).
+- **Not in this set:** the finger wag is motion, tracked in #297.
+
 ## In the renderer
 
 - **When.** `playNextSpeech()` plays a clip's action when the clip starts,

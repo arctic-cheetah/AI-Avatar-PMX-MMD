@@ -161,6 +161,7 @@ An optional sidecar next to the VPD, committed with it so it travels with
 | `label`, `description` | none | Shown to the agent in the `play_action` description |
 | `speech` | `true` | Whether the pose may play while she speaks. A big two-arm pose can opt out |
 | `speechHold` | `2` s | How long she holds it while speaking (clamped to 0.5–4 s), at least. A `thinking` clip next keeps it until the thinking arm is up (#287). Buttons and idle picks keep the 4 s hold |
+| `motion` | none | A swing on top of the held pose, such as a finger wag (#297). Kept only when every part is valid. See [Moving poses](./held-poses.md#moving-poses-297) |
 
 A missing or unreadable sidecar gives the defaults.
 
@@ -177,7 +178,7 @@ list shows the first one only. Uploads refuse such pairs.
 
 ### Talking hand poses (#275)
 
-Five poses give her hands something to do while she talks. The tags are
+Five poses give her hands something to do while she talks, and `finger-wag` (#297) adds a moving one. The tags are
 `[@pose:<name>]`, and every pose has a sidecar, so the agent reads when it fits:
 
 | Pose | Hand | Fits |
@@ -186,6 +187,7 @@ Five poses give her hands something to do while she talks. The tags are
 | `hand-on-chest` | Her right hand resting on her upper chest | "I" or "me", sincerity, thanks |
 | `point-up` | Her right index finger raised beside her chest | "One thing", an idea |
 | `wave-hi` | Her right palm raised beside her face | Hello and goodbye |
+| `finger-wag` | `point-up` with the wrist wagging side to side (#297) | "No no no", gently telling someone off |
 | `palms-up` | Both palms up in front of her chest | "Who knows?", offering options |
 
 - **Speech:** each sidecar sets `speech: true` and a 2 s `speechHold`.

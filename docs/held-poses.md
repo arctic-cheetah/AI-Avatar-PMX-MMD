@@ -203,6 +203,71 @@ were made in two steps:
   (#261) and save over it. The tests check what makes each sign read, not
   exact angles, so small changes keep them passing.
 
+## Moving poses (#297)
+
+A held pose can also **move**. A `motion` block in the pose's sidecar swings
+one to three of the bones it holds, on top of the VPD rotation, so
+`finger-wag` wags her raised index finger ("no no no") and `wave-hi` waves.
+The swing is procedural (a sine on each bone's local axis), not a keyframed
+VMD: a wag or a wave is one joint swinging back and forth, and the numbers
+stay easy to tune and test. Gestures authored frame by frame wait for VMD
+playback (#49, #242).
+
+```json
+{
+  "motion": {
+    "bones": [{ "bone": "右手首", "axis": "z", "degrees": 12, "phase": 0 }],
+    "hz": 2.5,
+    "cycles": 3
+  }
+}
+```
+
+| Field | Range | Meaning |
+| --- | --- | --- |
+| `bones` | 1–3 entries | The swinging bones. Each must be a bone the VPD holds; any other is reported on the status line and skipped |
+| `bone` | 1–32 characters | The MMD bone name |
+| `axis` | `x`, `y` or `z` | The bone's own local axis |
+| `degrees` | over 0, up to 30 | The swing each way |
+| `phase` | 0 to under 1, default 0 | A lag in cycles, so a forearm can lead and the wrist follow |
+| `hz` | over 0, up to 4 | Swings per second |
+| `cycles` | whole, 1–8, default 3 | Swings before she settles back into the held pose |
+
+**Per-frame step limit.** At 60 fps a bone's swing moves at most
+`degrees × 2π × hz / 60` in one frame. That must be **4° or less**
+(`MOTION_STEP_LIMIT`). For example, 19° at 2 Hz is 3.98° and passes; 20° at
+2 Hz is 4.19° and is refused. At the field caps (30°, 4 Hz) it would be about
+12.6°, which looks jerky. A block over the limit is **refused, not clamped**,
+so a bad sidecar shows up as a still pose instead of a quietly different one.
+
+**One rule set, checked twice.** The renderer fetches `<name>.json` itself
+and cleans it with `poseSpeechSettings` (`renderer/speech-actions.js`), so
+that is the check that keeps a bad block off the model. The bridge's
+`pose_settings` (`controller/actions.py`, behind the agent's pose list) uses
+the same rules, so the listing stays honest. Both drop an invalid block
+(unknown axis, a number out of range or of the wrong type, over the step
+limit, too many bones) and keep the rest of the sidecar. Both suites run the
+shared cases in `tests/pose-motion-cases.json`, so the two can't drift apart.
+
+**Timing.**
+
+- The swing waits until the pose has eased nearly all the way in
+  (`SWING_START`, weight 0.9). Otherwise most of a short wag would be lost
+  inside the ease-in: 3 cycles at 2.5 Hz take 1.2 s, and the ease is about 1 s.
+- The sine starts at 0 and the swing ramps in over its first half-cycle and
+  tapers over its last, so nothing snaps.
+- It is scaled by the pose's weight, so an early stop or a crossfade to
+  another pose fades it out with the pose.
+- Each start plays the swing once: a speech tag, a button, an idle pick, or
+  a `?pose=` hold. After the last cycle she holds still.
+- `play()` stretches a short hold so the swing ends before the ease-out
+  starts, so she always settles into the still pose first.
+
+**Clearance.** A swing changes where the hand goes, so each moving pose is
+checked at both ends of its swing, not just at rest
+([Hand clearance audit](./hand-clearance.md)). A wrist swing leaves the wrist
+where it is, so the audit also samples the index fingertip (`右人指３`).
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it

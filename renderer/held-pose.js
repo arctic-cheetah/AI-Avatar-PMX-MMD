@@ -271,8 +271,18 @@ export class HeldPose {
     this.swing = null;
   }
 
-  /** Play the swing once from the next time the pose is nearly eased in. */
+  /** @returns {boolean} Whether a swing has started and not yet ended. */
+  get #swingRunning() {
+    return Boolean(this.swing?.started && this.swing.t < this.swingSeconds);
+  }
+
+  /**
+   * Play the swing once from the next time the pose is nearly eased in. A
+   * swing still running carries on instead: restarting it would drop the
+   * bone back to centre in one frame (review of #300).
+   */
   #armSwing() {
+    if (this.#swingRunning) return;
     this.swing = this.motion ? { started: false, t: 0 } : null;
   }
 
@@ -354,7 +364,8 @@ export class HeldPose {
     this.#armSwing();
     this.holding = true;
     // A moving pose (#297) holds long enough to finish its swing and settle before easing out.
-    this.remaining = this.swing ? Math.max(holdSeconds, this.swingSeconds + SWING_SETTLE) : holdSeconds;
+    const swingLeft = this.swing ? this.swingSeconds - this.swing.t : 0;
+    this.remaining = this.swing ? Math.max(holdSeconds, swingLeft + SWING_SETTLE) : holdSeconds;
     this.ease.setTarget(1);
   }
 

@@ -107,7 +107,9 @@ export function keepSpeechPose({ spoken, speaking, thinkingActive, thinkingWeigh
 /** Most degrees a swinging bone may move in one frame at 60 fps (#297). Same as MOTION_STEP_LIMIT in controller/actions.py. */
 export const MOTION_STEP_LIMIT = 4;
 const MOTION_MAX_DEGREES = 30;
+const MOTION_MIN_HZ = 0.5; // slower isn't a wag, and play() stretches its hold to fit the swing (review of #300)
 const MOTION_MAX_HZ = 4;
+const MOTION_MAX_SECONDS = 6; // the longest whole swing, cycles / hz
 const MOTION_MAX_BONES = 3;
 const MOTION_MAX_CYCLES = 8;
 const MOTION_CYCLES = 3;
@@ -136,8 +138,9 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 export function poseMotion(motion) {
   if (!isObject(motion)) return null;
   const { hz, cycles = MOTION_CYCLES, bones } = motion;
-  if (!isNumber(hz) || hz <= 0 || hz > MOTION_MAX_HZ) return null;
+  if (!isNumber(hz) || hz < MOTION_MIN_HZ || hz > MOTION_MAX_HZ) return null;
   if (!Number.isInteger(cycles) || cycles < 1 || cycles > MOTION_MAX_CYCLES) return null;
+  if (cycles / hz > MOTION_MAX_SECONDS) return null;
   if (!Array.isArray(bones) || bones.length < 1 || bones.length > MOTION_MAX_BONES) return null;
   const cleaned = [];
   for (const entry of bones) {

@@ -90,7 +90,9 @@ def _clean(value) -> str | None:
 
 MOTION_STEP_LIMIT = 4  # most degrees a swinging bone may move per frame at 60 fps (#297)
 _MOTION_MAX_DEGREES = 30
+_MOTION_MIN_HZ = 0.5  # slower isn't a wag, and play() stretches its hold to fit the swing (review of #300)
 _MOTION_MAX_HZ = 4
+_MOTION_MAX_SECONDS = 6  # the longest whole swing, cycles / hz
 _MOTION_MAX_BONES = 3
 _MOTION_MAX_CYCLES = 8
 _MOTION_CYCLES = 3
@@ -112,9 +114,11 @@ def _pose_motion(motion) -> dict | None:
     hz = motion.get("hz")
     cycles = motion.get("cycles", _MOTION_CYCLES)
     bones = motion.get("bones")
-    if not _number(hz) or not 0 < hz <= _MOTION_MAX_HZ:
+    if not _number(hz) or not _MOTION_MIN_HZ <= hz <= _MOTION_MAX_HZ:
         return None
     if isinstance(cycles, bool) or not _number(cycles) or cycles != int(cycles) or not 1 <= cycles <= _MOTION_MAX_CYCLES:
+        return None
+    if cycles / hz > _MOTION_MAX_SECONDS:
         return None
     if not isinstance(bones, list) or not 1 <= len(bones) <= _MOTION_MAX_BONES:
         return None

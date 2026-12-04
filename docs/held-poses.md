@@ -264,9 +264,40 @@ shared cases in `tests/pose-motion-cases.json`, so the two can't drift apart.
   starts, so she always settles into the still pose first.
 
 **Clearance.** A swing changes where the hand goes, so each moving pose is
-checked at both ends of its swing, not just at rest
-([Hand clearance audit](./hand-clearance.md)). A wrist swing leaves the wrist
-where it is, so the audit also samples the index fingertip (`右人指３`).
+checked through its whole swing, not just at rest. The body-action audit
+measures wrist positions, and a wrist swing leaves the wrist where it is, so
+moving poses have their own sweep, `tools/hand-clearance/swing.js`
+([Swing sweep](./hand-clearance.md#swing-sweep-for-moving-poses-297)). It
+measures the fingers' skinned vertices against the rest of her body at every
+step of the swing, and the fingertip's side-to-side travel.
+
+**The moving poses (4 December 2026).** The axes were picked by turning each
+candidate bone ±15–20° about x, y and z on the real model and measuring where
+the index fingertip went. Gaps and travel are in model units (one is about
+8 cm on her).
+
+| Pose | Motion | Why this axis | Gap, still → swinging | Fingertip travel |
+| --- | --- | --- | --- | --- |
+| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 2.5 Hz × 3 (3.93° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
+| `wave-hi` | `右ひじ` x ±8°, 2 Hz × 3 (1.68° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change; y and z add depth | 0.40 → 0.23 (her head) | 0.67 |
+
+`point-up` itself stays still, for "one thing" or an idea.
+
+The wave's swing is symmetric, and her raised hand already rests close to her
+head, so the inward half sets the limit. Larger or two-bone waves travel
+further but come closer, swept with the forearm leading and the wrist
+following (`phase`):
+
+| Wave candidate | Closest gap | Fingertip travel |
+| --- | --- | --- |
+| `右ひじ` x 8° (chosen) | 0.23 | 0.67 |
+| `右手首` y 15° alone | 0.29 | 0.54 |
+| `右ひじ` x 6° + `右手首` y 10°, phase 0.6 | 0.19 | 0.81 |
+| `右ひじ` x 8° + `右手首` y 8°, phase 0.55 | 0.15 | 0.95 |
+| `右ひじ` x 8° + `右手首` y 12°, phase 0.6 | 0.13 | 1.03 |
+
+A bigger wave would need the held `wave-hi` hand moved a little further out
+in Blender first, so the inward swing has room.
 
 ## Limits
 

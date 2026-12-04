@@ -88,8 +88,58 @@ def _clean(value) -> str | None:
     return text or None
 
 
+MOTION_STEP_LIMIT = 4  # most degrees a swinging bone may move per frame at 60 fps (#297)
+_MOTION_MAX_DEGREES = 30
+_MOTION_MAX_HZ = 4
+_MOTION_MAX_BONES = 3
+_MOTION_MAX_CYCLES = 8
+_MOTION_CYCLES = 3
+_MOTION_MAX_NAME = 32
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _pose_motion(motion) -> dict | None:
+    """A sidecar's motion block (#297), or None unless every part is valid.
+
+    Same rules as `poseMotion` in renderer/speech-actions.js; the shared cases
+    in tests/pose-motion-cases.json keep the two in step.
+    """
+    if not isinstance(motion, dict):
+        return None
+    hz = motion.get("hz")
+    cycles = motion.get("cycles", _MOTION_CYCLES)
+    bones = motion.get("bones")
+    if not _number(hz) or not 0 < hz <= _MOTION_MAX_HZ:
+        return None
+    if isinstance(cycles, bool) or not _number(cycles) or cycles != int(cycles) or not 1 <= cycles <= _MOTION_MAX_CYCLES:
+        return None
+    if not isinstance(bones, list) or not 1 <= len(bones) <= _MOTION_MAX_BONES:
+        return None
+    cleaned = []
+    for entry in bones:
+        if not isinstance(entry, dict):
+            return None
+        bone, axis, degrees = entry.get("bone"), entry.get("axis"), entry.get("degrees")
+        phase = entry.get("phase", 0)
+        if not isinstance(bone, str) or not bone.strip() or len(bone) > _MOTION_MAX_NAME:
+            return None
+        if axis not in ("x", "y", "z"):
+            return None
+        if not _number(degrees) or not 0 < degrees <= _MOTION_MAX_DEGREES:
+            return None
+        if not _number(phase) or not 0 <= phase < 1:
+            return None
+        if degrees * 2 * math.pi * hz / 60 > MOTION_STEP_LIMIT:
+            return None
+        cleaned.append({"bone": bone, "axis": axis, "degrees": degrees, "phase": phase})
+    return {"bones": cleaned, "hz": hz, "cycles": int(cycles)}
+
+
 def pose_settings(data) -> dict:
-    """Normalise a pose sidecar (`<name>.json`): label, description, speech, speechHold."""
+    """Normalise a pose sidecar (`<name>.json`): label, description, speech, speechHold, motion."""
     data = data if isinstance(data, dict) else {}
     speech = data.get("speech")
     hold = data.get("speechHold")
@@ -104,6 +154,9 @@ def pose_settings(data) -> dict:
         text = _clean(data.get(key))
         if text:
             settings[key] = text
+    motion = _pose_motion(data.get("motion"))
+    if motion:
+        settings["motion"] = motion
     return settings
 
 

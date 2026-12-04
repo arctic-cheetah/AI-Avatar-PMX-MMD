@@ -532,7 +532,9 @@ test("after its cycles she holds still in the pose (#297)", () => {
 
 test("a short hold is stretched so the swing finishes before the ease-out (#297)", () => {
   const run = pair(WAG);
-  run.both((held) => held.play(0.5));
+  run.swung.play(0.5);
+  assert.ok(run.swung.remaining > run.swung.swingSeconds, "the hold covers the swing");
+  run.plain.play(run.swung.remaining); // the still twin keeps the same timing, so only the swing differs
   let lastSwing = -1;
   let weightThen = 0;
   for (let i = 0; i < 5 * FPS; i += 1) {

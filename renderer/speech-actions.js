@@ -104,17 +104,70 @@ export function keepSpeechPose({ spoken, speaking, thinkingActive, thinkingWeigh
   return speaking && !thinkingActive && nextMood === "thinking";
 }
 
+/** Most degrees a swinging bone may move in one frame at 60 fps (#297). Same as MOTION_STEP_LIMIT in controller/actions.py. */
+export const MOTION_STEP_LIMIT = 4;
+const MOTION_MAX_DEGREES = 30;
+const MOTION_MAX_HZ = 4;
+const MOTION_MAX_BONES = 3;
+const MOTION_MAX_CYCLES = 8;
+const MOTION_CYCLES = 3;
+const MOTION_MAX_NAME = 32;
+
 /**
- * A pose sidecar's speech settings (`<name>.json`): speech on by default, the hold clamped.
+ * A swing's peak step: degrees per frame at 60 fps.
+ * @param {number} degrees @param {number} hz
+ * @returns {number}
+ */
+export function motionStep(degrees, hz) {
+  return (degrees * 2 * Math.PI * hz) / 60;
+}
+
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+/**
+ * A sidecar's motion block (#297), or null unless every part is valid. The
+ * bridge's _pose_motion applies the same rules; tests/pose-motion-cases.json
+ * keeps the two in step.
+ * @param {unknown} motion
+ * @returns {{ bones: { bone: string, axis: "x" | "y" | "z", degrees: number, phase: number }[],
+ *   hz: number, cycles: number } | null}
+ */
+export function poseMotion(motion) {
+  if (!isObject(motion)) return null;
+  const { hz, cycles = MOTION_CYCLES, bones } = motion;
+  if (!isNumber(hz) || hz <= 0 || hz > MOTION_MAX_HZ) return null;
+  if (!Number.isInteger(cycles) || cycles < 1 || cycles > MOTION_MAX_CYCLES) return null;
+  if (!Array.isArray(bones) || bones.length < 1 || bones.length > MOTION_MAX_BONES) return null;
+  const cleaned = [];
+  for (const entry of bones) {
+    if (!isObject(entry)) return null;
+    const { bone, axis, degrees, phase = 0 } = entry;
+    if (typeof bone !== "string" || !bone.trim() || bone.length > MOTION_MAX_NAME) return null;
+    if (axis !== "x" && axis !== "y" && axis !== "z") return null;
+    if (!isNumber(degrees) || degrees <= 0 || degrees > MOTION_MAX_DEGREES) return null;
+    if (!isNumber(phase) || phase < 0 || phase >= 1) return null;
+    if (motionStep(degrees, hz) > MOTION_STEP_LIMIT) return null;
+    cleaned.push({ bone, axis, degrees, phase });
+  }
+  return { bones: cleaned, hz, cycles };
+}
+
+/**
+ * A pose sidecar's settings (`<name>.json`): speech on by default, the hold
+ * clamped, and a motion block (#297) only when it is valid.
  * @param {unknown} data Parsed JSON, or null when there is none.
- * @returns {{ speech: boolean, speechHold: number }}
+ * @returns {{ speech: boolean, speechHold: number, motion?: NonNullable<ReturnType<typeof poseMotion>> }}
  */
 export function poseSpeechSettings(data) {
-  const settings = data !== null && typeof data === "object" && !Array.isArray(data) ? data : {};
-  const hold = typeof settings.speechHold === "number" && Number.isFinite(settings.speechHold)
+  const settings = isObject(data) ? data : {};
+  const hold = isNumber(settings.speechHold)
     ? Math.min(HOLD_RANGE[1], Math.max(HOLD_RANGE[0], settings.speechHold))
     : SPEECH_POSE_HOLD;
-  return { speech: typeof settings.speech === "boolean" ? settings.speech : true, speechHold: hold };
+  const cleaned = { speech: typeof settings.speech === "boolean" ? settings.speech : true, speechHold: hold };
+  const motion = poseMotion(settings.motion);
+  if (motion) cleaned.motion = motion;
+  return cleaned;
 }
 
 /**

@@ -1,0 +1,112 @@
+// Swing clearance sweep (#297): how close a moving pose's fingers come to her
+// body across the whole swing, not just at rest. Run it with Playwright's
+// browser_evaluate (or the page console) on a renderer test page
+// (`…/renderer/?bridge=off`, so the live avatar keeps her voice) once the
+// model has loaded. Optional spec first:
+//   globalThis.__swingSweep = { poses: ['finger-wag', 'wave-hi'], steps: 24 };
+// For each pose it loads the VPD and its sidecar motion into the held-pose
+// layer, holds it fully, and steps the swing clock through every moment. At
+// each step it skins the mesh on the CPU and measures the gap between the
+// right hand's finger vertices and every vertex outside the right arm and hand
+// (dominant skin bone). It also reports the fingertip's side-to-side travel
+// (`右人指３`, world x). The still pose is measured too, as the baseline.
+// The page's own frame loop is paused for the pose layer while it samples.
+async () => {
+  const { poses = ['finger-wag', 'wave-hi'], steps = 24 } = globalThis.__swingSweep ?? {};
+  const preview = globalThis.__yidhariPreview;
+  if (!preview?.mesh || !preview.heldPose) throw new Error('Open the renderer and wait for the model first.');
+  const { readVpd } = await import('/renderer/held-pose.js');
+  const { poseSpeechSettings } = await import('/renderer/speech-actions.js');
+  const { mesh, heldPose: held } = preview;
+  const Vector = mesh.skeleton.bones[0].position.constructor;
+  const geometry = mesh.geometry;
+  const { skinIndex, skinWeight } = geometry.attributes;
+  const count = geometry.attributes.position.count;
+  const names = mesh.skeleton.bones.map((bone) => bone.name);
+  const dominant = new Int32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    let best = 0;
+    let weight = -1;
+    for (let k = 0; k < 4; k += 1) {
+      if (skinWeight.getComponent(i, k) > weight) {
+        weight = skinWeight.getComponent(i, k);
+        best = skinIndex.getComponent(i, k);
+      }
+    }
+    dominant[i] = best;
+  }
+  const FINGER = /^右.指/;
+  const RIGHT_ARM = /^右(肩|腕|腕捩|ひじ|手捩|手首)|^右.指/;
+  const point = new Vector();
+  const world = (i) => {
+    mesh.getVertexPosition(i, point);
+    mesh.localToWorld(point);
+    return [point.x, point.y, point.z];
+  };
+
+  /** @returns {{ gap: number, nearest: string, tipX: number }} */
+  function measure() {
+    mesh.updateMatrixWorld(true);
+    const fingers = [];
+    const low = [Infinity, Infinity, Infinity];
+    const high = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < count; i += 1) {
+      if (!FINGER.test(names[dominant[i]])) continue;
+      const p = world(i);
+      fingers.push(p);
+      p.forEach((c, a) => { low[a] = Math.min(low[a], c); high[a] = Math.max(high[a], c); });
+    }
+    let gap = Infinity;
+    let nearest = '';
+    for (let i = 0; i < count; i += 1) {
+      if (RIGHT_ARM.test(names[dominant[i]])) continue;
+      const p = world(i);
+      if (!p.every((c, a) => c > low[a] - 1 && c < high[a] + 1)) continue;
+      for (const f of fingers) {
+        const d = Math.hypot(f[0] - p[0], f[1] - p[1], f[2] - p[2]);
+        if (d < gap) { gap = d; nearest = names[dominant[i]]; }
+      }
+    }
+    const tip = new Vector();
+    mesh.skeleton.getBoneByName('右人指３').getWorldPosition(tip);
+    return { gap, nearest, tipX: tip.x };
+  }
+
+  const before = { name: held.name, playing: held.playing };
+  const rows = [];
+  for (const name of poses) {
+    const vpd = await fetch(`/assets/poses/${encodeURIComponent(name)}.vpd`).then((r) => r.arrayBuffer());
+    const sidecar = await fetch(`/assets/poses/${encodeURIComponent(name)}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const { motion = null } = poseSpeechSettings(sidecar);
+    held.load(name, readVpd(new TextDecoder('shift_jis').decode(vpd)), { motion });
+    held.hold(true);
+    held.update(10);
+    held.swing = null;
+    held.apply();
+    const still = measure();
+    held.update = () => {}; // keep the page's frame loop off the swing clock while sampling
+    const samples = [];
+    try {
+      for (let i = 0; i <= steps && held.swingSeconds > 0; i += 1) {
+        held.swing = { started: true, t: (i / steps) * held.swingSeconds };
+        held.apply();
+        samples.push(measure());
+      }
+    } finally {
+      delete held.update;
+      held.swing = null;
+    }
+    const worst = samples.reduce((a, b) => (b.gap < a.gap ? b : a), still);
+    const xs = samples.map((s) => s.tipX);
+    rows.push({
+      pose: name,
+      motion: motion ? motion.bones.map((b) => `${b.bone} ${b.axis} ±${b.degrees}°${b.phase ? ` phase ${b.phase}` : ''}`).join(' + ') + `, ${motion.hz} Hz × ${motion.cycles}` : 'none',
+      stillGap: +still.gap.toFixed(3),
+      swingGap: +worst.gap.toFixed(3),
+      nearest: worst.nearest,
+      tipTravel: xs.length ? +(Math.max(...xs) - Math.min(...xs)).toFixed(2) : 0,
+    });
+  }
+  held.stop();
+  return { before, rows };
+}

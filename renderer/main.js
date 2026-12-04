@@ -2208,6 +2208,8 @@ function onModelLoaded(loaded, data) {
     frameCamera,
     /** The loaded PMX mesh, for clearance checks in comparison grids (#236). */
     get mesh() { return mesh; },
+    /** The held-pose layer, for swing comparison grids and clearance checks (#297). */
+    get heldPose() { return heldPose; },
     /** Reapply the relaxed rest pose with other sizes for comparison grids (#199). */
     relax: previewRest,
     /**

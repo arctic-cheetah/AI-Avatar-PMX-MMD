@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { MMDParser } from "three/examples/jsm/libs/mmdparser.module.js";
-import { HeldPose, POSE_EASE_KEY, bindPoseEase, idleMayPlay, poseActionTicks, poseFileNames, readVpd, savePoseActionTick } from "../../renderer/held-pose.js";
+import { HeldPose, POSE_EASE_KEY, SWING_START, bindPoseEase, idleMayPlay, poseActionTicks, poseFileNames, readVpd, savePoseActionTick } from "../../renderer/held-pose.js";
 import { fixture } from "./arm-fixture.mjs";
 
 const VPD = [
@@ -445,4 +445,230 @@ test("a driven pose follows the weight it is given instead of its ease (#270)", 
     pose.drive(bad);
     assert.ok(pose.weight >= 0 && pose.weight <= 1, `clamped for ${bad}`);
   }
+});
+
+// Moving held poses (#297): a sidecar's motion block swings bones on top of the held VPD.
+const FPS = 60;
+const DEG = Math.PI / 180;
+const WAG = { bones: [{ bone: "右腕", axis: "z", degrees: 12, phase: 0 }], hz: 2.5, cycles: 3 };
+
+/** A swinging pose and the same pose held still, stepped in lockstep. */
+function pair(motion, { easeSeconds = 1 } = {}) {
+  const moving = rig();
+  const still = rig();
+  const swung = new HeldPose(moving.mesh, { easeSeconds });
+  const plain = new HeldPose(still.mesh, { easeSeconds });
+  const loaded = swung.load("wag", readVpd(VPD), { motion });
+  plain.load("wag", readVpd(VPD));
+  return {
+    swung, plain, loaded, moving, still,
+    /** The swing alone for a bone: still⁻¹ ⊗ swung. */
+    delta: (name) => still.get(name).quaternion.clone().invert().multiply(moving.get(name).quaternion),
+    both: (fn) => { fn(swung); fn(plain); },
+    frame() {
+      for (const held of [swung, plain]) {
+        held.update(1 / FPS);
+        held.apply();
+      }
+    },
+  };
+}
+
+const angleOf = (q) => 2 * Math.acos(Math.min(1, Math.abs(q.w)));
+
+test("a pose without motion plays exactly as before (#297)", () => {
+  const a = rig();
+  const b = rig();
+  const plain = new HeldPose(a.mesh);
+  const nulled = new HeldPose(b.mesh);
+  plain.load("p", readVpd(VPD));
+  nulled.load("p", readVpd(VPD), { motion: null });
+  assert.equal(nulled.swingSeconds, 0);
+  plain.play(2);
+  nulled.play(2);
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    for (const held of [plain, nulled]) {
+      held.update(1 / FPS);
+      held.apply();
+    }
+    assert.ok(a.get("右腕").quaternion.equals(b.get("右腕").quaternion), `frame ${i}`);
+  }
+  assert.equal(nulled.playing, false);
+});
+
+test("the swing waits for the ease-in, then turns the bone about its own local axis (#297)", () => {
+  const run = pair(WAG);
+  assert.equal(run.swung.swingSeconds, 3 / 2.5);
+  run.both((held) => held.play(5));
+  let peak = 0;
+  let started = false;
+  for (let i = 0; i < 4 * FPS; i += 1) {
+    const before = run.swung.weight;
+    run.frame();
+    const delta = run.delta("右腕");
+    const angle = angleOf(delta);
+    if (before < SWING_START) {
+      assert.ok(angle < 1e-6, `still during the ease-in (frame ${i}, weight ${before.toFixed(3)})`);
+      continue;
+    }
+    if (angle > 1e-3) {
+      started = true;
+      const axis = new THREE.Vector3(delta.x, delta.y, delta.z).normalize();
+      assert.ok(Math.abs(Math.abs(axis.z) - 1) < 1e-4, `about local z (frame ${i})`);
+    }
+    peak = Math.max(peak, angle);
+  }
+  assert.ok(started, "the swing started");
+  assert.ok(Math.abs(peak - 12 * DEG) < 0.3 * DEG, `peaks at 12°, got ${(peak / DEG).toFixed(2)}°`);
+});
+
+test("after its cycles she holds still in the pose (#297)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  for (let i = 0; i < 3 * FPS; i += 1) run.frame();
+  assert.equal(run.swung.weight, 1, "still held");
+  assert.ok(angleOf(run.delta("右腕")) < 1e-6, "back on the held pose");
+});
+
+test("a short hold is stretched so the swing finishes before the ease-out (#297)", () => {
+  const run = pair(WAG);
+  run.swung.play(0.5);
+  assert.ok(run.swung.remaining > run.swung.swingSeconds, "the hold covers the swing");
+  run.plain.play(run.swung.remaining); // the still twin keeps the same timing, so only the swing differs
+  let lastSwing = -1;
+  let weightThen = 0;
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    run.frame();
+    if (angleOf(run.delta("右腕")) > 1e-4) {
+      lastSwing = i;
+      weightThen = run.swung.weight;
+    }
+  }
+  assert.ok(lastSwing > 0, "it swung");
+  assert.equal(weightThen, 1, "fully held until the last swing");
+  assert.equal(run.swung.playing, false, "then eased out");
+});
+
+test("at the step limit each frame swings 4° or less, from ease-in to an early stop (#297)", () => {
+  const limit = { bones: [{ bone: "右腕", axis: "z", degrees: 19, phase: 0 }], hz: 2, cycles: 3 };
+  for (const stopAt of [Infinity, 1.6]) {
+    const run = pair(limit);
+    run.both((held) => held.play(2));
+    let previous = run.delta("右腕");
+    let worst = 0;
+    for (let i = 0; i < 6 * FPS; i += 1) {
+      if (i === Math.round(stopAt * FPS)) run.both((held) => held.stop());
+      run.frame();
+      const delta = run.delta("右腕");
+      worst = Math.max(worst, previous.angleTo(delta));
+      previous = delta;
+    }
+    assert.ok(worst <= 4 * DEG + 1e-9, `stop at ${stopAt}: worst step ${(worst / DEG).toFixed(3)}°`);
+    assert.ok(worst > 3 * DEG, "the test really reached a fast swing");
+  }
+});
+
+test("a phase lag lets a second bone follow the first (#297)", () => {
+  const motion = {
+    bones: [{ bone: "右腕", axis: "z", degrees: 10, phase: 0 }, { bone: "右人指１", axis: "x", degrees: 10, phase: 0.25 }],
+    hz: 1, cycles: 4,
+  };
+  const run = pair(motion);
+  run.both((held) => held.play(8));
+  let best = { angle: 0, other: 0 };
+  for (let i = 0; i < 6 * FPS; i += 1) {
+    run.frame();
+    const angle = angleOf(run.delta("右腕"));
+    if (angle > best.angle) best = { angle, other: angleOf(run.delta("右人指１")) };
+  }
+  assert.ok(best.angle > 9.5 * DEG, "the leading bone reaches its peak");
+  assert.ok(best.other < 1 * DEG, `the lagging bone crosses its middle then, got ${(best.other / DEG).toFixed(2)}°`);
+});
+
+test("a swing bone the pose does not hold is reported and left alone (#297)", () => {
+  const motion = { bones: [{ bone: "右ひじ", axis: "z", degrees: 10 }, { bone: "ない", axis: "z", degrees: 10 }], hz: 2, cycles: 2 };
+  const run = pair(motion);
+  assert.deepEqual(run.loaded.missing, ["右ひじ", "ない"]);
+  assert.equal(run.swung.swingSeconds, 0, "nothing left to swing");
+  const elbow = run.moving.get("右ひじ").quaternion.clone();
+  run.both((held) => held.play(3));
+  for (let i = 0; i < 3 * FPS; i += 1) {
+    run.frame();
+    assert.ok(run.moving.get("右ひじ").quaternion.equals(elbow), `elbow untouched (frame ${i})`);
+  }
+});
+
+test("playing again, or a hold, plays the swing once more (#297)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  for (let i = 0; i < 3 * FPS; i += 1) run.frame();
+  assert.ok(angleOf(run.delta("右腕")) < 1e-6, "first swing over");
+  run.both((held) => held.play(5));
+  let again = 0;
+  for (let i = 0; i < 2 * FPS; i += 1) {
+    run.frame();
+    again = Math.max(again, angleOf(run.delta("右腕")));
+  }
+  assert.ok(again > 10 * DEG, "it swung again");
+  run.both((held) => held.stop());
+  for (let i = 0; i < 2 * FPS; i += 1) run.frame();
+  run.both((held) => held.hold(true));
+  let held = 0;
+  for (let i = 0; i < 3 * FPS; i += 1) {
+    run.frame();
+    held = Math.max(held, angleOf(run.delta("右腕")));
+  }
+  assert.ok(held > 10 * DEG, "a hold swings too");
+  for (let i = 0; i < 10 * FPS; i += 1) run.frame();
+  assert.ok(angleOf(run.delta("右腕")) < 1e-6, "then the hold stays still");
+});
+
+/** Play until the swing is at a peak near its middle (a zero crossing would hide a snap). */
+function toMidSwing(run) {
+  const peak = run.swung.swingSeconds / 2 + 0.25 / run.swung.motion.hz;
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    run.frame();
+    const swing = run.swung.swing;
+    if (swing?.started && swing.t >= peak) {
+      assert.ok(angleOf(run.delta("右腕")) > 10 * DEG, "near a peak of the swing");
+      return;
+    }
+  }
+  assert.fail("the swing never reached its middle");
+}
+
+/** The worst per-frame change of the swing alone over `seconds`, after `before` runs. */
+function worstStep(run, seconds, before = () => {}) {
+  let previous = run.delta("右腕");
+  before();
+  let worst = 0;
+  for (let i = 0; i < seconds * FPS; i += 1) {
+    run.frame();
+    const delta = run.delta("右腕");
+    worst = Math.max(worst, previous.angleTo(delta));
+    previous = delta;
+  }
+  return worst;
+}
+
+test("replaying the same pose mid-swing lets the swing run on, with no snap (review of #300)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  toMidSwing(run);
+  // A second [@pose:finger-wag] tag: the page calls play() again without reloading the pose.
+  const worst = worstStep(run, 3, () => run.both((held) => held.play(5)));
+  assert.ok(worst <= 4 * DEG + 1e-9, `worst step ${(worst / DEG).toFixed(2)}°`);
+  assert.equal(run.swung.weight, 1, "still held");
+  assert.ok(angleOf(run.delta("右腕")) < 1e-6, "the swing ended and she holds still");
+});
+
+test("replaying mid-swing during the ease-out also runs on smoothly (review of #300)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  toMidSwing(run);
+  run.both((held) => held.stop());
+  for (let i = 0; i < 3; i += 1) run.frame(); // an eighth of a swing into the ease-out, still well off centre
+  assert.ok(angleOf(run.delta("右腕")) > 6 * DEG, "off centre when replayed");
+  const worst = worstStep(run, 3, () => run.both((held) => held.play(5)));
+  assert.ok(worst <= 4 * DEG + 1e-9, `worst step ${(worst / DEG).toFixed(2)}°`);
 });

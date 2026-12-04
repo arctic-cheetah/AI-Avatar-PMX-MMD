@@ -203,6 +203,127 @@ were made in two steps:
   (#261) and save over it. The tests check what makes each sign read, not
   exact angles, so small changes keep them passing.
 
+## Moving poses (#297)
+
+A held pose can also **move**. A `motion` block in the pose's sidecar swings
+one to three of the bones it holds, on top of the VPD rotation, so
+`finger-wag` wags her raised index finger ("no no no") and `wave-hi` waves.
+The swing is procedural (a sine on each bone's local axis), not a keyframed
+VMD: a wag or a wave is one joint swinging back and forth, and the numbers
+stay easy to tune and test. Gestures authored frame by frame wait for VMD
+playback (#49, #242).
+
+```json
+{
+  "motion": {
+    "bones": [{ "bone": "右手首", "axis": "z", "degrees": 12, "phase": 0 }],
+    "hz": 2.5,
+    "cycles": 3
+  }
+}
+```
+
+| Field | Range | Meaning |
+| --- | --- | --- |
+| `bones` | 1–3 entries | The swinging bones. Each must be a bone the VPD holds; any other is reported on the status line and skipped |
+| `bone` | 1–32 characters | The MMD bone name |
+| `axis` | `x`, `y` or `z` | The bone's own local axis |
+| `degrees` | over 0, up to 30 | The swing each way |
+| `phase` | 0 to under 1, default 0 | A lag in cycles, so a forearm can lead and the wrist follow |
+| `hz` | 0.5 to 4 | Swings per second |
+| `cycles` | whole, 1–8, default 3 | Swings before she settles back into the held pose. The whole swing, `cycles / hz`, may last at most 6 s |
+
+**Per-frame step limit.** At 60 fps a bone's swing moves at most
+`degrees × 2π × hz / 60` in one frame. That must be **4° or less**
+(`MOTION_STEP_LIMIT`). For example, 19° at 2 Hz is 3.98° and passes; 20° at
+2 Hz is 4.19° and is refused. At the field caps (30°, 4 Hz) it would be about
+12.6°, which looks jerky. A block over the limit is **refused, not clamped**,
+so a bad sidecar shows up as a still pose instead of a quietly different one.
+
+**One rule set, checked twice.** The renderer fetches `<name>.json` itself
+and cleans it with `poseSpeechSettings` (`renderer/speech-actions.js`), so
+that is the check that keeps a bad block off the model. The bridge's
+`pose_settings` (`controller/actions.py`, behind the agent's pose list) uses
+the same rules, so the listing stays honest. Both drop an invalid block
+(unknown axis, a number out of range or of the wrong type, over the step
+limit, too many bones) and keep the rest of the sidecar. Both suites run the
+shared cases in `tests/pose-motion-cases.json`, so the two can't drift apart.
+
+**Timing.**
+
+- The swing waits until the pose has eased nearly all the way in
+  (`SWING_START`, weight 0.9). Otherwise most of a short wag would be lost
+  inside the ease-in: 3 cycles at 2 Hz take 1.5 s, and the ease is about 1 s.
+- The sine starts at 0 and the swing ramps in over its first half-cycle and
+  tapers over its last, so nothing snaps.
+- It is scaled by the pose's weight, so an early stop or a crossfade to
+  another pose fades it out with the pose.
+- Each start plays the swing once: a speech tag, a button, an idle pick, or
+  a `?pose=` hold. After the last cycle she holds still.
+- Starting the same pose again while its swing runs (a second tag in one
+  reply, or a replay while it eases out) lets that swing run on to its end
+  instead of restarting it. Restarting would drop the hand back to centre in
+  one frame, up to the full swing (review of #300). Once a swing has ended,
+  the next start plays it again.
+- **Bounded length.** `play()` stretches its hold to fit the swing, so the
+  swing's length is bounded: `hz` is at least 0.5 and `cycles / hz` at most
+  6 s. Without the bounds, a sidecar such as 0.01 Hz × 8 would hold a speech
+  pose for about 800 s, past the `speechHold` range (review of #300).
+- `play()` stretches a short hold so the swing ends before the ease-out
+  starts, so she always settles into the still pose first.
+
+**Clearance.** A swing changes where the hand goes, so each moving pose is
+checked through its whole swing, not just at rest. The body-action audit
+measures wrist positions, and a wrist swing leaves the wrist where it is, so
+moving poses have their own sweep, `tools/hand-clearance/swing.js`
+([Swing sweep](./hand-clearance.md#swing-sweep-for-moving-poses-297)). It
+measures the fingers' skinned vertices against the rest of her body at every
+step of the swing, and the fingertip's side-to-side travel.
+
+**The moving poses (4 December 2026).** The axes were picked by turning each
+candidate bone ±15–20° about x, y and z on the real model and measuring where
+the index fingertip went. Gaps and travel are in model units (one is about
+8 cm on her).
+
+| Pose | Motion | Why this axis | Gap, still → swinging | Fingertip travel |
+| --- | --- | --- | --- | --- |
+| `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 0.5 Hz × 2 (0.79° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
+| `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 0.8 Hz × 3 (3.75 s, at most 1.01° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
+
+`point-up` itself stays still, for "one thing" or an idea.
+
+**The user's review (4 December 2026).** The first finger wag ran at 2.5 Hz.
+The user loved it and asked for it a bit slower, so it looks smooth. 2 Hz
+and then 1.2 Hz still looked too fast on the live avatar, so the user chose
+0.5 Hz. At that pace two wags take 4 s (three would take 6 s, longer than most
+spoken lines). The first wave swung the elbow alone (±8°), and the user asked for the
+wrist to move too. The user then slowed the wave from 2 Hz to 0.8 Hz. Its
+ends, and so its clearance, are the same at any pace; the candidates below
+were swept at 2 Hz.
+
+**Phase in the wave.** For the same sign, elbow x and wrist y turn the hand
+in opposite directions, so a phase of 0.5 puts them in step. A phase of 0.75
+puts the wrist a quarter-cycle behind the elbow, so the hand flaps after the
+forearm, as in a real wave.
+
+The wave's swing is symmetric, and her raised hand already rests close to her
+head, so the inward half sets the limit. Swept candidates (2 Hz × 3):
+
+| Wave candidate | Closest gap | Fingertip travel |
+| --- | --- | --- |
+| `右ひじ` x 6° + `右手首` y 12°, phase 0.75 (chosen) | 0.25 | 0.67 |
+| `右ひじ` x 8° alone (first version) | 0.23 | 0.67 |
+| `右手首` y 15° alone | 0.29 | 0.54 |
+| `右ひじ` x 7° + `右手首` y 12°, phase 0.8 | 0.26 | 0.61 |
+| `右ひじ` x 8° + `右手首` y 12°, phase 0.75 | 0.21 | 0.79 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.75 | 0.22 | 0.75 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.1 (the wrist undoes the elbow) | 0.32 | 0.43 |
+| `右ひじ` x 8° + `右手首` y 10°, phase 0.6 | 0.14 | 0.98 |
+
+The wrist in step with the elbow (phase near 0.5) travels furthest but comes
+closest to her head. A bigger wave would need the held `wave-hi` hand moved a
+little further out in Blender first, so the inward swing has room.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it

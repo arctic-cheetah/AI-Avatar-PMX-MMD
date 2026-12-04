@@ -1,0 +1,11 @@
+{
+  "label": "Finger wag",
+  "description": "Right index finger raised, wagging side to side, for no no no or a telling-off.",
+  "speech": true,
+  "speechHold": 2,
+  "motion": {
+    "bones": [{ "bone": "右手首", "axis": "y", "degrees": 15 }],
+    "hz": 0.5,
+    "cycles": 2
+  }
+}

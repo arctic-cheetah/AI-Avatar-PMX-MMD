@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ACTION_CATALOG, SPEECH_ACTIONS_KEY, SPEECH_POSE_HOLD, actionDelay, bindSpeechActionsSetting, parseActionRef,
+  ACTION_CATALOG, MOTION_STEP_LIMIT, SPEECH_ACTIONS_KEY, SPEECH_POSE_HOLD, actionDelay, bindSpeechActionsSetting, motionStep, parseActionRef,
   poseSpeechSettings, speechActionBlocked, speechMayPlayPose,
 } from "../../renderer/speech-actions.js";
 import { ACTION_LABELS, ACTIONS, IdleMotion } from "../../renderer/idle-motion.js";
@@ -94,6 +94,28 @@ test("pose sidecar settings: speech on by default, hold clamped", () => {
   assert.deepEqual(poseSpeechSettings({ speech: "no", speechHold: 99 }), { speech: true, speechHold: 4 });
   assert.deepEqual(poseSpeechSettings({ speechHold: 0.1 }), { speech: true, speechHold: 0.5 });
   assert.deepEqual(poseSpeechSettings([1, 2]), { speech: true, speechHold: SPEECH_POSE_HOLD });
+});
+
+// The same cases run through the bridge's pose_settings in tests/test_pose_motion.py (#297).
+const MOTION_CASES = JSON.parse(readFileSync(new URL("../pose-motion-cases.json", import.meta.url), "utf8"));
+
+test("a sidecar's motion block is kept only when every part of it is valid (#297)", () => {
+  for (const { case: name, motion, expected } of MOTION_CASES) {
+    const settings = poseSpeechSettings({ speechHold: 2, motion });
+    if (expected === null) assert.equal("motion" in settings, false, name);
+    else assert.deepEqual(settings.motion, expected, name);
+    assert.equal(settings.speechHold, 2, `${name}: the rest of the sidecar is kept`);
+  }
+});
+
+test("a sidecar without motion settles to the same settings as before (#297)", () => {
+  assert.deepEqual(poseSpeechSettings({ speech: true, speechHold: 2 }), { speech: true, speechHold: 2 });
+});
+
+test("the per-frame step limit is 4° at 60 fps (#297)", () => {
+  assert.equal(MOTION_STEP_LIMIT, 4);
+  assert.ok(Math.abs(motionStep(19, 2) - 3.979) < 1e-3);
+  assert.ok(motionStep(20, 2) > MOTION_STEP_LIMIT);
 });
 
 test("the Gestures while speaking toggle is on by default and saved", () => {

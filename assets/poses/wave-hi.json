@@ -1,6 +1,14 @@
 {
   "label": "Wave hello",
-  "description": "Right palm raised beside her face, for hello and goodbye.",
+  "description": "Right palm raised beside her face, waving, for hello and goodbye.",
   "speech": true,
-  "speechHold": 2
+  "speechHold": 2,
+  "motion": {
+    "bones": [
+      { "bone": "右ひじ", "axis": "x", "degrees": 6 },
+      { "bone": "右手首", "axis": "y", "degrees": 12, "phase": 0.75 }
+    ],
+    "hz": 0.8,
+    "cycles": 3
+  }
 }

@@ -98,3 +98,27 @@ The labelled grid of the stretch, shrug, bow and weight shift, in front,
 three-quarter and side views for both poses, is in
 `assets/private/hand-clearance/audit-v1.png` (gitignored): no hand passes
 into her body.
+
+## Swing sweep for moving poses (#297)
+
+A moving pose ([Moving poses](./held-poses.md#moving-poses-297)) swings a
+wrist or elbow on top of a held pose. The audit above samples wrist
+positions, so it would always pass a wrist swing. `tools/hand-clearance/swing.js`
+measures the fingers instead:
+
+1. Open a renderer test page with `?bridge=off` (so the live avatar keeps her
+   voice) and wait for the model.
+2. Optionally set `globalThis.__swingSweep = { poses: ['finger-wag', 'wave-hi'], steps: 24 }`.
+3. Run the file with Playwright's `browser_evaluate`, or paste it into the
+   console and call it.
+
+For each pose it loads the VPD and its sidecar motion into the held-pose
+layer, holds it fully, and steps the swing clock through every moment. At
+each step it skins the mesh on the CPU and finds the smallest gap between the
+right hand's finger vertices and every vertex outside the right arm and hand
+(by dominant skin bone). It reports the still gap, the closest gap during the
+swing, the nearest bone there, and the index fingertip's side-to-side travel.
+It ends by easing the pose out.
+
+Results for the committed poses are in [Held poses](./held-poses.md#moving-poses-297).
+

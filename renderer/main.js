@@ -1959,8 +1959,10 @@ async function loadHeldPose(name) {
     const response = await fetch(`${POSES_URL}${encodeURIComponent(name)}.vpd`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = new TextDecoder("shift_jis").decode(await response.arrayBuffer());
-    const { bones, missing } = heldPose.load(name, readVpd(text));
-    heldPoseStatus.textContent = `${name}: ${bones} bones` + (missing.length ? ` · not on this model: ${missing.join(", ")}` : "");
+    const { motion = null } = await poseSettingsFor(name); // a moving pose's swing (#297)
+    const { bones, missing } = heldPose.load(name, readVpd(text), { motion });
+    heldPoseStatus.textContent = `${name}: ${bones} bones` + (motion ? ` · swings ${heldPose.motion?.swings.length ?? 0}` : "")
+      + (missing.length ? ` · not on this model or pose: ${missing.join(", ")}` : "");
     return true;
   } catch (error) {
     heldPoseStatus.textContent = `${name}: ${error.message}`;
@@ -2206,6 +2208,8 @@ function onModelLoaded(loaded, data) {
     frameCamera,
     /** The loaded PMX mesh, for clearance checks in comparison grids (#236). */
     get mesh() { return mesh; },
+    /** The held-pose layer, for swing comparison grids and clearance checks (#297). */
+    get heldPose() { return heldPose; },
     /** Reapply the relaxed rest pose with other sizes for comparison grids (#199). */
     relax: previewRest,
     /**

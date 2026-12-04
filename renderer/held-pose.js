@@ -140,6 +140,26 @@ export function idleMayPlay({ picked, playing, name = null, startedBy = null }) 
   return startedBy === "idle" && name !== picked;
 }
 
+/** Pose weight at which a moving pose's swing starts (#297): the ease-in is nearly done, so a short wag isn't lost in it. */
+export const SWING_START = 0.9;
+/** Seconds she holds still after the swing before a played pose eases out (#297). */
+const SWING_SETTLE = 0.25;
+const AXES = Object.freeze({ x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) });
+
+/**
+ * How far into its swing a moving pose is (#297): 0 at the ends, 1 in between.
+ * It ramps in over the first half-cycle and tapers over the last (smoothstep).
+ * @param {number} t Seconds since the swing started. @param {number} total Its length.
+ * @param {number} hz
+ * @returns {number}
+ */
+function swingEnvelope(t, total, hz) {
+  if (t <= 0 || t >= total) return 0;
+  const ramp = Math.min(0.5 / hz, total / 2);
+  const x = Math.min(1, t / ramp, (total - t) / ramp);
+  return x * x * (3 - 2 * x);
+}
+
 /** Holds one VPD pose and eases it in and out. */
 export class HeldPose {
   /**
@@ -173,15 +193,24 @@ export class HeldPose {
     this.driven = null;
     /** While she speaks (#269): leave the mouth panel to the mood and lip sync. */
     this.quietMouth = false;
+    /** @type {{ hz: number, swings: { bone: THREE.Bone, axis: THREE.Vector3, radians: number, phase: number }[] } | null} The pose's motion (#297). */
+    this.motion = null;
+    /** Seconds the swing takes, or 0 for a still pose. */
+    this.swingSeconds = 0;
+    /** The swing to play: null when none, else whether it has started and its time. */
+    this.swing = null;
   }
 
   /**
    * Make a pose the one to hold. The weight carries over.
    * @param {string} name
    * @param {ReturnType<typeof readVpd>} vpd
+   * @param {{ motion?: { bones: { bone: string, axis: "x" | "y" | "z", degrees: number, phase: number }[],
+   *   hz: number, cycles: number } | null }} [options] motion: a cleaned sidecar motion block (#297,
+   *   poseMotion in speech-actions.js). A swing bone the pose doesn't hold is reported missing and skipped.
    * @returns {{ bones: number, missing: string[] }}
    */
-  load(name, vpd) {
+  load(name, vpd, { motion = null } = {}) {
     const missing = [];
     const targets = new Map();
     const skeleton = this.mesh.skeleton;
@@ -223,7 +252,53 @@ export class HeldPose {
     this.targets = targets;
     this.morphs = morphs;
     this.owned = this.#ownedIndices(morphs);
+    this.#loadMotion(motion, missing);
     return { bones: targets.size, missing };
+  }
+
+  /** Resolve a motion block's bones to the ones this pose holds (#297). */
+  #loadMotion(motion, missing) {
+    const swings = [];
+    const skeleton = this.mesh.skeleton;
+    for (const { bone: written, axis, degrees, phase } of motion?.bones ?? []) {
+      const boneName = modelName(written, (name) => Boolean(skeleton.getBoneByName(name)));
+      const bone = skeleton.getBoneByName(boneName);
+      if (!bone || !this.targets.has(bone)) missing.push(boneName);
+      else swings.push({ bone, axis: AXES[axis], radians: degrees * Math.PI / 180, phase });
+    }
+    this.motion = swings.length ? { hz: motion.hz, swings } : null;
+    this.swingSeconds = this.motion ? motion.cycles / motion.hz : 0;
+    this.swing = null;
+  }
+
+  /** @returns {boolean} Whether a swing has started and not yet ended. */
+  get #swingRunning() {
+    return Boolean(this.swing?.started && this.swing.t < this.swingSeconds);
+  }
+
+  /**
+   * Play the swing once from the next time the pose is nearly eased in. A
+   * swing still running carries on instead: restarting it would drop the
+   * bone back to centre in one frame (review of #300).
+   */
+  #armSwing() {
+    if (this.#swingRunning) return;
+    this.swing = this.motion ? { started: false, t: 0 } : null;
+  }
+
+  /** @returns {Map<THREE.Bone, THREE.Quaternion>} This frame's swing per bone, scaled by the pose weight. */
+  #swingRotations(weight) {
+    const rotations = new Map();
+    const swing = this.swing;
+    if (!swing?.started || !this.motion || weight === 0) return rotations;
+    const { hz, swings } = this.motion;
+    const envelope = swingEnvelope(swing.t, this.swingSeconds, hz) * weight;
+    if (envelope === 0) return rotations;
+    for (const { bone, axis, radians, phase } of swings) {
+      const angle = radians * envelope * Math.sin(2 * Math.PI * (hz * swing.t - phase));
+      rotations.set(bone, new THREE.Quaternion().setFromAxisAngle(axis, angle));
+    }
+    return rotations;
   }
 
   /** @param {string} name @returns {boolean} Whether a morph is in the mouth panel (3). */
@@ -274,6 +349,7 @@ export class HeldPose {
 
   /** @param {boolean} on Ease toward the pose and keep it (true), or ease away. */
   hold(on) {
+    if (on) this.#armSwing();
     this.holding = on;
     this.remaining = Infinity;
     this.ease.setTarget(on ? 1 : 0);
@@ -285,8 +361,11 @@ export class HeldPose {
    * @param {number} holdSeconds
    */
   play(holdSeconds) {
+    this.#armSwing();
     this.holding = true;
-    this.remaining = holdSeconds;
+    // A moving pose (#297) holds long enough to finish its swing and settle before easing out.
+    const swingLeft = this.swing ? this.swingSeconds - this.swing.t : 0;
+    this.remaining = this.swing ? Math.max(holdSeconds, swingLeft + SWING_SETTLE) : holdSeconds;
     this.ease.setTarget(1);
   }
 
@@ -327,6 +406,7 @@ export class HeldPose {
    */
   update(delta, { keep = false } = {}) {
     let rest = Number.isFinite(delta) && delta > 0 ? delta : 0;
+    this.#advanceSwing(rest);
     // First: the hold timing below returns early while the pose plays.
     if (this.fade) this.fade.ease.update(rest);
     if (this.holding && this.remaining !== Infinity) {
@@ -343,6 +423,18 @@ export class HeldPose {
     this.ease.update(rest);
   }
 
+  /** Start the swing once the pose is nearly eased in, then run its clock until it ends (#297). */
+  #advanceSwing(seconds) {
+    const swing = this.swing;
+    if (!swing) return;
+    if (!swing.started) {
+      if (this.holding && this.weight >= SWING_START) swing.started = true;
+      return;
+    }
+    swing.t += seconds;
+    if (swing.t >= this.swingSeconds) this.swing = null;
+  }
+
   /**
    * Turn the held bones toward the pose. Run after the other bone layers.
    * Each bone eases from its base: what a layer wrote this frame, or, for a
@@ -355,6 +447,7 @@ export class HeldPose {
     const fade = this.fade;
     const mix = fade ? fade.ease.value : 1;
     const bones = new Set([...this.entries.keys(), ...this.targets.keys(), ...(fade ? fade.from.keys() : [])]);
+    const swings = this.#swingRotations(weight);
     for (const bone of bones) {
       let entry = this.entries.get(bone);
       if (!entry) this.entries.set(bone, (entry = { base: null, written: null }));
@@ -372,6 +465,8 @@ export class HeldPose {
       if (target) {
         q.slerp(target.quaternion, weight);
         v.lerp(target.position, weight);
+        const swing = swings.get(bone);
+        if (swing) q.multiply(swing); // in the bone's own frame, on top of the pose
       }
       const from = fade?.from.get(bone);
       if (from) {

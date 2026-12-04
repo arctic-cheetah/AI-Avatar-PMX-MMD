@@ -622,3 +622,53 @@ test("playing again, or a hold, plays the swing once more (#297)", () => {
   for (let i = 0; i < 10 * FPS; i += 1) run.frame();
   assert.ok(angleOf(run.delta("右腕")) < 1e-6, "then the hold stays still");
 });
+
+/** Play until the swing is at a peak near its middle (a zero crossing would hide a snap). */
+function toMidSwing(run) {
+  const peak = run.swung.swingSeconds / 2 + 0.25 / run.swung.motion.hz;
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    run.frame();
+    const swing = run.swung.swing;
+    if (swing?.started && swing.t >= peak) {
+      assert.ok(angleOf(run.delta("右腕")) > 10 * DEG, "near a peak of the swing");
+      return;
+    }
+  }
+  assert.fail("the swing never reached its middle");
+}
+
+/** The worst per-frame change of the swing alone over `seconds`, after `before` runs. */
+function worstStep(run, seconds, before = () => {}) {
+  let previous = run.delta("右腕");
+  before();
+  let worst = 0;
+  for (let i = 0; i < seconds * FPS; i += 1) {
+    run.frame();
+    const delta = run.delta("右腕");
+    worst = Math.max(worst, previous.angleTo(delta));
+    previous = delta;
+  }
+  return worst;
+}
+
+test("replaying the same pose mid-swing lets the swing run on, with no snap (review of #300)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  toMidSwing(run);
+  // A second [@pose:finger-wag] tag: the page calls play() again without reloading the pose.
+  const worst = worstStep(run, 3, () => run.both((held) => held.play(5)));
+  assert.ok(worst <= 4 * DEG + 1e-9, `worst step ${(worst / DEG).toFixed(2)}°`);
+  assert.equal(run.swung.weight, 1, "still held");
+  assert.ok(angleOf(run.delta("右腕")) < 1e-6, "the swing ended and she holds still");
+});
+
+test("replaying mid-swing during the ease-out also runs on smoothly (review of #300)", () => {
+  const run = pair(WAG);
+  run.both((held) => held.play(5));
+  toMidSwing(run);
+  run.both((held) => held.stop());
+  for (let i = 0; i < 3; i += 1) run.frame(); // an eighth of a swing into the ease-out, still well off centre
+  assert.ok(angleOf(run.delta("右腕")) > 6 * DEG, "off centre when replayed");
+  const worst = worstStep(run, 3, () => run.both((held) => held.play(5)));
+  assert.ok(worst <= 4 * DEG + 1e-9, `worst step ${(worst / DEG).toFixed(2)}°`);
+});

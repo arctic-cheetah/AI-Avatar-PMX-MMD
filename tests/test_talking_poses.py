@@ -26,6 +26,7 @@ TALKING_POSES = {
     "point-up": {"右"},
     "wave-hi": {"右"},
     "palms-up": {"右", "左"},
+    "finger-wag": {"右"},  # #297: point-up with a wrist swing
 }
 ARM_BONES = {"肩P", "肩", "腕", "腕捩", "ひじ", "手捩", "手首"} | {
     finger + joint

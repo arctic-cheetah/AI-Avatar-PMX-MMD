@@ -1,0 +1,82 @@
+[
+  {
+    "case": "one bone, all fields",
+    "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 12, "phase": 0.25 }], "hz": 2.5, "cycles": 3 },
+    "expected": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 12, "phase": 0.25 }], "hz": 2.5, "cycles": 3 }
+  },
+  {
+    "case": "phase and cycles take their defaults",
+    "motion": { "bones": [{ "bone": "右ひじ", "axis": "y", "degrees": 10 }], "hz": 2 },
+    "expected": { "bones": [{ "bone": "右ひじ", "axis": "y", "degrees": 10, "phase": 0 }], "hz": 2, "cycles": 3 }
+  },
+  {
+    "case": "three bones, unknown keys dropped",
+    "motion": {
+      "bones": [
+        { "bone": "右ひじ", "axis": "y", "degrees": 8, "note": "lead" },
+        { "bone": "右手捩", "axis": "x", "degrees": 6, "phase": 0.1 },
+        { "bone": "右手首", "axis": "z", "degrees": 5, "phase": 0.2 }
+      ],
+      "hz": 1.5, "cycles": 2, "extra": true
+    },
+    "expected": {
+      "bones": [
+        { "bone": "右ひじ", "axis": "y", "degrees": 8, "phase": 0 },
+        { "bone": "右手捩", "axis": "x", "degrees": 6, "phase": 0.1 },
+        { "bone": "右手首", "axis": "z", "degrees": 5, "phase": 0.2 }
+      ],
+      "hz": 1.5, "cycles": 2
+    }
+  },
+  {
+    "case": "just under the per-frame step limit: 19° at 2 Hz is 3.98° a frame",
+    "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 19 }], "hz": 2, "cycles": 1 },
+    "expected": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 19, "phase": 0 }], "hz": 2, "cycles": 1 }
+  },
+  {
+    "case": "over the per-frame step limit: 20° at 2 Hz is 4.19° a frame",
+    "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 20 }], "hz": 2 },
+    "expected": null
+  },
+  {
+    "case": "one bone over the step limit refuses the whole block",
+    "motion": { "bones": [{ "bone": "右ひじ", "axis": "y", "degrees": 5 }, { "bone": "右手首", "axis": "z", "degrees": 30 }], "hz": 1.5 },
+    "expected": null
+  },
+  { "case": "degrees over 30", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 31 }], "hz": 0.5 }, "expected": null },
+  { "case": "degrees zero", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 0 }], "hz": 2 }, "expected": null },
+  { "case": "degrees negative", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": -5 }], "hz": 2 }, "expected": null },
+  { "case": "degrees as text", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": "12" }], "hz": 2 }, "expected": null },
+  { "case": "hz over 4", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 1 }], "hz": 4.5 }, "expected": null },
+  { "case": "hz zero", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }], "hz": 0 }, "expected": null },
+  { "case": "hz missing", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }] }, "expected": null },
+  { "case": "hz as a boolean", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }], "hz": true }, "expected": null },
+  { "case": "cycles zero", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }], "hz": 2, "cycles": 0 }, "expected": null },
+  { "case": "cycles not whole", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }], "hz": 2, "cycles": 2.5 }, "expected": null },
+  { "case": "cycles over 8", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5 }], "hz": 2, "cycles": 9 }, "expected": null },
+  { "case": "unknown axis", "motion": { "bones": [{ "bone": "右手首", "axis": "w", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "upper-case axis", "motion": { "bones": [{ "bone": "右手首", "axis": "Z", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "phase of a whole cycle", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5, "phase": 1 }], "hz": 2 }, "expected": null },
+  { "case": "negative phase", "motion": { "bones": [{ "bone": "右手首", "axis": "z", "degrees": 5, "phase": -0.1 }], "hz": 2 }, "expected": null },
+  { "case": "empty bone name", "motion": { "bones": [{ "bone": "", "axis": "z", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "blank bone name", "motion": { "bones": [{ "bone": "  ", "axis": "z", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "bone name too long", "motion": { "bones": [{ "bone": "右手首右手首右手首右手首右手首右手首右手首右手首右手首右手首右手首", "axis": "z", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "bone as a number", "motion": { "bones": [{ "bone": 7, "axis": "z", "degrees": 5 }], "hz": 2 }, "expected": null },
+  { "case": "no bones", "motion": { "bones": [], "hz": 2 }, "expected": null },
+  {
+    "case": "four bones",
+    "motion": {
+      "bones": [
+        { "bone": "右腕", "axis": "z", "degrees": 2 }, { "bone": "右ひじ", "axis": "z", "degrees": 2 },
+        { "bone": "右手捩", "axis": "z", "degrees": 2 }, { "bone": "右手首", "axis": "z", "degrees": 2 }
+      ],
+      "hz": 2
+    },
+    "expected": null
+  },
+  { "case": "bones not a list", "motion": { "bones": { "bone": "右手首", "axis": "z", "degrees": 5 }, "hz": 2 }, "expected": null },
+  { "case": "a bone entry not an object", "motion": { "bones": ["右手首"], "hz": 2 }, "expected": null },
+  { "case": "motion is a list", "motion": [1, 2], "expected": null },
+  { "case": "motion is text", "motion": "wag", "expected": null },
+  { "case": "motion is null", "motion": null, "expected": null }
+]

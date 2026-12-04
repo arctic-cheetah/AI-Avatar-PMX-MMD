@@ -1,0 +1,6 @@
+{
+  "label": "Two fingers",
+  "description": "Two fingers raised, for two or the second step of a list.",
+  "speech": true,
+  "speechHold": 2
+}

@@ -8,7 +8,7 @@
       { "bone": "右ひじ", "axis": "x", "degrees": 6 },
       { "bone": "右手首", "axis": "y", "degrees": 12, "phase": 0.75 }
     ],
-    "hz": 2,
+    "hz": 0.8,
     "cycles": 3
   }
 }

@@ -279,7 +279,7 @@ the index fingertip went. Gaps and travel are in model units (one is about
 | Pose | Motion | Why this axis | Gap, still → swinging | Fingertip travel |
 | --- | --- | --- | --- | --- |
 | `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 0.5 Hz × 2 (0.79° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
-| `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 2 Hz × 3 (at most 2.51° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
+| `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 0.8 Hz × 3 (3.75 s, at most 1.01° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
 
 `point-up` itself stays still, for "one thing" or an idea.
 
@@ -288,7 +288,9 @@ The user loved it and asked for it a bit slower, so it looks smooth. 2 Hz
 and then 1.2 Hz still looked too fast on the live avatar, so the user chose
 0.5 Hz. At that pace two wags take 4 s (three would take 6 s, longer than most
 spoken lines). The first wave swung the elbow alone (±8°), and the user asked for the
-wrist to move too.
+wrist to move too. The user then slowed the wave from 2 Hz to 0.8 Hz. Its
+ends, and so its clearance, are the same at any pace; the candidates below
+were swept at 2 Hz.
 
 **Phase in the wave.** For the same sign, elbow x and wrist y turn the hand
 in opposite directions, so a phase of 0.5 puts them in step. A phase of 0.75

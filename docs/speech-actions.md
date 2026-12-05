@@ -225,7 +225,7 @@ when it fits:
 | `finger-heart` | Her left thumb crossed over a half-raised index finger (a finger heart, the "love V") | Love, affection, "I like you" | ✅ |
 | `hand-to-ear` | Her right hand raised beside her ear | Listening, "pardon?", waiting for an answer | ✅ |
 | `chotto-wave` | Her right hand upright and side-on in front of her chin (ちょっと, chotto) | "No, not me!", a modest denial | ✅ |
-| `so-so` | Her right hand flat, palm down, above her chest | "Kinda", "so-so", "maybe" | ✅ |
+| `so-so` | Her right hand flat, palm down, above her chest, rocking side to side (#302) | "Kinda", "so-so", "maybe" | ✅ |
 | `finger-to-lips` | Her right index finger at her lips, nails to the front | "It's a secret" | ❌ It covers her lips, so idle and `play_action` only |
 | `two-fingers-up` | Two fingers raised | "Two", the second step | ✅ |
 | `three-fingers-up` | Three fingers raised | "Three", the third step | ✅ |

@@ -105,8 +105,9 @@ async () => {
     rows.push({
       pose: typeof entry === 'string' ? name : entry.label ?? name,
       motion: motion ? motion.bones.map((b) => `${b.bone} ${b.axis} ±${b.degrees}°${b.phase ? ` phase ${b.phase}` : ''}`).join(' + ') + `, ${motion.hz} Hz × ${motion.cycles}` : 'none',
-      stillGap: +still.gap.toFixed(3),
-      swingGap: +worst.gap.toFixed(3),
+      // Only body vertices within 1 of the fingers' bounds are compared, so a farther body reads '> 1'.
+      stillGap: Number.isFinite(still.gap) ? +still.gap.toFixed(3) : '> 1',
+      swingGap: Number.isFinite(worst.gap) ? +worst.gap.toFixed(3) : '> 1',
       nearest: worst.nearest,
       tipTravel: xs.length ? +(Math.max(...xs) - Math.min(...xs)).toFixed(2) : 0,
     });

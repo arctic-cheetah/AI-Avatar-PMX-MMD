@@ -22,7 +22,7 @@ from controller.actions import MOTION_STEP_LIMIT, POSES_DIR, list_poses, pose_se
 from vpd_lib import parse_vpd  # noqa: E402
 
 CASES = json.loads((ROOT / "tests" / "pose-motion-cases.json").read_text(encoding="utf-8"))
-MOVING_POSES = ("finger-wag", "wave-hi")
+MOVING_POSES = ("finger-wag", "wave-hi", "so-so")  # so-so rocks: #302
 
 
 class MotionCleaningTests(unittest.TestCase):

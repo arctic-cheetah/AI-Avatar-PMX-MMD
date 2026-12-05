@@ -289,7 +289,7 @@ the index fingertip went. Gaps and travel are in model units (one is about
 | --- | --- | --- | --- | --- |
 | `finger-wag` (a copy of `point-up.vpd`) | `右手首` y ±15°, 0.5 Hz × 2 (0.79° a frame) | Local y moves the raised finger most to the side (0.80 for ±20°, against 0.53 on x); z mostly moves it toward the camera | 0.75 → 0.71 (her chest) | 0.60 |
 | `wave-hi` | `右ひじ` x ±6° and `右手首` y ±12°, phase 0.75, 0.8 Hz × 3 (3.75 s, at most 1.01° a frame) | Elbow x swings the raised hand side to side in her frontal plane, with almost no depth change. Wrist y flaps the hand the same way | 0.39 → 0.25 (her head) | 0.67 |
-| `so-so` (#302) | `右手首` x ±20°, 0.8 Hz × 3 (3.75 s, at most 1.68° a frame) | The flat hand's long axis lies closest to the wrist's local x (cos 0.84), so x rolls the hand: the thumb side and the little-finger side dip in turn, and the wrist stays put | over 1 → over 1 (no body vertex within 1 of her fingers) | 0.49 |
+| `so-so` (#302) | `右手首` x ±20°, 0.8 Hz × 3 (3.75 s, at most 1.68° a frame) | The flat hand's long axis lies closest to the wrist's local x (cos 0.84), so x rolls the hand: the thumb side and the little-finger side dip in turn, and the wrist stays put | 0.11 → 0.05 (her chest) | 0.06 |
 
 `point-up` itself stays still, for "one thing" or an idea.
 
@@ -306,8 +306,30 @@ fingertip move up and down against each other ("roll"):
 | `右腕捩` z | 0.46 | Rolls more, but moves the whole forearm (the wrist by 1.0) |
 
 ±20° reads as a clear rock in the front view, and the pace matches the
-user's slow wave (0.8 Hz). The rocking hand stays well in front of her body:
-the sweep finds no body vertex within 1 of her fingers, still or swinging.
+user's slow wave (0.8 Hz). The candidates were measured on the first so-so
+pose, where the hand sat well in front of her body. The angle between the
+wrist's local x and her hand is fixed by the model, so x stays the roll axis
+in any pose.
+
+The user then moved the hand across her body, close to her chest (`bbdc7d8`,
+6 December 2026). There, a symmetric roll always tips one edge of the hand
+toward her chest. On that pose the sweep finds:
+
+| Motion | Closest gap to her chest |
+| --- | --- |
+| Still (no roll) | 0.106 |
+| `右手首` x ±20° (kept) | 0.048 |
+| `右手首` x ±15° | 0.059 |
+| `右手首` x ±12° | 0.069 |
+| `右手首` x ±10° | 0.067 |
+| `右手捩` x ±15–20° | 0.016–0.021 |
+| `右腕捩` x ±10° | 0.025 |
+
+That's about 4 mm at the closest point, against 8 mm still. The user watched
+it and chose to keep ±20°, so the rock reads clearly. The sweep measures
+vertex distance, so it can't prove the fingers never dip inside her chest.
+If clipping shows, move the held hand about 0.1 out in Blender before
+shrinking the roll.
 
 **The user's review (4 December 2026).** The first finger wag ran at 2.5 Hz.
 The user loved it and asked for it a bit slower, so it looks smooth. 2 Hz

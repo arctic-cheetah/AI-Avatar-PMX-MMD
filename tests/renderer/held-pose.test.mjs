@@ -672,3 +672,149 @@ test("replaying mid-swing during the ease-out also runs on smoothly (review of #
   const worst = worstStep(run, 3, () => run.both((held) => held.play(5)));
   assert.ok(worst <= 4 * DEG + 1e-9, `worst step ${(worst / DEG).toFixed(2)}°`);
 });
+
+// Micro-drift on held poses (#303): the hand drift rig's bones that a pose
+// holds drift a little on top of it, so the pose never freezes solid.
+/** Rig entries as hand-drift-rig.js builds them: the held index finger, and a wrist the pose does not hold. */
+const driftRig = (get) => [
+  { bone: get("右人指１"), axis: new THREE.Vector3(0, 0, 1), channel: "curlIndexLeft", scale: 1 },
+  { bone: get("左手首"), axis: new THREE.Vector3(1, 0, 0), channel: "wristRight", scale: 1 },
+];
+
+/** A seeded stand-in for Math.random. */
+function seeded(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** A drifting pose and the same pose held still, stepped in lockstep. */
+function drifting({ drift, motion = null, seed = 1 } = {}) {
+  const moving = rig();
+  const still = rig();
+  const drifted = new HeldPose(moving.mesh, { driftRig: driftRig(moving.get), random: seeded(seed) });
+  const plain = new HeldPose(still.mesh);
+  drifted.load("p", readVpd(VPD), { motion, drift });
+  plain.load("p", readVpd(VPD), { motion });
+  return {
+    drifted, plain, moving, still,
+    delta: (name) => still.get(name).quaternion.clone().invert().multiply(moving.get(name).quaternion),
+    both: (fn) => { fn(drifted); fn(plain); },
+    frame() {
+      for (const held of [drifted, plain]) {
+        held.update(1 / FPS);
+        held.apply();
+      }
+    },
+  };
+}
+
+test("a held pose's hand bones drift a little and slowly, scaled by its weight (#303)", () => {
+  const run = drifting();
+  run.both((held) => held.hold(true));
+  let peak = 0;
+  let previous = run.delta("右人指１");
+  for (let i = 0; i < 20 * FPS; i += 1) {
+    run.frame();
+    const delta = run.delta("右人指１");
+    const angle = angleOf(delta);
+    assert.ok(angle <= 3 * DEG * run.drifted.weight + 1e-9, `within its size times the weight (frame ${i})`);
+    assert.ok(previous.angleTo(delta) < 0.1 * DEG, `gentle at frame ${i}`);
+    if (angle > 1e-4) {
+      const axis = new THREE.Vector3(delta.x, delta.y, delta.z).normalize();
+      assert.ok(Math.abs(Math.abs(axis.z) - 1) < 1e-4, `about the rig's axis (frame ${i})`);
+    }
+    peak = Math.max(peak, angle);
+    previous = delta;
+  }
+  assert.ok(peak > 0.3 * DEG, `it drifts: peak ${(peak / DEG).toFixed(2)}°`);
+});
+
+test("a pose with drift 0 plays exactly as before (#303)", () => {
+  const run = drifting({ drift: 0 });
+  run.both((held) => held.play(2));
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    run.frame();
+    assert.ok(run.moving.get("右人指１").quaternion.equals(run.still.get("右人指１").quaternion), `frame ${i}`);
+  }
+  assert.equal(run.drifted.playing, false);
+});
+
+test("a rig bone the pose does not hold is left to the other layers (#303)", () => {
+  const run = drifting();
+  const wrist = run.moving.get("左手首");
+  const rest = wrist.quaternion.clone();
+  run.both((held) => held.hold(true));
+  for (let i = 0; i < 5 * FPS; i += 1) {
+    run.frame();
+    assert.deepEqual(wrist.quaternion.toArray(), rest.toArray(), `frame ${i}`);
+  }
+});
+
+test("the drift fades out with the pose, and the bone is let go at weight 0 (#303)", () => {
+  const run = drifting();
+  const finger = run.moving.get("右人指１");
+  const rest = finger.quaternion.clone();
+  run.both((held) => held.play(3));
+  for (let i = 0; i < 6 * FPS; i += 1) {
+    run.frame();
+    assert.ok(angleOf(run.delta("右人指１")) <= 3 * DEG * run.drifted.weight + 1e-9, `frame ${i}`);
+  }
+  assert.equal(run.drifted.playing, false);
+  assert.deepEqual(finger.quaternion.toArray(), rest.toArray(), "back where it was");
+});
+
+test("each new play starts the drift with new phases (#303)", () => {
+  const traces = [1, 2].map((seed) => {
+    const run = drifting({ seed });
+    run.both((held) => held.hold(true));
+    return Array.from({ length: 5 * FPS }, () => {
+      run.frame();
+      return angleOf(run.delta("右人指１"));
+    });
+  });
+  assert.ok(traces[0].some((v, i) => Math.abs(v - traces[1][i]) > 0.05 * DEG), "different seeds, different drift");
+  const run = drifting({ seed: 3 });
+  run.both((held) => held.play(1));
+  for (let i = 0; i < 5 * FPS; i += 1) run.frame();
+  const before = run.drifted.driftPhases;
+  run.both((held) => held.play(1));
+  assert.notDeepEqual(run.drifted.driftPhases, before, "a replay from rest draws new phases");
+  run.frame();
+  const during = run.drifted.driftPhases;
+  run.both((held) => held.play(1));
+  assert.equal(run.drifted.driftPhases, during, "a replay while shown keeps them, so nothing jumps");
+});
+
+test("a moving pose drifts only once its swing has ended (#303)", () => {
+  const motion = { bones: [{ bone: "右腕", axis: "z", degrees: 12, phase: 0 }], hz: 2.5, cycles: 3 };
+  const run = drifting({ motion });
+  run.both((held) => held.play(10));
+  let swung = false;
+  let afterwards = 0;
+  for (let i = 0; i < 8 * FPS; i += 1) {
+    run.frame();
+    const angle = angleOf(run.delta("右人指１"));
+    if (run.drifted.swing?.started) {
+      swung = true;
+      assert.ok(angle < 1e-6, `no drift during the swing (frame ${i})`);
+    } else if (swung) afterwards = Math.max(afterwards, angle);
+  }
+  assert.ok(swung, "the swing ran");
+  assert.ok(afterwards > 0.1 * DEG, `it drifts after the swing: ${(afterwards / DEG).toFixed(2)}°`);
+});
+
+test("without a drift rig a pose holds still as before (#303)", () => {
+  const { mesh, get } = rig();
+  const pose = new HeldPose(mesh);
+  pose.load("p", readVpd(VPD), { drift: 1 });
+  pose.hold(true);
+  pose.update(2);
+  pose.apply();
+  const first = get("右人指１").quaternion.clone();
+  pose.update(3);
+  pose.apply();
+  assert.ok(get("右人指１").quaternion.equals(first));
+});

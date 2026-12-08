@@ -108,6 +108,19 @@ test("a sidecar's motion block is kept only when every part of it is valid (#297
   }
 });
 
+// The same cases run through the bridge's pose_settings in tests/test_pose_drift.py (#303).
+const DRIFT_CASES = JSON.parse(readFileSync(new URL("../pose-drift-cases.json", import.meta.url), "utf8"));
+
+test("a sidecar's drift scale is kept only when it is a number from 0 to 1 (#303)", () => {
+  for (const { case: name, drift, expected } of DRIFT_CASES) {
+    const settings = poseSpeechSettings({ speechHold: 2, drift });
+    if (expected === null) assert.equal("drift" in settings, false, name);
+    else assert.equal(settings.drift, expected, name);
+    assert.equal(settings.speechHold, 2, `${name}: the rest of the sidecar is kept`);
+  }
+  assert.equal("drift" in poseSpeechSettings({ speechHold: 2 }), false, "no drift key: the default, 1");
+});
+
 test("a sidecar without motion settles to the same settings as before (#297)", () => {
   assert.deepEqual(poseSpeechSettings({ speech: true, speechHold: 2 }), { speech: true, speechHold: 2 });
 });

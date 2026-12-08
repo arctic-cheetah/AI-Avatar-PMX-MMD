@@ -1,6 +1,11 @@
 {
   "label": "So-so",
-  "description": "Right hand flat and palm down above her chest, for kinda or so-so.",
+  "description": "Right hand flat and palm down, rocking side to side, for kinda or so-so.",
   "speech": true,
-  "speechHold": 2
+  "speechHold": 2,
+  "motion": {
+    "bones": [{ "bone": "右手首", "axis": "x", "degrees": 20 }],
+    "hz": 0.8,
+    "cycles": 3
+  }
 }

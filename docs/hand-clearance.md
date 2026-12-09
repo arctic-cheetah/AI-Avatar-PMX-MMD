@@ -120,5 +120,11 @@ right hand's finger vertices and every vertex outside the right arm and hand
 swing, the nearest bone there, and the index fingertip's side-to-side travel.
 It ends by easing the pose out.
 
+It also sweeps the held pose's micro-drift ([Micro-drift](./held-poses.md#micro-drift-303)):
+`drift` samples (default 120) over `driftSeconds` (default 60) of the drift
+clock, with one random draw of phases per pose and the sidecar's drift scale.
+The still gap and the swing are measured without drift. Each row adds
+`driftScale`, `driftGap` and `driftNearest`.
+
 Results for the committed poses are in [Held poses](./held-poses.md#moving-poses-297).
 

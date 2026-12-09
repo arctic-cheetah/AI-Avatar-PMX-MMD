@@ -520,7 +520,7 @@ export class HeldPose {
       const q = entry.base.quaternion.clone();
       const v = entry.base.position.clone();
       if (target) {
-        const tierWeight = this.#tierWeight(this.ease, bone, weight);
+        const tierWeight = this.#tierWeight(this.ease, bone, weight, entry.base.quaternion.angleTo(target.quaternion));
         q.slerp(target.quaternion, tierWeight);
         v.lerp(target.position, tierWeight);
         const swing = swings.get(bone);
@@ -530,7 +530,7 @@ export class HeldPose {
       }
       const from = fade?.from.get(bone);
       if (from) {
-        const mix = this.#tierWeight(fade.ease, bone, fade.ease.value);
+        const mix = this.#tierWeight(fade.ease, bone, fade.ease.value, from.quaternion.angleTo(q));
         q.copy(from.quaternion.clone().slerp(q, mix));
         v.copy(from.position.clone().lerp(v, mix));
       }
@@ -549,14 +549,20 @@ export class HeldPose {
   /**
    * A bone's share of a transition (#303): the wrist and fingers lag the arm
    * and land with it. A driven pose follows its driver as it is.
+   * A finger's overshoot is scaled down so it goes at most `overshootCap`
+   * degrees past, however far it curls (review of #306).
    * @param {FollowEase} ease @param {THREE.Bone} bone @param {number} weight The ease's own value.
+   * @param {number} travel Radians from where the bone eases from to where it eases to.
    * @returns {number}
    */
-  #tierWeight(ease, bone, weight) {
+  #tierWeight(ease, bone, weight, travel) {
     if (this.driven !== null && ease === this.ease) return weight;
     let tier = this.tiers.get(bone);
     if (tier === undefined) this.tiers.set(bone, (tier = boneTier(bone.name)));
-    return tier === 0 ? weight : ease.tier(tier);
+    if (tier !== 2) return tier === 0 ? weight : ease.tier(tier);
+    const peak = ease.overshoot * travel;
+    const cap = (ease.overshootCap * Math.PI) / 180;
+    return ease.tier(2, peak > cap ? cap / peak : 1);
   }
 
   /** Put every bone the pose still holds back to its base. */

@@ -463,10 +463,17 @@ hand no longer moves as one rigid piece with the arm
 - **Overshoot:** in the last 30 % of their own ease the fingers go past the
   pose by up to 8 % of their travel (a sin² bump), then settle exactly on it;
   easing out, they go a little past rest the same way. The wrist does not
-  overshoot.
+  overshoot. Each finger joint's bump is capped at **5°** (`overshootCap`,
+  review of #306): a fist curls a joint about 99°, so 8 % would bounce it
+  nearly 8°. On `elated-fist` the cap takes the overshoot from 5.8° to 3.15°;
+  open-hand poses such as `point-up` stay under it and are unchanged. The user
+  kept the cap after comparing the two on the fist.
 - **Reversals:** if the pose turns back midway, each outer tier carries on
-  toward the old target for its wait before it turns, as loose joints do.
-  A cut-off overshoot fades over 0.2 s, so nothing jumps.
+  along its old ease, at its old speed, for its wait before it turns, as
+  loose joints do. It never stops dead while it waits (review of #306). A
+  cut-off overshoot carries on at its value and speed and fades over 0.2 s,
+  so nothing jumps. When the pose lands, a tier a rounding error short of its
+  own landing lands with it.
 - **Scope:** every Blender pose and crossfades between them, so idle poses,
   speech poses and the pose side of the thinking handover (#287) all follow
   through. A driven pose (the yawn hand, #270) follows its driver as it is.
@@ -515,6 +522,28 @@ The touch poses land as close as before: the overshoot happens after the
 fingers have curled toward the pose, not into the body. The bigger changes are
 the hand passing her thigh on the way up, still 34 mm or more away.
 
+### Per-frame steps
+
+`swing.js` also reports each pose's worst per-frame turn of any held bone over
+the ease-in and ease-out at 60 fps (`easeStep`, review of #306), against
+#297's 4° limit for a swing. With the default 1 s ease, the plain ease already
+turns the elbow 4.0–4.8° a frame on most poses (5.2° on `explain-palm`), so
+follow-through is judged against that baseline rather than the 4° line. It
+leaves the elbow untouched. The wrist and fingers start late and land on
+time, so they move faster, and on seven poses they now take the worst step:
+
+| Pose | Off | Strong (capped) | Bone |
+|---|---|---|---|
+| palms-up | 4.00° | 4.88° | forearm twist |
+| tick-wink | 4.74° | 5.15° | wrist |
+| wink-v-sign | 4.49° | 5.03° | thumb |
+| elated-fist, elated-fist-both, thumbs-up | 4.46° | 4.56° | index finger |
+| finger-heart | 4.46° | 4.50° | middle finger |
+| the other 14 poses | | unchanged | elbow (or `explain-palm`'s dummy) |
+
+No step goes past the plain ease's own worst (5.2°), and the touch poses keep
+their ease-in gap.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it
@@ -537,9 +566,11 @@ and drift 0 playing exactly as before. `tests/renderer/pose-drift.test.mjs`
 checks the curves alone, including that no shift of 1–20 s repeats them, and
 `tests/test_pose_drift.py` runs the shared sidecar cases through the bridge.
 `tests/renderer/follow-through.test.mjs` covers the tiers, the lag, the
-landing time, the overshoot, smoothness through a reversal and zero sizes
+landing time, the overshoot, smoothness through a reversal (no stop and
+no lurch while a tier waits), landing at any frame rate, and zero sizes
 matching the plain ease; held-pose.test.mjs checks that a held finger lags
-its arm and lands with it, and that a driven pose does not lag.
+its arm and lands with it, that a deep curl's overshoot stays within the
+cap, and that a driven pose does not lag.
 `tests/renderer/hand-poses.test.mjs` checks the two hand poses: the arm
 within 15° of `elated-fist`, which fingers are straight, curled or tucked,
 the twist within 10°, and that each sidecar survives the bridge's character

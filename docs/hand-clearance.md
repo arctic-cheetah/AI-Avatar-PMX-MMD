@@ -131,7 +131,9 @@ The still gap and the swing are measured without drift. Each row adds
 Before that it steps the pose's ease-in a frame at a time at 60 fps, drift
 and swing off, so the follow-through's lag and finger overshoot
 ([Follow-through](./held-poses.md#follow-through-303)) are measured too:
-`easeInGap` and `easeInNearest`.
+`easeInGap` and `easeInNearest`. It also reports the worst per-frame turn of
+any held bone over that ease-in and an ease-out pass after the sweeps
+(`easeStep`, `easeStepBone`), to compare with #297's 4° limit.
 
 Results for the committed poses are in [Held poses](./held-poses.md#moving-poses-297).
 

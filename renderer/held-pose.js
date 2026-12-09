@@ -2,7 +2,7 @@
 // other bone layers. See docs/held-poses.md.
 import * as THREE from "three";
 import { MMDParser } from "three/addons/libs/mmdparser.module.js";
-import { PoseEase } from "./smoothing.js";
+import { FollowEase, boneTier } from "./follow-through.js";
 import { driftPhases, poseDriftAngles } from "./pose-drift.js";
 
 const MAGIC = "Vocaloid Pose Data file";
@@ -177,7 +177,10 @@ export class HeldPose {
    */
   constructor(mesh, { easeSeconds = 1, morphPanels = {}, driftRig = [], random = Math.random } = {}) {
     this.mesh = mesh;
-    this.ease = new PoseEase(easeSeconds);
+    // The pose ease, with the wrist and fingers following through behind the arm (#303).
+    this.ease = new FollowEase(easeSeconds);
+    /** @type {Map<THREE.Bone, number>} Each bone's follow-through tier, cached. */
+    this.tiers = new Map();
     this.bind = new Map(mesh.skeleton.bones.map((bone) => [bone, {
       quaternion: bone.quaternion.clone(),
       position: bone.position.clone(),
@@ -260,7 +263,7 @@ export class HeldPose {
       for (const bone of new Set([...this.entries.keys(), ...targets.keys()])) {
         from.set(bone, { quaternion: bone.quaternion.clone(), position: bone.position.clone() });
       }
-      const ease = new PoseEase(this.easeSeconds);
+      const ease = new FollowEase(this.easeSeconds, this.ease.sizes);
       ease.setTarget(1);
       this.fade = { ease, from, morphs: this.morphs, owned: this.owned };
     } else {
@@ -497,7 +500,6 @@ export class HeldPose {
   apply() {
     const weight = this.weight;
     const fade = this.fade;
-    const mix = fade ? fade.ease.value : 1;
     const bones = new Set([...this.entries.keys(), ...this.targets.keys(), ...(fade ? fade.from.keys() : [])]);
     const swings = this.#swingRotations(weight);
     const drifts = this.#driftRotations(weight);
@@ -516,8 +518,9 @@ export class HeldPose {
       const q = entry.base.quaternion.clone();
       const v = entry.base.position.clone();
       if (target) {
-        q.slerp(target.quaternion, weight);
-        v.lerp(target.position, weight);
+        const tierWeight = this.#tierWeight(this.ease, bone, weight);
+        q.slerp(target.quaternion, tierWeight);
+        v.lerp(target.position, tierWeight);
         const swing = swings.get(bone);
         if (swing) q.multiply(swing); // in the bone's own frame, on top of the pose
         const drift = drifts.get(bone);
@@ -525,6 +528,7 @@ export class HeldPose {
       }
       const from = fade?.from.get(bone);
       if (from) {
+        const mix = this.#tierWeight(fade.ease, bone, fade.ease.value);
         q.copy(from.quaternion.clone().slerp(q, mix));
         v.copy(from.position.clone().lerp(v, mix));
       }
@@ -538,6 +542,19 @@ export class HeldPose {
       }
     }
     if (fade && fade.ease.value >= 1) this.fade = null;
+  }
+
+  /**
+   * A bone's share of a transition (#303): the wrist and fingers lag the arm
+   * and land with it. A driven pose follows its driver as it is.
+   * @param {FollowEase} ease @param {THREE.Bone} bone @param {number} weight The ease's own value.
+   * @returns {number}
+   */
+  #tierWeight(ease, bone, weight) {
+    if (this.driven !== null && ease === this.ease) return weight;
+    let tier = this.tiers.get(bone);
+    if (tier === undefined) this.tiers.set(bone, (tier = boneTier(bone.name)));
+    return tier === 0 ? weight : ease.tier(tier);
   }
 
   /** Put every bone the pose still holds back to its base. */

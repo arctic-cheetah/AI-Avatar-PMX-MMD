@@ -16,6 +16,8 @@
 // `driftSeconds` of the drift clock (one random draw of phases per pose; the
 // still pose and the swing are measured without it). Drift-only sweep:
 //   globalThis.__swingSweep = { poses: ['hand-on-chest', 'palms-up'], driftSeconds: 60, drift: 240 };
+// And it steps the ease-in at 60 fps (#303 follow-through: the fingers lag
+// and overshoot as they land), reporting the closest gap on the way in.
 // The page's own frame loop is paused for the pose layer while it samples.
 async () => {
   const { poses = ['finger-wag', 'wave-hi'], steps = 24, drift = 120, driftSeconds = 60 } = globalThis.__swingSweep ?? {};
@@ -92,6 +94,23 @@ async () => {
     held.apply();
     held.load(name, readVpd(new TextDecoder('shift_jis').decode(vpd)), { motion, drift: driftScale });
     held.hold(true);
+    // The ease-in, without drift or swing, a frame at a time.
+    held.driftSizes = { degrees: 0 };
+    const pageUpdate = held.update;
+    held.update = () => {};
+    const easing = [];
+    try {
+      for (let t = 0; held.ease.timeLeft > 0 && t < 10; t += 1 / 60) {
+        Object.getPrototypeOf(held).update.call(held, 1 / 60);
+        held.swing = null;
+        held.apply();
+        easing.push(measure());
+      }
+    } finally {
+      held.update = pageUpdate;
+      if (held.update === Object.getPrototypeOf(held).update) delete held.update;
+    }
+    const easeWorst = easing.reduce((a, b) => (b.gap < a.gap ? b : a), { gap: Infinity, nearest: '' });
     held.update(10);
     held.swing = null;
     held.driftSizes = { degrees: 0 };
@@ -133,6 +152,8 @@ async () => {
       driftScale,
       driftGap: Number.isFinite(driftWorst.gap) ? +driftWorst.gap.toFixed(3) : drifted.length ? '> 1' : 'n/a',
       driftNearest: driftWorst.nearest,
+      easeInGap: Number.isFinite(easeWorst.gap) ? +easeWorst.gap.toFixed(3) : easing.length ? '> 1' : 'n/a',
+      easeInNearest: easeWorst.nearest,
     });
   }
   held.stop();

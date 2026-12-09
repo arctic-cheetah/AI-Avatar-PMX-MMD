@@ -142,13 +142,18 @@ export class PoseEase {
     return this.segment ? this.segment.T - this.segment.t : 0;
   }
 
-  /** @param {number} target 0 or 1 (or anything between). */
-  setTarget(target) {
+  /**
+   * @param {number} target 0 or 1 (or anything between).
+   * @param {number} [seconds] Land in exactly this long instead of the
+   *   duration's own timing, such as a follow-through tier landing with the
+   *   pose (#303).
+   */
+  setTarget(target, seconds) {
     if (target === this.target) return;
     this.target = target;
     const distance = Math.abs(target - this.value);
     const scale = Math.min(1, Math.max(0.35, distance + Math.abs(this.velocity) * this.duration / 4));
-    const T = Math.max(1e-6, this.duration * scale);
+    const T = Math.max(1e-6, Number.isFinite(seconds) ? seconds : this.duration * scale);
     const V0 = this.velocity * T;
     const D = target - this.value - V0;
     const E = -V0;

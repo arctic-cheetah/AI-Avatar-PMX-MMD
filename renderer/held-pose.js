@@ -145,8 +145,10 @@ export function idleMayPlay({ picked, playing, name = null, startedBy = null }) 
 export const SWING_START = 0.9;
 /** Seconds she holds still after the swing before a played pose eases out (#297). */
 const SWING_SETTLE = 0.25;
-/** Seconds for the drift to fade out as a swing starts, and back in once it ends (#303). */
+/** Seconds for the drift to fade back in once a swing ends (#303). */
 const DRIFT_HANDOVER = 1;
+/** Seconds for the drift to fade out before a swing on a pose already showing; the swing waits for it (review of #305). */
+const DRIFT_FADE_OUT = 0.25;
 const AXES = Object.freeze({ x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) });
 
 /**
@@ -470,9 +472,8 @@ export class HeldPose {
   /** Run the drift's clock, and fade it out while a swing is to come or runs (#303). */
   #advanceDrift(seconds) {
     this.driftClock += seconds;
-    const target = this.swing ? 0 : 1;
-    const step = seconds / DRIFT_HANDOVER;
-    this.driftGate = target > this.driftGate ? Math.min(target, this.driftGate + step) : Math.max(target, this.driftGate - step);
+    if (this.swing) this.driftGate = Math.max(0, this.driftGate - seconds / DRIFT_FADE_OUT);
+    else this.driftGate = Math.min(1, this.driftGate + seconds / DRIFT_HANDOVER);
   }
 
   /** Start the swing once the pose is nearly eased in, then run its clock until it ends (#297). */
@@ -480,7 +481,8 @@ export class HeldPose {
     const swing = this.swing;
     if (!swing) return;
     if (!swing.started) {
-      if (this.holding && this.weight >= SWING_START) swing.started = true;
+      // The drift is gone first, so the two never move the hand at once (review of #305).
+      if (this.holding && this.weight >= SWING_START && this.driftGate === 0) swing.started = true;
       return;
     }
     swing.t += seconds;

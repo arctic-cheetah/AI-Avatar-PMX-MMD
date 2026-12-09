@@ -19,7 +19,9 @@
 // want dense sampling: the fastest wave cycles in about 2.7 s (review of #305):
 //   globalThis.__swingSweep = { poses: ['hand-on-chest'], steps: 0, driftSeconds: 60, drift: 600, driftSeeds: 5 };
 // And it steps the ease-in at 60 fps (#303 follow-through: the fingers lag
-// and overshoot as they land), reporting the closest gap on the way in.
+// and overshoot as they land), reporting the closest gap on the way in, and
+// the ease-in and ease-out's worst per-frame turn of any held bone against
+// #297's 4° limit (`easeStep`, review of #306).
 // The page's own frame loop is paused for the pose layer while it samples.
 async () => {
   const { poses = ['finger-wag', 'wave-hi'], steps = 24, drift = 120, driftSeconds = 60, driftSeeds = 1 } = globalThis.__swingSweep ?? {};
@@ -103,11 +105,25 @@ async () => {
     const pageUpdate = held.update;
     held.update = () => {};
     const easing = [];
+    const stepper = () => {
+      const last = new Map([...held.targets.keys()].map((bone) => [bone, bone.quaternion.clone()]));
+      return () => {
+        for (const [bone, q] of last) {
+          const turn = (q.angleTo(bone.quaternion) * 180) / Math.PI;
+          if (turn > easeStep.deg) Object.assign(easeStep, { deg: turn, bone: bone.name });
+          q.copy(bone.quaternion);
+        }
+      };
+    };
+    const easeStep = { deg: 0, bone: '' };
     try {
+      held.apply();
+      const step = stepper();
       for (let t = 0; held.ease.timeLeft > 0 && t < 10; t += 1 / 60) {
         Object.getPrototypeOf(held).update.call(held, 1 / 60);
         held.swing = null;
         held.apply();
+        step();
         easing.push(measure());
       }
     } finally {
@@ -145,6 +161,23 @@ async () => {
       held.swing = null;
       held.driftSizes = {};
     }
+    // The ease-out, a frame at a time, for its worst step.
+    held.update = () => {};
+    try {
+      held.driftSizes = { degrees: 0 };
+      held.apply();
+      const step = stepper();
+      held.hold(false);
+      for (let t = 0; held.ease.timeLeft > 0 && t < 10; t += 1 / 60) {
+        Object.getPrototypeOf(held).update.call(held, 1 / 60);
+        held.swing = null;
+        held.apply();
+        step();
+      }
+    } finally {
+      delete held.update;
+      held.driftSizes = {};
+    }
     const driftWorst = drifted.reduce((a, b) => (b.gap < a.gap ? b : a), { gap: Infinity, nearest: '' });
     const worst = samples.reduce((a, b) => (b.gap < a.gap ? b : a), still);
     const xs = samples.map((s) => s.tipX);
@@ -161,6 +194,8 @@ async () => {
       driftNearest: driftWorst.nearest,
       easeInGap: Number.isFinite(easeWorst.gap) ? +easeWorst.gap.toFixed(3) : easing.length ? '> 1' : 'n/a',
       easeInNearest: easeWorst.nearest,
+      easeStep: +easeStep.deg.toFixed(2),
+      easeStepBone: easeStep.bone,
     });
   }
   held.stop();

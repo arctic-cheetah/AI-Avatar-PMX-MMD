@@ -158,9 +158,10 @@ export function poseMotion(motion) {
 
 /**
  * A pose sidecar's settings (`<name>.json`): speech on by default, the hold
- * clamped, and a motion block (#297) only when it is valid.
+ * clamped, and a motion block (#297) and drift scale (#303) only when they are valid.
+ * The bridge's pose_settings keeps the same rules (tests/pose-drift-cases.json).
  * @param {unknown} data Parsed JSON, or null when there is none.
- * @returns {{ speech: boolean, speechHold: number, motion?: NonNullable<ReturnType<typeof poseMotion>> }}
+ * @returns {{ speech: boolean, speechHold: number, motion?: NonNullable<ReturnType<typeof poseMotion>>, drift?: number }}
  */
 export function poseSpeechSettings(data) {
   const settings = isObject(data) ? data : {};
@@ -170,6 +171,8 @@ export function poseSpeechSettings(data) {
   const cleaned = { speech: typeof settings.speech === "boolean" ? settings.speech : true, speechHold: hold };
   const motion = poseMotion(settings.motion);
   if (motion) cleaned.motion = motion;
+  // How much the held pose drifts (#303): kept only as a number from 0 to 1; without it, 1.
+  if (isNumber(settings.drift) && settings.drift >= 0 && settings.drift <= 1) cleaned.drift = settings.drift;
   return cleaned;
 }
 

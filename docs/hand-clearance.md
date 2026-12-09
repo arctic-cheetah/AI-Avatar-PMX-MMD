@@ -120,5 +120,20 @@ right hand's finger vertices and every vertex outside the right arm and hand
 swing, the nearest bone there, and the index fingertip's side-to-side travel.
 It ends by easing the pose out.
 
+It also sweeps the held pose's micro-drift ([Micro-drift](./held-poses.md#micro-drift-303)):
+`drift` samples (default 120) over `driftSeconds` (default 60) of the drift
+clock, for each of `driftSeeds` (default 1) random draws of phases, with the
+sidecar's drift scale (or a candidate entry's `drift`). For touch poses use
+dense sampling, such as `drift: 300, driftSeeds: 5` (0.2 s spacing).
+The still gap and the swing are measured without drift. Each row adds
+`driftScale`, `driftGap` and `driftNearest`.
+
+Before that it steps the pose's ease-in a frame at a time at 60 fps, drift
+and swing off, so the follow-through's lag and finger overshoot
+([Follow-through](./held-poses.md#follow-through-303)) are measured too:
+`easeInGap` and `easeInNearest`. It also reports the worst per-frame turn of
+any held bone over that ease-in and an ease-out pass after the sweeps
+(`easeStep`, `easeStepBone`), to compare with #297's 4° limit.
+
 Results for the committed poses are in [Held poses](./held-poses.md#moving-poses-297).
 

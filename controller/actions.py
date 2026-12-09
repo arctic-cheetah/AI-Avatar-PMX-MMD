@@ -143,7 +143,7 @@ def _pose_motion(motion) -> dict | None:
 
 
 def pose_settings(data) -> dict:
-    """Normalise a pose sidecar (`<name>.json`): label, description, speech, speechHold, motion."""
+    """Normalise a pose sidecar (`<name>.json`): label, description, speech, speechHold, motion, drift."""
     data = data if isinstance(data, dict) else {}
     speech = data.get("speech")
     hold = data.get("speechHold")
@@ -161,6 +161,10 @@ def pose_settings(data) -> dict:
     motion = _pose_motion(data.get("motion"))
     if motion:
         settings["motion"] = motion
+    # How much the held pose drifts (#303): a number from 0 to 1, else left out (the renderer uses 1).
+    drift = data.get("drift")
+    if _number(drift) and 0 <= drift <= 1:
+        settings["drift"] = drift
     return settings
 
 

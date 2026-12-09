@@ -1,0 +1,12 @@
+[
+  { "case": "full drift", "drift": 1, "expected": 1 },
+  { "case": "no drift", "drift": 0, "expected": 0 },
+  { "case": "a little drift", "drift": 0.3, "expected": 0.3 },
+  { "case": "a whole number in range", "drift": 1, "expected": 1 },
+  { "case": "over 1", "drift": 1.5, "expected": null },
+  { "case": "negative", "drift": -0.2, "expected": null },
+  { "case": "as text", "drift": "0.5", "expected": null },
+  { "case": "a boolean", "drift": true, "expected": null },
+  { "case": "null", "drift": null, "expected": null },
+  { "case": "a list", "drift": [0.5], "expected": null }
+]

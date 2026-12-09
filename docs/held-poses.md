@@ -363,10 +363,192 @@ The wrist in step with the elbow (phase near 0.5) travels furthest but comes
 closest to her head. A bigger wave would need the held `wave-hi` hand moved a
 little further out in Blender first, so the inward swing has room.
 
+## Micro-drift (#303)
+
+A held pose used to freeze solid: once it eased in, every bone it held stopped
+dead until it eased out. Real hands never hold perfectly still. Now the
+forearm twist, wrist and finger joints a pose holds drift a little on top of
+it, slowly and without a rhythm to tap along to.
+
+- **Bones and axes:** the hand drift rig (`renderer/hand-drift-rig.js`, #199),
+  the same one the idle arm drift and the thinking fidget (#218) use. Only the
+  rig's bones that the pose holds drift; a hand the pose leaves alone keeps
+  the idle arm drift.
+- **Curves:** `renderer/pose-drift.js`. Each channel mixes three sines at
+  0.13, 0.21 and 0.34 Hz (weights 0.5 / 0.3 / 0.2). Every play from rest draws
+  new random phases and jitters each channel's speeds by up to ±10 %, so the
+  drift never loops visibly and the two hands, the wrist and the forearm are
+  out of step. The fingers of one hand share 70 % of one wave, as a relaxed
+  hand curls together; the finger fan gets half the size.
+- **Size:** 3° at most per channel (`POSE_DRIFT.degrees`). The waves rarely
+  line up, so a typical moment is well under that.
+- **Weight:** the drift is scaled by the pose weight, so it fades in and out
+  with the pose and stays smooth through crossfades. Replaying a pose that is
+  still showing keeps its phases, so nothing jumps.
+- **Moving poses:** a pose with a `motion` block (#297) holds the drift back
+  while its swing is to come or runs, then fades it in over 1 s. Replayed
+  while it is still showing, the drift fades out over 0.25 s and the swing
+  waits for it, so the two never move the hand at once (review of #305).
+- **Per-pose scale:** an optional sidecar `"drift"` from 0 to 1, default 1.
+  0 holds the pose exactly as before. The renderer (`poseSpeechSettings`) and
+  the bridge (`pose_settings`) keep it only as a number from 0 to 1, and run
+  the shared cases in `tests/pose-drift-cases.json`. No committed pose sets
+  it: the user kept full drift on every pose, precise signs and touch poses
+  included.
+
+### Picking the size
+
+The user compared 15 s clips of `palms-up` with the same phases in every
+tile, measured live against the still pose (MMD unit ≈ 8 cm):
+
+| Size | Fingertip | Wrist | Finger joint | Verdict |
+|---|---|---|---|---|
+| 1.5° (the issue's first guess) | 3.3 mm | 1.4° | 1.0° | too subtle to see |
+| **3°** | **6.5 mm** | **2.9°** | **1.9°** | **picked** |
+| 5° | 10.9 mm | 4.8° | 3.2° | |
+| 8° | 17.5 mm | 7.6° | 5.2° | too much |
+| 3° at 1.5× speed | 8.3 mm | 2.9° | 2.1° | |
+
+`finger-heart` and `point-up` were compared at scales 0, 0.25, 0.5 and 1
+(fingertip 4.4 mm and 6.0 mm at full drift); the user kept 1, as the signs
+still read clearly.
+
+### Clearance
+
+`tools/hand-clearance/swing.js` now sweeps 60 s of drift per pose too (see
+[Hand clearance](./hand-clearance.md#swing-sweep-for-moving-poses-297)).
+Closest right-finger gap to her body, MMD units:
+
+| Pose | Still | With drift |
+|---|---|---|
+| hand-on-chest | 0.028 | 0.004 |
+| hand-to-ear | 0.040 | 0.009 |
+| wink-clap | 0.015 | 0.004 |
+| finger-to-lips | 0.156 | 0.110 |
+| wink-v-sign | 0.105 | 0.073 |
+| so-so | 0.106 (swing 0.048) | 0.067 |
+| palms-up | 1.128 | 1.056 |
+| every other pose | ≥ 0.29 | ≥ 0.28 |
+
+That first sweep drew one set of phases and sampled every 0.5 s, which can
+step over the closest moment (the fastest wave cycles in about 2.7 s). A
+denser sweep of the touch poses, 5 draws sampled every 0.2 s (review of #305):
+
+| Pose | Still | With drift, dense | Nearest |
+|---|---|---|---|
+| hand-on-chest | 0.015 | **0.000** | badge |
+| hand-on-chest at drift 0.5 | 0.016 | 0.003 | badge |
+| hand-to-ear | 0.051 | 0.017 | head |
+| wink-clap | 0.015 | 0.001 | her other hand |
+
+At full drift the `hand-on-chest` fingers can touch the chest badge, and may
+sink into it a little at the closest moments; the vertex-to-vertex check
+cannot tell touching from a slight overlap. The user kept full drift on it
+anyway (no sidecar scale). Half drift would keep it 0.24 mm clear.
+
+## Follow-through (#303)
+
+As a held pose eases in or out, the joints further out lag behind, so the
+hand no longer moves as one rigid piece with the arm
+(`renderer/follow-through.js`).
+
+- **Tiers** (`boneTier`): the arms, elbows and everything else lead (tier 0),
+  the forearm twist and wrist follow (1, `手捩`, `手首`), and the fingers come
+  last (2).
+- **Timing:** each outer tier waits a share of the transition (wrist 18 %,
+  fingers 32 %), then eases over the rest of it, so it moves a little faster
+  and **lands exactly when the pose does**. A transition is never longer than
+  the Pose ease setting. `PoseEase.setTarget(target, seconds)` plans a tier's
+  ease to land in the time left.
+- **Overshoot:** in the last 30 % of their own ease the fingers go past the
+  pose by up to 8 % of their travel (a sin² bump), then settle exactly on it;
+  easing out, they go a little past rest the same way. The wrist does not
+  overshoot. Each finger joint's bump is capped at **5°** (`overshootCap`,
+  review of #306): a fist curls a joint about 99°, so 8 % would bounce it
+  nearly 8°. On `elated-fist` the cap takes the overshoot from 5.8° to 3.15°;
+  open-hand poses such as `point-up` stay under it and are unchanged. The user
+  kept the cap after comparing the two on the fist.
+- **Reversals:** if the pose turns back midway, each outer tier carries on
+  along its old ease, at its old speed, for its wait before it turns, as
+  loose joints do. It never stops dead while it waits (review of #306). A
+  cut-off overshoot carries on at its value and speed and fades over 0.2 s,
+  so nothing jumps. When the pose lands, a tier a rounding error short of its
+  own landing lands with it.
+- **Scope:** every Blender pose and crossfades between them, so idle poses,
+  speech poses and the pose side of the thinking handover (#287) all follow
+  through. A driven pose (the yawn hand, #270) follows its driver as it is.
+  The thinking arm itself is solved by its own rig and does not follow
+  through yet.
+
+`FollowEase` is the shared pose ease plus one lagging ease per outer tier;
+its main value, timing and the hold logic are unchanged.
+
+### Picking the sizes
+
+The user compared six candidates on `point-up` (1 s ease in, 1 s hold, 1 s
+ease out, drift off), at real and half speed, measured live:
+
+| Candidate | Wrist / finger delay | Overshoot | Finger overshoot | Elbow · wrist · finger halfway | Worst step |
+|---|---|---|---|---|---|
+| None | 0 / 0 | 0 | 0° | 0.50 · 0.50 · 0.52 s | 4.09° (elbow) |
+| Subtle | 8 % / 16 % | 3 % | 1.1° | 0.50 · 0.55 · 0.58 s | 4.09° (elbow) |
+| Medium | 12 % / 24 % | 5 % | 2.4° | 0.50 · 0.57 · 0.63 s | 4.09° (elbow) |
+| **Strong** | **18 % / 32 %** | **8 %** | **4.6°** | **0.50 · 0.60 · 0.67 s** | **4.09° (elbow)** |
+| Strong, no overshoot | 18 % / 32 % | 0 | 0° | 0.50 · 0.60 · 0.67 s | 4.09° (elbow) |
+| Too much | 25 % / 45 % | 12 % | 7.5° | 0.50 · 0.63 · 0.73 s | 5.17° (thumb) |
+
+The user picked **Strong** as the most natural. Its worst per-frame step is
+the elbow's, which follow-through does not change: point-up already moved it
+4.09° a frame at the 1 s ease. Only "Too much" adds a faster step, at the thumb.
+
+### Clearance on the way in
+
+`tools/hand-clearance/swing.js` now also steps each pose's ease-in at 60 fps
+(`easeInGap`). Closest right-finger gap during the ease-in, MMD units, with
+follow-through off and at the picked sizes (same page, drift off):
+
+| Pose | Off | Strong | Nearest |
+|---|---|---|---|
+| hand-on-chest | 0.004 | 0.004 | badge |
+| hand-to-ear | 0.012 | 0.014 | head |
+| wink-clap | 0.011 | 0.012 | the other hand |
+| finger-to-lips | 0.156 | 0.156 | mouth |
+| two-fingers-up | 0.618 | 0.426 | thigh, mid-way |
+| elated-fist | 0.578 | 0.457 | thigh, mid-way |
+| point-up | 0.571 | 0.505 | thigh, mid-way |
+| every other pose | ≥ 0.20 | ≥ 0.20 | |
+
+The touch poses land as close as before: the overshoot happens after the
+fingers have curled toward the pose, not into the body. The bigger changes are
+the hand passing her thigh on the way up, still 34 mm or more away.
+
+### Per-frame steps
+
+`swing.js` also reports each pose's worst per-frame turn of any held bone over
+the ease-in and ease-out at 60 fps (`easeStep`, review of #306), against
+#297's 4° limit for a swing. With the default 1 s ease, the plain ease already
+turns the elbow 4.0–4.8° a frame on most poses (5.2° on `explain-palm`), so
+follow-through is judged against that baseline rather than the 4° line. It
+leaves the elbow untouched. The wrist and fingers start late and land on
+time, so they move faster, and on seven poses they now take the worst step:
+
+| Pose | Off | Strong (capped) | Bone |
+|---|---|---|---|
+| palms-up | 4.00° | 4.88° | forearm twist |
+| tick-wink | 4.74° | 5.15° | wrist |
+| wink-v-sign | 4.49° | 5.03° | thumb |
+| elated-fist, elated-fist-both, thumbs-up | 4.46° | 4.56° | index finger |
+| finger-heart | 4.46° | 4.50° | middle finger |
+| the other 14 poses | | unchanged | elbow (or `explain-palm`'s dummy) |
+
+No step goes past the plain ease's own worst (5.2°), and the touch poses keep
+their ease-in gap.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it
-  is held. Wink + V-sign only owns the right arm and fingers, so her head
+  is held. Its hand bones get their own micro-drift instead
+  ([Micro-drift](#micro-drift-303)). Wink + V-sign only owns the right arm and fingers, so her head
   tracking, breathing and tails keep moving.
 - Held bones take the pose exactly. Contact with the body or face is not
   checked; check new poses in the comparison grids.
@@ -377,6 +559,18 @@ little further out in Blender first, so the inward swing has room.
 reference under a changed rest, the bone mask, missing names, frame-rate-
 independent easing, reversing, release, morphs and swapping poses, on the
 synthetic arm rig.
+The same file covers the micro-drift (#303): bounded by its size times the
+weight, gentle per frame, about the rig's axis, absent on bones the pose does
+not hold, gone at weight 0, new phases per play, held back during a swing,
+and drift 0 playing exactly as before. `tests/renderer/pose-drift.test.mjs`
+checks the curves alone, including that no shift of 1–20 s repeats them, and
+`tests/test_pose_drift.py` runs the shared sidecar cases through the bridge.
+`tests/renderer/follow-through.test.mjs` covers the tiers, the lag, the
+landing time, the overshoot, smoothness through a reversal (no stop and
+no lurch while a tier waits), landing at any frame rate, and zero sizes
+matching the plain ease; held-pose.test.mjs checks that a held finger lags
+its arm and lands with it, that a deep curl's overshoot stays within the
+cap, and that a driven pose does not lag.
 `tests/renderer/hand-poses.test.mjs` checks the two hand poses: the arm
 within 15° of `elated-fist`, which fingers are straight, curled or tucked,
 the twist within 10°, and that each sidecar survives the bridge's character

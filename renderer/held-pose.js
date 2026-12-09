@@ -2,7 +2,8 @@
 // other bone layers. See docs/held-poses.md.
 import * as THREE from "three";
 import { MMDParser } from "three/addons/libs/mmdparser.module.js";
-import { PoseEase } from "./smoothing.js";
+import { FollowEase, boneTier } from "./follow-through.js";
+import { driftPhases, poseDriftAngles } from "./pose-drift.js";
 
 const MAGIC = "Vocaloid Pose Data file";
 const MORPH_BLOCK = /Morph\d+\{([^\r\n]*)\r?\n([^}]*)\}[^\r\n]*(?:\r?\n)?/g;
@@ -144,6 +145,10 @@ export function idleMayPlay({ picked, playing, name = null, startedBy = null }) 
 export const SWING_START = 0.9;
 /** Seconds she holds still after the swing before a played pose eases out (#297). */
 const SWING_SETTLE = 0.25;
+/** Seconds for the drift to fade back in once a swing ends (#303). */
+const DRIFT_HANDOVER = 1;
+/** Seconds for the drift to fade out before a swing on a pose already showing; the swing waits for it (review of #305). */
+const DRIFT_FADE_OUT = 0.25;
 const AXES = Object.freeze({ x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) });
 
 /**
@@ -168,10 +173,16 @@ export class HeldPose {
    *   morphTargetInfluences?: number[] }} mesh
    * @param {{ easeSeconds?: number, morphPanels?: Record<string, number> }} [options]
    *   morphPanels: PMX panel per morph name (1 brow, 2 eye, 3 mouth); a pose owns the panels it sets.
+   * @param {{ bone: THREE.Bone, axis: THREE.Vector3, channel: string, scale: number }[]} [options.driftRig]
+   *   The hand drift rig (hand-drift-rig.js): the bones a held pose drifts (#303). It can be set later.
+   * @param {() => number} [options.random] Draws the drift's phases, like Math.random.
    */
-  constructor(mesh, { easeSeconds = 1, morphPanels = {} } = {}) {
+  constructor(mesh, { easeSeconds = 1, morphPanels = {}, driftRig = [], random = Math.random } = {}) {
     this.mesh = mesh;
-    this.ease = new PoseEase(easeSeconds);
+    // The pose ease, with the wrist and fingers following through behind the arm (#303).
+    this.ease = new FollowEase(easeSeconds);
+    /** @type {Map<THREE.Bone, number>} Each bone's follow-through tier, cached. */
+    this.tiers = new Map();
     this.bind = new Map(mesh.skeleton.bones.map((bone) => [bone, {
       quaternion: bone.quaternion.clone(),
       position: bone.position.clone(),
@@ -199,6 +210,18 @@ export class HeldPose {
     this.swingSeconds = 0;
     /** The swing to play: null when none, else whether it has started and its time. */
     this.swing = null;
+    /** The hand drift rig's entries (#303); only the bones the pose holds drift. */
+    this.driftRig = driftRig;
+    this.random = random;
+    /** The pose's drift scale from its sidecar, 0-1 (#303). */
+    this.driftScale = 1;
+    /** Size overrides for comparison clips (pose-drift.js POSE_DRIFT). */
+    this.driftSizes = {};
+    /** This play's phases, drawn when a pose starts from rest. */
+    this.driftPhases = null;
+    this.driftClock = 0;
+    /** 0 while a swing runs, easing back to 1 once it ends (#303). */
+    this.driftGate = 1;
   }
 
   /**
@@ -208,9 +231,10 @@ export class HeldPose {
    * @param {{ motion?: { bones: { bone: string, axis: "x" | "y" | "z", degrees: number, phase: number }[],
    *   hz: number, cycles: number } | null }} [options] motion: a cleaned sidecar motion block (#297,
    *   poseMotion in speech-actions.js). A swing bone the pose doesn't hold is reported missing and skipped.
+   * @param {number} [options.drift] The sidecar's drift scale (#303): 0 holds still, 1 (default) is full drift.
    * @returns {{ bones: number, missing: string[] }}
    */
-  load(name, vpd, { motion = null } = {}) {
+  load(name, vpd, { motion = null, drift = 1 } = {}) {
     const missing = [];
     const targets = new Map();
     const skeleton = this.mesh.skeleton;
@@ -241,7 +265,7 @@ export class HeldPose {
       for (const bone of new Set([...this.entries.keys(), ...targets.keys()])) {
         from.set(bone, { quaternion: bone.quaternion.clone(), position: bone.position.clone() });
       }
-      const ease = new PoseEase(this.easeSeconds);
+      const ease = new FollowEase(this.easeSeconds, this.ease.sizes);
       ease.setTarget(1);
       this.fade = { ease, from, morphs: this.morphs, owned: this.owned };
     } else {
@@ -253,6 +277,7 @@ export class HeldPose {
     this.morphs = morphs;
     this.owned = this.#ownedIndices(morphs);
     this.#loadMotion(motion, missing);
+    this.driftScale = Number.isFinite(drift) ? Math.min(1, Math.max(0, drift)) : 1;
     return { bones: targets.size, missing };
   }
 
@@ -282,8 +307,31 @@ export class HeldPose {
    * bone back to centre in one frame (review of #300).
    */
   #armSwing() {
+    if (this.weight === 0 && !this.fade) {
+      // From rest: a fresh drift (#303), held back while a swing is to come.
+      this.driftPhases = driftPhases(this.random);
+      this.driftClock = 0;
+      this.driftGate = this.motion ? 0 : 1;
+    }
     if (this.#swingRunning) return;
     this.swing = this.motion ? { started: false, t: 0 } : null;
+  }
+
+  /** @returns {Map<THREE.Bone, THREE.Quaternion>} This frame's drift per held bone, scaled by the pose weight (#303). */
+  #driftRotations(weight) {
+    const rotations = new Map();
+    const amount = weight * this.driftScale * this.driftGate;
+    if (amount === 0 || !this.driftPhases || this.driftRig.length === 0) return rotations;
+    const angles = poseDriftAngles(this.driftClock, this.driftPhases, this.driftSizes);
+    for (const { bone, axis, channel, scale } of this.driftRig) {
+      if (!this.targets.has(bone)) continue;
+      const angle = amount * scale * (angles[channel] ?? 0);
+      if (angle === 0) continue;
+      const turn = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+      const before = rotations.get(bone);
+      rotations.set(bone, before ? before.multiply(turn) : turn);
+    }
+    return rotations;
   }
 
   /** @returns {Map<THREE.Bone, THREE.Quaternion>} This frame's swing per bone, scaled by the pose weight. */
@@ -407,6 +455,7 @@ export class HeldPose {
   update(delta, { keep = false } = {}) {
     let rest = Number.isFinite(delta) && delta > 0 ? delta : 0;
     this.#advanceSwing(rest);
+    this.#advanceDrift(rest);
     // First: the hold timing below returns early while the pose plays.
     if (this.fade) this.fade.ease.update(rest);
     if (this.holding && this.remaining !== Infinity) {
@@ -423,12 +472,20 @@ export class HeldPose {
     this.ease.update(rest);
   }
 
+  /** Run the drift's clock, and fade it out while a swing is to come or runs (#303). */
+  #advanceDrift(seconds) {
+    this.driftClock += seconds;
+    if (this.swing) this.driftGate = Math.max(0, this.driftGate - seconds / DRIFT_FADE_OUT);
+    else this.driftGate = Math.min(1, this.driftGate + seconds / DRIFT_HANDOVER);
+  }
+
   /** Start the swing once the pose is nearly eased in, then run its clock until it ends (#297). */
   #advanceSwing(seconds) {
     const swing = this.swing;
     if (!swing) return;
     if (!swing.started) {
-      if (this.holding && this.weight >= SWING_START) swing.started = true;
+      // The drift is gone first, so the two never move the hand at once (review of #305).
+      if (this.holding && this.weight >= SWING_START && this.driftGate === 0) swing.started = true;
       return;
     }
     swing.t += seconds;
@@ -445,9 +502,9 @@ export class HeldPose {
   apply() {
     const weight = this.weight;
     const fade = this.fade;
-    const mix = fade ? fade.ease.value : 1;
     const bones = new Set([...this.entries.keys(), ...this.targets.keys(), ...(fade ? fade.from.keys() : [])]);
     const swings = this.#swingRotations(weight);
+    const drifts = this.#driftRotations(weight);
     for (const bone of bones) {
       let entry = this.entries.get(bone);
       if (!entry) this.entries.set(bone, (entry = { base: null, written: null }));
@@ -463,13 +520,17 @@ export class HeldPose {
       const q = entry.base.quaternion.clone();
       const v = entry.base.position.clone();
       if (target) {
-        q.slerp(target.quaternion, weight);
-        v.lerp(target.position, weight);
+        const tierWeight = this.#tierWeight(this.ease, bone, weight, entry.base.quaternion.angleTo(target.quaternion));
+        q.slerp(target.quaternion, tierWeight);
+        v.lerp(target.position, tierWeight);
         const swing = swings.get(bone);
         if (swing) q.multiply(swing); // in the bone's own frame, on top of the pose
+        const drift = drifts.get(bone);
+        if (drift) q.multiply(drift);
       }
       const from = fade?.from.get(bone);
       if (from) {
+        const mix = this.#tierWeight(fade.ease, bone, fade.ease.value, from.quaternion.angleTo(q));
         q.copy(from.quaternion.clone().slerp(q, mix));
         v.copy(from.position.clone().lerp(v, mix));
       }
@@ -483,6 +544,25 @@ export class HeldPose {
       }
     }
     if (fade && fade.ease.value >= 1) this.fade = null;
+  }
+
+  /**
+   * A bone's share of a transition (#303): the wrist and fingers lag the arm
+   * and land with it. A driven pose follows its driver as it is.
+   * A finger's overshoot is scaled down so it goes at most `overshootCap`
+   * degrees past, however far it curls (review of #306).
+   * @param {FollowEase} ease @param {THREE.Bone} bone @param {number} weight The ease's own value.
+   * @param {number} travel Radians from where the bone eases from to where it eases to.
+   * @returns {number}
+   */
+  #tierWeight(ease, bone, weight, travel) {
+    if (this.driven !== null && ease === this.ease) return weight;
+    let tier = this.tiers.get(bone);
+    if (tier === undefined) this.tiers.set(bone, (tier = boneTier(bone.name)));
+    if (tier !== 2) return tier === 0 ? weight : ease.tier(tier);
+    const peak = ease.overshoot * travel;
+    const cap = (ease.overshootCap * Math.PI) / 180;
+    return ease.tier(2, peak > cap ? cap / peak : 1);
   }
 
   /** Put every bone the pose still holds back to its base. */

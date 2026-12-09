@@ -386,7 +386,9 @@ it, slowly and without a rhythm to tap along to.
   with the pose and stays smooth through crossfades. Replaying a pose that is
   still showing keeps its phases, so nothing jumps.
 - **Moving poses:** a pose with a `motion` block (#297) holds the drift back
-  while its swing is to come or runs, then fades it in over 1 s.
+  while its swing is to come or runs, then fades it in over 1 s. Replayed
+  while it is still showing, the drift fades out over 0.25 s and the swing
+  waits for it, so the two never move the hand at once (review of #305).
 - **Per-pose scale:** an optional sidecar `"drift"` from 0 to 1, default 1.
   0 holds the pose exactly as before. The renderer (`poseSpeechSettings`) and
   the bridge (`pose_settings`) keep it only as a number from 0 to 1, and run
@@ -428,9 +430,21 @@ Closest right-finger gap to her body, MMD units:
 | palms-up | 1.128 | 1.056 |
 | every other pose | ≥ 0.29 | ≥ 0.28 |
 
-No gap reaches 0. The three touch poses come within about 0.3–0.7 mm of the
-badge, her head or the other hand; the user watched close-ups at drift 0.5 and
-1 and kept full drift.
+That first sweep drew one set of phases and sampled every 0.5 s, which can
+step over the closest moment (the fastest wave cycles in about 2.7 s). A
+denser sweep of the touch poses, 5 draws sampled every 0.2 s (review of #305):
+
+| Pose | Still | With drift, dense | Nearest |
+|---|---|---|---|
+| hand-on-chest | 0.015 | **0.000** | badge |
+| hand-on-chest at drift 0.5 | 0.016 | 0.003 | badge |
+| hand-to-ear | 0.051 | 0.017 | head |
+| wink-clap | 0.015 | 0.001 | her other hand |
+
+At full drift the `hand-on-chest` fingers can touch the chest badge, and may
+sink into it a little at the closest moments; the vertex-to-vertex check
+cannot tell touching from a slight overlap. The user kept full drift on it
+anyway (no sidecar scale). Half drift would keep it 0.24 mm clear.
 
 ## Follow-through (#303)
 

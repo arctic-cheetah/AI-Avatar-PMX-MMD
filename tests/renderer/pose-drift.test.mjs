@@ -23,7 +23,7 @@ const sample = (phases, channel, seconds, sizes, fps = 30) => Array.from(
   { length: Math.round(seconds * fps) }, (_, i) => poseDriftAngles(i / fps, phases, sizes)[channel],
 );
 
-test("the defaults are a small, slow drift: 1–2° between 0.1 and 0.4 Hz (#303)", () => {
+test("the defaults are a small, slow drift: 3° at most, between 0.1 and 0.4 Hz (#303)", () => {
   assert.ok(POSE_DRIFT.degrees >= 0.5 && POSE_DRIFT.degrees <= 3, `degrees ${POSE_DRIFT.degrees}`);
   for (const hz of POSE_DRIFT.hz) assert.ok(hz >= 0.08 && hz <= 0.45, `hz ${hz}`);
   assert.ok(new Set(POSE_DRIFT.hz).size >= 3, "at least three different speeds");
@@ -90,10 +90,10 @@ test("the fingers of one hand mostly curl together, as a relaxed hand does (#303
 
 test("sizes can be overridden for previews, and size 0 is exactly still (#303)", () => {
   const phases = driftPhases(seeded(4));
-  const big = sample(phases, "wristLeft", 20, { degrees: 3 });
+  const big = sample(phases, "wristLeft", 20, { degrees: 6 });
   const normal = sample(phases, "wristLeft", 20, {});
   const ratio = Math.max(...big.map(Math.abs)) / Math.max(...normal.map(Math.abs));
-  assert.ok(Math.abs(ratio - 3 / POSE_DRIFT.degrees) < 1e-6, `scales with degrees (${ratio})`);
+  assert.ok(Math.abs(ratio - 6 / POSE_DRIFT.degrees) < 1e-6, `scales with degrees (${ratio})`);
   for (const value of Object.values(poseDriftAngles(5, phases, { degrees: 0 }))) assert.ok(Object.is(value, 0));
   const fast = sample(phases, "wristLeft", 20, { speed: 2 });
   assert.ok(fast.some((v, i) => Math.abs(v - normal[i]) > 0.05 * DEG), "speed changes the drift");

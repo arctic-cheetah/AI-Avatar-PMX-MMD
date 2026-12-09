@@ -6,6 +6,7 @@
 //   globalThis.__swingSweep = { poses: ['finger-wag', 'wave-hi'], steps: 24 };
 // An entry can also be a candidate to compare before it goes in a sidecar:
 //   { label: 'elbow + wrist', pose: 'wave-hi', motion: { bones: [...], hz: 2, cycles: 3 } }
+//   { label: 'half drift', pose: 'hand-on-chest', drift: 0.5 }
 // For each pose it loads the VPD and its sidecar motion into the held-pose
 // layer, holds it fully, and steps the swing clock through every moment. At
 // each step it skins the mesh on the CPU and measures the gap between the
@@ -13,14 +14,16 @@
 // (dominant skin bone). It also reports the fingertip's side-to-side travel
 // (`右人指３`, world x). The still pose is measured too, as the baseline.
 // It also sweeps the held pose's micro-drift (#303): `drift` samples over
-// `driftSeconds` of the drift clock (one random draw of phases per pose; the
-// still pose and the swing are measured without it). Drift-only sweep:
-//   globalThis.__swingSweep = { poses: ['hand-on-chest', 'palms-up'], driftSeconds: 60, drift: 240 };
+// `driftSeconds` of the drift clock, for each of `driftSeeds` random draws of
+// phases (the still pose and the swing are measured without it). Touch poses
+// want dense sampling: the fastest wave cycles in about 2.7 s (review of #305):
+//   globalThis.__swingSweep = { poses: ['hand-on-chest'], steps: 0, driftSeconds: 60, drift: 600, driftSeeds: 5 };
 // And it steps the ease-in at 60 fps (#303 follow-through: the fingers lag
 // and overshoot as they land), reporting the closest gap on the way in.
 // The page's own frame loop is paused for the pose layer while it samples.
 async () => {
-  const { poses = ['finger-wag', 'wave-hi'], steps = 24, drift = 120, driftSeconds = 60 } = globalThis.__swingSweep ?? {};
+  const { poses = ['finger-wag', 'wave-hi'], steps = 24, drift = 120, driftSeconds = 60, driftSeeds = 1 } = globalThis.__swingSweep ?? {};
+  const { driftPhases } = await import('/renderer/pose-drift.js');
   const preview = globalThis.__yidhariPreview;
   if (!preview?.mesh || !preview.heldPose) throw new Error('Open the renderer and wait for the model first.');
   const { readVpd } = await import('/renderer/held-pose.js');
@@ -88,7 +91,8 @@ async () => {
     const sidecar = await fetch(`/assets/poses/${encodeURIComponent(name)}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const { motion = null } = poseSpeechSettings(typeof entry === 'string' ? sidecar : { motion: entry.motion });
     if (typeof entry !== 'string' && entry.motion && !motion) throw new Error(`${entry.label ?? name}: invalid motion block`);
-    const { drift: driftScale = 1 } = poseSpeechSettings(sidecar);
+    // A candidate entry can try another drift scale: { pose: 'hand-on-chest', label: 'half', drift: 0.5 }.
+    const { drift: driftScale = 1 } = poseSpeechSettings(typeof entry === 'string' || entry.drift === undefined ? sidecar : { drift: entry.drift });
     held.stop();
     held.update(10); // from rest, so the hold draws new drift phases
     held.apply();
@@ -128,10 +132,13 @@ async () => {
       held.swing = null;
       held.driftSizes = {};
       held.driftGate = 1;
-      for (let i = 0; i <= drift; i += 1) {
-        held.driftClock = (i / drift) * driftSeconds;
-        held.apply();
-        drifted.push(measure());
+      for (let seed = 0; seed < driftSeeds; seed += 1) {
+        if (seed > 0) held.driftPhases = driftPhases();
+        for (let i = 0; i <= drift; i += 1) {
+          held.driftClock = (i / drift) * driftSeconds;
+          held.apply();
+          drifted.push(measure());
+        }
       }
     } finally {
       delete held.update;

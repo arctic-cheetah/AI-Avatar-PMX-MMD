@@ -881,3 +881,33 @@ test("replaying a moving pose while it drifts holds the drift back before the sw
   assert.ok(swung, "the swing ran");
   assert.ok(startedAfter <= 0.3, `the swing starts promptly: after ${startedAfter} s`);
 });
+
+test("a finger's overshoot is capped in degrees, however far it curls (review of #306)", () => {
+  // The index finger curls 100° about z: 8 % of that would be 8°.
+  const curl = VPD.replace("0.000000,0.000000,0.258819,0.965926", "0.000000,0.000000,0.766044,0.642788");
+  const { mesh, get } = rig();
+  const held = new HeldPose(mesh);
+  held.load("fist", readVpd(curl));
+  const finger = get("右人指１");
+  const base = finger.quaternion.clone();
+  const target = held.targets.get(finger).quaternion.clone();
+  const travel = base.angleTo(target);
+  let past = 0;
+  held.hold(true);
+  for (let i = 0; i < 90; i += 1) {
+    held.update(1 / FPS);
+    held.apply();
+    if (base.angleTo(finger.quaternion) > travel) past = Math.max(past, finger.quaternion.angleTo(target));
+  }
+  assert.ok(past > 1 * DEG, `it still overshoots: ${(past / DEG).toFixed(2)}°`);
+  assert.ok(past <= 5 * DEG + 1e-9, `at most 5°: ${(past / DEG).toFixed(2)}°`);
+  let beyond = 0;
+  held.hold(false);
+  for (let i = 0; i < 90; i += 1) {
+    held.update(1 / FPS);
+    held.apply();
+    if (finger.quaternion.angleTo(target) > travel) beyond = Math.max(beyond, finger.quaternion.angleTo(base));
+  }
+  assert.ok(beyond <= 5 * DEG + 1e-9, `past rest by at most 5°: ${(beyond / DEG).toFixed(2)}°`);
+  assert.ok(close(finger.quaternion, base), "back at rest");
+});

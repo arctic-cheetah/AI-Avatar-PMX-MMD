@@ -118,3 +118,37 @@ test("a new ease time reaches every tier (#303)", () => {
   run(ease, 0.05);
   assert.deepEqual([ease.tier(0), ease.tier(1), ease.tier(2)], [1, 1, 1]);
 });
+
+test("on a reversal midway, the wrist and fingers keep moving and turn without a lurch (review of #306)", () => {
+  const ease = new FollowEase(1);
+  ease.setTarget(1);
+  const frames = run(ease, 0.55);
+  const at = frames.length;
+  ease.setTarget(0);
+  frames.push(...run(ease, 1.3));
+  for (const tier of [1, 2]) {
+    const step = Math.abs(frames[at][tier] - frames[at - 1][tier]);
+    assert.ok(step > 1e-3, `tier ${tier} still moving right after the reversal: ${step}`);
+  }
+  for (let i = 2; i < frames.length; i += 1) {
+    for (let tier = 0; tier < 3; tier += 1) {
+      const before = frames[i - 1][tier] - frames[i - 2][tier];
+      const now = frames[i][tier] - frames[i - 1][tier];
+      assert.ok(Math.abs(now - before) < 0.015, `tier ${tier} changes speed by ${Math.abs(now - before).toFixed(4)} at frame ${i}`);
+    }
+  }
+});
+
+test("every tier has landed once the pose has, at any frame rate (review of #306)", () => {
+  for (const fps of [7, 24, 59.94, 144]) {
+    const ease = new FollowEase(1);
+    ease.setTarget(1);
+    for (let i = 0; i < fps * 2 && ease.segment; i += 1) ease.update(1 / fps);
+    assert.equal(ease.segment, null, `${fps} fps: the pose landed`);
+    for (const tier of [1, 2]) {
+      assert.equal(ease.tiers[tier].segment, null, `${fps} fps: tier ${tier} landed with it`);
+      assert.equal(ease.pending[tier], null, `${fps} fps: tier ${tier} not waiting`);
+      assert.equal(ease.tier(tier), 1);
+    }
+  }
+});

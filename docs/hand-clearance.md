@@ -126,5 +126,10 @@ clock, with one random draw of phases per pose and the sidecar's drift scale.
 The still gap and the swing are measured without drift. Each row adds
 `driftScale`, `driftGap` and `driftNearest`.
 
+Before that it steps the pose's ease-in a frame at a time at 60 fps, drift
+and swing off, so the follow-through's lag and finger overshoot
+([Follow-through](./held-poses.md#follow-through-303)) are measured too:
+`easeInGap` and `easeInNearest`.
+
 Results for the committed poses are in [Held poses](./held-poses.md#moving-poses-297).
 

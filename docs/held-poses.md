@@ -480,6 +480,27 @@ The user picked **Strong** as the most natural. Its worst per-frame step is
 the elbow's, which follow-through does not change: point-up already moved it
 4.09° a frame at the 1 s ease. Only "Too much" adds a faster step, at the thumb.
 
+### Clearance on the way in
+
+`tools/hand-clearance/swing.js` now also steps each pose's ease-in at 60 fps
+(`easeInGap`). Closest right-finger gap during the ease-in, MMD units, with
+follow-through off and at the picked sizes (same page, drift off):
+
+| Pose | Off | Strong | Nearest |
+|---|---|---|---|
+| hand-on-chest | 0.004 | 0.004 | badge |
+| hand-to-ear | 0.012 | 0.014 | head |
+| wink-clap | 0.011 | 0.012 | the other hand |
+| finger-to-lips | 0.156 | 0.156 | mouth |
+| two-fingers-up | 0.618 | 0.426 | thigh, mid-way |
+| elated-fist | 0.578 | 0.457 | thigh, mid-way |
+| point-up | 0.571 | 0.505 | thigh, mid-way |
+| every other pose | ≥ 0.20 | ≥ 0.20 | |
+
+The touch poses land as close as before: the overshoot happens after the
+fingers have curled toward the pose, not into the body. The bigger changes are
+the hand passing her thigh on the way up, still 34 mm or more away.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it

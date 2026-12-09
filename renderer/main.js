@@ -750,6 +750,8 @@ function setupArmDrift(object) {
     restored.add(entry.bone);
     return { ...entry, rest };
   });
+  // A held pose drifts the same bones about the same axes (#303).
+  if (heldPose) heldPose.driftRig = handBones.map(({ bone, axis, channel, scale }) => ({ bone, axis, channel, scale }));
 }
 
 /**
@@ -1959,8 +1961,9 @@ async function loadHeldPose(name) {
     const response = await fetch(`${POSES_URL}${encodeURIComponent(name)}.vpd`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = new TextDecoder("shift_jis").decode(await response.arrayBuffer());
-    const { motion = null } = await poseSettingsFor(name); // a moving pose's swing (#297)
-    const { bones, missing } = heldPose.load(name, readVpd(text), { motion });
+    // A moving pose's swing (#297), and how much the held pose drifts (#303).
+    const { motion = null, drift = 1 } = await poseSettingsFor(name);
+    const { bones, missing } = heldPose.load(name, readVpd(text), { motion, drift });
     heldPoseStatus.textContent = `${name}: ${bones} bones` + (motion ? ` · swings ${heldPose.motion?.swings.length ?? 0}` : "")
       + (missing.length ? ` · not on this model or pose: ${missing.join(", ")}` : "");
     return true;

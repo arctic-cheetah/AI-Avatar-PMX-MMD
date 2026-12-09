@@ -12,9 +12,13 @@
 // right hand's finger vertices and every vertex outside the right arm and hand
 // (dominant skin bone). It also reports the fingertip's side-to-side travel
 // (`右人指３`, world x). The still pose is measured too, as the baseline.
+// It also sweeps the held pose's micro-drift (#303): `drift` samples over
+// `driftSeconds` of the drift clock (one random draw of phases per pose; the
+// still pose and the swing are measured without it). Drift-only sweep:
+//   globalThis.__swingSweep = { poses: ['hand-on-chest', 'palms-up'], driftSeconds: 60, drift: 240 };
 // The page's own frame loop is paused for the pose layer while it samples.
 async () => {
-  const { poses = ['finger-wag', 'wave-hi'], steps = 24 } = globalThis.__swingSweep ?? {};
+  const { poses = ['finger-wag', 'wave-hi'], steps = 24, drift = 120, driftSeconds = 60 } = globalThis.__swingSweep ?? {};
   const preview = globalThis.__yidhariPreview;
   if (!preview?.mesh || !preview.heldPose) throw new Error('Open the renderer and wait for the model first.');
   const { readVpd } = await import('/renderer/held-pose.js');
@@ -82,24 +86,40 @@ async () => {
     const sidecar = await fetch(`/assets/poses/${encodeURIComponent(name)}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const { motion = null } = poseSpeechSettings(typeof entry === 'string' ? sidecar : { motion: entry.motion });
     if (typeof entry !== 'string' && entry.motion && !motion) throw new Error(`${entry.label ?? name}: invalid motion block`);
-    held.load(name, readVpd(new TextDecoder('shift_jis').decode(vpd)), { motion });
+    const { drift: driftScale = 1 } = poseSpeechSettings(sidecar);
+    held.stop();
+    held.update(10); // from rest, so the hold draws new drift phases
+    held.apply();
+    held.load(name, readVpd(new TextDecoder('shift_jis').decode(vpd)), { motion, drift: driftScale });
     held.hold(true);
     held.update(10);
     held.swing = null;
+    held.driftSizes = { degrees: 0 };
     held.apply();
     const still = measure();
     held.update = () => {}; // keep the page's frame loop off the swing clock while sampling
     const samples = [];
+    const drifted = [];
     try {
       for (let i = 0; i <= steps && held.swingSeconds > 0; i += 1) {
         held.swing = { started: true, t: (i / steps) * held.swingSeconds };
         held.apply();
         samples.push(measure());
       }
+      held.swing = null;
+      held.driftSizes = {};
+      held.driftGate = 1;
+      for (let i = 0; i <= drift; i += 1) {
+        held.driftClock = (i / drift) * driftSeconds;
+        held.apply();
+        drifted.push(measure());
+      }
     } finally {
       delete held.update;
       held.swing = null;
+      held.driftSizes = {};
     }
+    const driftWorst = drifted.reduce((a, b) => (b.gap < a.gap ? b : a), { gap: Infinity, nearest: '' });
     const worst = samples.reduce((a, b) => (b.gap < a.gap ? b : a), still);
     const xs = samples.map((s) => s.tipX);
     rows.push({
@@ -110,6 +130,9 @@ async () => {
       swingGap: Number.isFinite(worst.gap) ? +worst.gap.toFixed(3) : '> 1',
       nearest: worst.nearest,
       tipTravel: xs.length ? +(Math.max(...xs) - Math.min(...xs)).toFixed(2) : 0,
+      driftScale,
+      driftGap: Number.isFinite(driftWorst.gap) ? +driftWorst.gap.toFixed(3) : drifted.length ? '> 1' : 'n/a',
+      driftNearest: driftWorst.nearest,
     });
   }
   held.stop();

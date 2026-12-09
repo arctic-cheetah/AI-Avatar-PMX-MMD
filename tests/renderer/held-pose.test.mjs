@@ -818,3 +818,45 @@ test("without a drift rig a pose holds still as before (#303)", () => {
   pose.apply();
   assert.ok(get("右人指１").quaternion.equals(first));
 });
+
+// Follow-through on pose transitions (#303, part 2): the held pose's wrist and
+// fingers lag its arm as it eases in and out, and land with it.
+test("a held pose's finger lags its arm and lands with it (#303)", () => {
+  const { mesh, get } = rig();
+  const held = new HeldPose(mesh);
+  held.load("p", readVpd(VPD));
+  const arm = get("右腕");
+  const finger = get("右人指１");
+  const armBase = arm.quaternion.clone();
+  const fingerBase = finger.quaternion.clone();
+  const armTarget = held.targets.get(arm).quaternion;
+  const fingerTarget = held.targets.get(finger).quaternion;
+  held.hold(true);
+  let lagged = false;
+  for (let i = 0; i < 90; i += 1) {
+    held.update(1 / FPS);
+    held.apply();
+    const armShare = armBase.angleTo(arm.quaternion) / armBase.angleTo(armTarget);
+    const fingerShare = fingerBase.angleTo(finger.quaternion) / fingerBase.angleTo(fingerTarget);
+    if (armShare > 0.3 && armShare < 0.7) {
+      assert.ok(fingerShare < armShare - 0.05, `finger behind the arm (frame ${i})`);
+      lagged = true;
+    }
+    assert.ok(fingerBase.angleTo(finger.quaternion) - fingerBase.angleTo(fingerTarget) <= 0.1 * fingerBase.angleTo(fingerTarget) + 1e-9,
+      `a little past the pose at most (frame ${i})`);
+  }
+  assert.ok(lagged);
+  assert.ok(close(arm.quaternion, armTarget) && close(finger.quaternion, fingerTarget), "both land on the pose");
+});
+
+test("a driven pose's fingers follow the driver without lag (#303)", () => {
+  const { mesh, get } = rig();
+  const pose = new HeldPose(mesh);
+  pose.load("yawn", readVpd(VPD));
+  const finger = get("右人指１");
+  const base = finger.quaternion.clone();
+  const target = pose.targets.get(finger).quaternion.clone();
+  pose.drive(0.5);
+  pose.apply();
+  assert.ok(Math.abs(base.angleTo(finger.quaternion) - base.angleTo(target) / 2) < 1e-6, "half weight is halfway");
+});

@@ -432,6 +432,54 @@ No gap reaches 0. The three touch poses come within about 0.3–0.7 mm of the
 badge, her head or the other hand; the user watched close-ups at drift 0.5 and
 1 and kept full drift.
 
+## Follow-through (#303)
+
+As a held pose eases in or out, the joints further out lag behind, so the
+hand no longer moves as one rigid piece with the arm
+(`renderer/follow-through.js`).
+
+- **Tiers** (`boneTier`): the arms, elbows and everything else lead (tier 0),
+  the forearm twist and wrist follow (1, `手捩`, `手首`), and the fingers come
+  last (2).
+- **Timing:** each outer tier waits a share of the transition (wrist 18 %,
+  fingers 32 %), then eases over the rest of it, so it moves a little faster
+  and **lands exactly when the pose does**. A transition is never longer than
+  the Pose ease setting. `PoseEase.setTarget(target, seconds)` plans a tier's
+  ease to land in the time left.
+- **Overshoot:** in the last 30 % of their own ease the fingers go past the
+  pose by up to 8 % of their travel (a sin² bump), then settle exactly on it;
+  easing out, they go a little past rest the same way. The wrist does not
+  overshoot.
+- **Reversals:** if the pose turns back midway, each outer tier carries on
+  toward the old target for its wait before it turns, as loose joints do.
+  A cut-off overshoot fades over 0.2 s, so nothing jumps.
+- **Scope:** every Blender pose and crossfades between them, so idle poses,
+  speech poses and the pose side of the thinking handover (#287) all follow
+  through. A driven pose (the yawn hand, #270) follows its driver as it is.
+  The thinking arm itself is solved by its own rig and does not follow
+  through yet.
+
+`FollowEase` is the shared pose ease plus one lagging ease per outer tier;
+its main value, timing and the hold logic are unchanged.
+
+### Picking the sizes
+
+The user compared six candidates on `point-up` (1 s ease in, 1 s hold, 1 s
+ease out, drift off), at real and half speed, measured live:
+
+| Candidate | Wrist / finger delay | Overshoot | Finger overshoot | Elbow · wrist · finger halfway | Worst step |
+|---|---|---|---|---|---|
+| None | 0 / 0 | 0 | 0° | 0.50 · 0.50 · 0.52 s | 4.09° (elbow) |
+| Subtle | 8 % / 16 % | 3 % | 1.1° | 0.50 · 0.55 · 0.58 s | 4.09° (elbow) |
+| Medium | 12 % / 24 % | 5 % | 2.4° | 0.50 · 0.57 · 0.63 s | 4.09° (elbow) |
+| **Strong** | **18 % / 32 %** | **8 %** | **4.6°** | **0.50 · 0.60 · 0.67 s** | **4.09° (elbow)** |
+| Strong, no overshoot | 18 % / 32 % | 0 | 0° | 0.50 · 0.60 · 0.67 s | 4.09° (elbow) |
+| Too much | 25 % / 45 % | 12 % | 7.5° | 0.50 · 0.63 · 0.73 s | 5.17° (thumb) |
+
+The user picked **Strong** as the most natural. Its worst per-frame step is
+the elbow's, which follow-through does not change: point-up already moved it
+4.09° a frame at the 1 s ease. Only "Too much" adds a faster step, at the thumb.
+
 ## Limits
 
 - Bones a held pose owns no longer follow gaze, sway or idle motion while it
@@ -453,6 +501,10 @@ not hold, gone at weight 0, new phases per play, held back during a swing,
 and drift 0 playing exactly as before. `tests/renderer/pose-drift.test.mjs`
 checks the curves alone, including that no shift of 1–20 s repeats them, and
 `tests/test_pose_drift.py` runs the shared sidecar cases through the bridge.
+`tests/renderer/follow-through.test.mjs` covers the tiers, the lag, the
+landing time, the overshoot, smoothness through a reversal and zero sizes
+matching the plain ease; held-pose.test.mjs checks that a held finger lags
+its arm and lands with it, and that a driven pose does not lag.
 `tests/renderer/hand-poses.test.mjs` checks the two hand poses: the arm
 within 15° of `elated-fist`, which fingers are straight, curled or tucked,
 the twist within 10°, and that each sidecar survives the bridge's character

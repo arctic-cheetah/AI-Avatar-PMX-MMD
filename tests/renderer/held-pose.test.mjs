@@ -818,3 +818,24 @@ test("without a drift rig a pose holds still as before (#303)", () => {
   pose.apply();
   assert.ok(get("右人指１").quaternion.equals(first));
 });
+
+test("replaying a moving pose while it drifts holds the drift back before the swing starts (review of #305)", () => {
+  const motion = { bones: [{ bone: "右腕", axis: "z", degrees: 12, phase: 0 }], hz: 2.5, cycles: 3 };
+  const run = drifting({ motion });
+  run.both((held) => held.hold(true));
+  for (let i = 0; i < 6 * FPS; i += 1) run.frame(); // the swing ends and the drift comes back
+  assert.equal(run.drifted.driftGate, 1, "drifting before the replay");
+  run.both((held) => held.play(5)); // a second [@pose:…] while it is still showing
+  let swung = false;
+  let startedAfter = 0;
+  for (let i = 0; i < 2 * FPS; i += 1) {
+    run.frame();
+    if (run.drifted.swing?.started) {
+      if (!swung) startedAfter = (i + 1) / FPS;
+      swung = true;
+      assert.ok(angleOf(run.delta("右人指１")) < 1e-6, `no drift during the swing (frame ${i})`);
+    }
+  }
+  assert.ok(swung, "the swing ran");
+  assert.ok(startedAfter <= 0.3, `the swing starts promptly: after ${startedAfter} s`);
+});

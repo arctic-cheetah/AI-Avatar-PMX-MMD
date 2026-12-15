@@ -3,7 +3,27 @@
 - **Repository:** `/Users/saltycaramel/Documents/Project/AI-Avatar-PMX-MMD`
 - **Commit:** `1d4f492` (`master`, pulled from `966d810..1d4f492`, including PR #308 two-arm poses and PR #309 tongue morphs)
 - **Date:** `2026-12-16`
+- **Drift Re-Check:** `2026-12-16` against `ci/github-actions` (`abea6b6`) via `egm-codebase-details`
 - **Personas Run:** `egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-structural`
+
+---
+
+## Drift Re-Check (`2026-12-16` vs `ci/github-actions` `abea6b6`)
+
+A follow-up `egm-codebase-details` pass inspected `ci/github-actions` (`abea6b6`) after adding GitHub Actions CI, Ruff lint, and explicit `actions/cache@v6` pip caching (`#316`):
+
+### Verified Accurate on `ci/github-actions` (`abea6b6`)
+- **CI, lint, test & caching docs** (`.github/workflows/ci.yml:20-154`, `pyproject.toml:1-6`, `requirements-dev.txt`, `requirements.txt`, `package.json`, `README.md:395-406`): `python-lint` (`ruff check`, `E9`/`F`), `python-tests` (Python `3.11`/`3.12`, `ffmpeg`, stub `../Applio`, `unittest`), `renderer-tests` (Node `22`, `npm ci --ignore-scripts`, `three@0.170.0`), `repo-hygiene` (JSON parse, `assets/private` guard, conflict markers), `actions/cache@v6` keys, and documented optional skips (`YIDHARI_BLENDER`, `onnx`/`kokoro-v1.0-pertoken.onnx`, `torch`/`numpy`, `/usr/share/dict/words`) all match the implementation.
+- **`docs/extra-morphs.md`**: Verified aligned with `renderer/extra-morphs.js`, `renderer/main.js:87, 2740-2754`, `tools/morph-export/`, `assets/morphs/tongue.json`, and tests (aside from the `L140` wording nit noted in §2.9).
+
+### Newly Discovered / Exposed Drift on `ci/github-actions` (`abea6b6`)
+- **[High / Blocker] Python `3.10+` claim vs `3.11+` code & CI:** `README.md:142` and `docs/running-the-bridge.md:4` still advertise `Python 3.10+`, whereas `controller/tools.py:249` calls `asyncio.timeout(10)` (Python `3.11+`), `controller/setup_kokoro.py:26, 77-78` uses `hashlib.file_digest` and enforces `3.11 <= version < 3.14` (matching `controller/setup_stt.py:19-20`), `pyproject.toml:2` targets `py311`, `.github/workflows/ci.yml:53-55` tests `3.11`/`3.12`, and `README.md:396` states `(Python 3.11+, ffmpeg)`.
+- **[Medium / Major] `README.md` Directory trees omit CI/lint files:** `README.md:33-55` (`## 🗂️ Directory structure`) and `L408-425` (`## 📁 Layout`) omit `.github/` (`.github/workflows/ci.yml`), `pyproject.toml`, `requirements-dev.txt`, `jsconfig.json`, and `assets/poses/`.
+- **[Medium / Major] `docs/running-the-bridge.md:230` contradicts `npm ci --ignore-scripts`:** Line `221` runs `npm ci --ignore-scripts`, yet line `230` still claims `tests/renderer/` needs `"no packages needed"` even though `tests/renderer/extra-morphs.test.mjs:8` and `tests/renderer/pose-handover.test.mjs:9` import `three` (`0.170.0`) from `package.json`.
+- **[Low / Nit] Minor CI trigger & test-command omissions:** `README.md:402` omits `ci/**` branch pushes and `workflow_dispatch` triggers in `.github/workflows/ci.yml:4-11`, and `docs/testing-kokoro.md:763` lists `node --test tests/renderer/` without `npm ci --ignore-scripts` or `ruff check`.
+
+### Baseline `1d4f492` Drift Status
+All baseline `docs/` drift items in §2.1–§2.12 (`docs/architecture-v2.md`, `docs/idle-behaviours.md`, `docs/running-the-bridge.md`, `docs/speech-actions.md`, `docs/pmx-morph-catalog.md`, `docs/shared-expression-catalog.md`, `docs/testing-kokoro.md`, `docs/goo-shaders-on-pmx.md`, and `README.md` UI/CLI omissions) remain unresolved on `abea6b6` and await remediation (tracked in the `EGM` findings below).
 
 ---
 

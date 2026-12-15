@@ -760,5 +760,7 @@ Validation commands:
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-node --test tests/renderer/
+uvx ruff check
+npm ci --ignore-scripts
+node --test tests/renderer/*.test.mjs
 ```

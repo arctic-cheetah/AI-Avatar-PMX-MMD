@@ -32,6 +32,7 @@ A local virtual avatar for **Yidhari**: a PMX model in the browser that talks wi
 
 ```text
 AI-Avatar-PMX-MMD/
+├── .github/                    # ⚙️ GitHub Actions CI workflows
 ├── controller/                 # 🐍 Python bridge, MCP/agent interface and speech pipeline
 │   ├── bridge.py               # 💬 Chat/agent orchestration and renderer WebSocket bridge
 │   └── mcp_server.py           # 🔌 Avatar tools exposed to coding agents
@@ -48,10 +49,13 @@ AI-Avatar-PMX-MMD/
 ├── models/                     # 🧠 Local speech/model files (gitignored)
 ├── assets/goo/                 # 🎨 Baked Goo shader textures and inputs (docs/goo-bake.md)
 ├── assets/morphs/              # 😋 Extra vertex morphs added at load time (docs/extra-morphs.md)
+├── assets/poses/               # 🧍 Authored VPD poses and speech-action settings
 ├── assets/private/             # 🔒 Private clips, comparison grids and other local artifacts
 ├── yidhari-mmd/                # 👩 Private PMX model pack (gitignored)
-├── requirements*.txt           # 📦 Python dependencies for the optional runtime components
-└── package.json                # 📦 JavaScript editor dependencies
+├── pyproject.toml              # 🧹 Ruff lint configuration
+├── requirements*.txt           # 📦 Python dependencies (runtime, dev lint, Kokoro, STT)
+├── jsconfig.json               # 🧭 JavaScript editor module resolution
+└── package.json                # 📦 JavaScript editor and test dependencies
 ```
 
 The avatar runtime lives in `controller/` and `renderer/`; prototypes have their
@@ -139,7 +143,7 @@ sequenceDiagram
 
 | Needed for         | What                                                                                                                   | Notes                                                                                                                                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Everything         | Python 3.10+                                                                                                           | Bridge and renderer server                                                                                                                                                                          |
+| Everything         | Python 3.11+                                                                                                           | Bridge and renderer server                                                                                                                                                                          |
 | Everything         | Chrome or another modern browser                                                                                       | Loads Three.js from a CDN                                                                                                                                                                           |
 | Everything         | `yidhari-mmd/伊德海莉.pmx`                                                                                           | Local model pack, gitignored; its readme forbids redistribution                                                                                                                                     |
 | Chat               | `llama-server` (llama.cpp) on `127.0.0.1:8080`                                                                     | Any OpenAI-compatible server should work                                                                                                                                                            |
@@ -399,7 +403,7 @@ npm ci --ignore-scripts                              # declared Three.js depende
 node --test tests/renderer/*.test.mjs                # renderer state, gaze, sway and thinking rig
 ```
 
-[GitHub Actions CI](.github/workflows/ci.yml) runs Ruff lint, Python unit tests (Python 3.11 and 3.12 with `ffmpeg` and a stub `../Applio` directory), Node renderer tests, and repo hygiene checks on every push and pull request to `master`—no private model pack or GPU is required. Pip downloads in CI are cached by runner OS, Python version, and the `hashFiles` digest of `requirements.txt` / `requirements-dev.txt` (so any dependency file change produces a new cache key). When optional runtimes or private assets are absent, Python tests automatically skip the Blender pose checks (`YIDHARI_BLENDER`), `onnx` / `kokoro-v1.0-pertoken.onnx` checks, `torch`/`numpy` native Kokoro checks, and `/usr/share/dict/words` spelling checks.
+[GitHub Actions CI](.github/workflows/ci.yml) runs Ruff lint, Python unit tests (Python 3.11 and 3.12 with `ffmpeg` and a stub `../Applio` directory), Node renderer tests, and repo hygiene checks on pushes to `master` or `ci/**`, pull requests to `master`, and manual `workflow_dispatch` runs—no private model pack or GPU is required. Pip downloads in CI are cached by runner OS, Python version, and the `hashFiles` digest of `requirements.txt` / `requirements-dev.txt` (so any dependency file change produces a new cache key). When optional runtimes or private assets are absent, Python tests automatically skip the Blender pose checks (`YIDHARI_BLENDER`), `onnx` / `kokoro-v1.0-pertoken.onnx` checks, `torch`/`numpy` native Kokoro checks, and `/usr/share/dict/words` spelling checks.
 
 Renderer tests use Node's built-in test runner; the thinking-rig tests also use
 the matching Three.js package declared in `package.json`. They build a synthetic
@@ -410,9 +414,13 @@ skeleton and do not require the private model pack.
 ```text
 avatar-yidhari/
   README.md
+  pyproject.toml
   requirements.txt
+  requirements-dev.txt
   requirements-kokoro.txt
+  requirements-kokoro-rocm.txt
   requirements-stt.txt
+  .github/workflows/ci.yml
   controller/          # 🐍 LLM bridge, speech pipeline, Kokoro/Applio/Whisper workers, trimming, alignment
   renderer/            # 🖥️ browser PMX viewer, chat, voice input, expressions, speech player
   tests/               # 🧪 Python tests, plus tests/renderer/ for Node

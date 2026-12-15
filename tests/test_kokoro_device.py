@@ -1,6 +1,5 @@
 """Bridge/worker contract for optional native Kokoro (#62)."""
 
-import asyncio
 import json
 from pathlib import Path
 import subprocess

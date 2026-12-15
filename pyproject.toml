@@ -1,0 +1,6 @@
+[tool.ruff]
+target-version = "py311"
+include = ["controller/**/*.py", "tests/**/*.py", "renderer/serve.py"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

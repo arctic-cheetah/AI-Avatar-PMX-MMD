@@ -1,7 +1,7 @@
 # Running the text-expression bridge
 
 The recovered Python scaffold has been replaced with the streaming bridge.
-The project-local `.venv` and dependencies have been recreated. Python 3.10+ is
+The project-local `.venv` and dependencies have been recreated. Python 3.11+ is
 required. For a fresh environment:
 
 ```bash
@@ -227,7 +227,7 @@ clamping, prompt generation, real local WebSocket transport and Origin rejection
 repeat runs, simulated SSE, truncated streams, and upstream-error handling.
 Speech tests cover sentence splitting, the worker protocol, trimming, Edge/RVC
 pipelining and ordered sending; `tests/renderer/` checks when the face relaxes
-after speech (Node's built-in test runner, no packages needed).
+after speech (Node's built-in test runner, using Three.js from `package.json`).
 Live verification after repair passed against qwen3.8-27b on 127.0.0.1:8080:
 the real model streamed through the parser and WebSocket, producing soft-smile
 0.6, thinking 0.5, neutral, and tag-free greeting text. This verifies backend

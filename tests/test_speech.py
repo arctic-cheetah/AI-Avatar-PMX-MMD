@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from controller.bridge import ORIGIN, TagParser, handle_connection, load_catalog
-from controller.speech import ApplioSettings, ApplioWorker, Segment, Segmenter, clean_for_tts
+from controller.speech import ApplioSettings, ApplioWorker, Segmenter, clean_for_tts
 
 
 def segments(chunks):

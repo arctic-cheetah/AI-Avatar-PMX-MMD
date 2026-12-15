@@ -1,7 +1,6 @@
 """Mood-driven prosody (#29 tier 2): mood map, clamps and per-sentence protocol fields."""
 import asyncio
 import json
-import math
 import sys
 import tempfile
 import unittest

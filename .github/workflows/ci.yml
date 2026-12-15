@@ -30,8 +30,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache Python lint dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('requirements-dev.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.12-
+
       - name: Install Ruff
-        run: python -m pip install --upgrade pip && pip install ruff
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
 
       - name: Run Ruff lint check
         run: ruff check --output-format=github
@@ -53,8 +61,14 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: requirements.txt
+
+      - name: Cache Python test dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ matrix.python-version }}-
 
       - name: Install system audio tools
         run: |

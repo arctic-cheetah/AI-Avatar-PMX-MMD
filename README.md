@@ -393,10 +393,13 @@ DuckDuckGo remains available via `--search-provider duckduckgo`.
 Brave is optional via `--search-provider brave` and `BRAVE_SEARCH_API_KEY`.
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # bridge, speech pipeline, trimming, alignment
-npm ci --ignore-scripts                          # declared Three.js dependency for rig tests
-node --test tests/renderer/*.test.mjs             # renderer state, gaze, sway and thinking rig
+.venv/bin/python -m unittest discover -s tests -v   # bridge, speech pipeline, trimming, alignment (Python 3.11+, ffmpeg)
+uvx ruff check                                       # Python lint (E9, F rules configured in pyproject.toml)
+npm ci --ignore-scripts                              # declared Three.js dependency for rig tests
+node --test tests/renderer/*.test.mjs                # renderer state, gaze, sway and thinking rig
 ```
+
+[GitHub Actions CI](.github/workflows/ci.yml) runs Ruff lint, Python unit tests (Python 3.11 and 3.12 with `ffmpeg` and a stub `../Applio` directory), Node renderer tests, and repo hygiene checks on every push and pull request to `master`—no private model pack or GPU is required. When optional runtimes or private assets are absent, Python tests automatically skip the Blender pose checks (`YIDHARI_BLENDER`), `onnx` / `kokoro-v1.0-pertoken.onnx` checks, `torch`/`numpy` native Kokoro checks, and `/usr/share/dict/words` spelling checks.
 
 Renderer tests use Node's built-in test runner; the thinking-rig tests also use
 the matching Three.js package declared in `package.json`. They build a synthetic

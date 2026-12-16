@@ -679,6 +679,30 @@ was just right. Clips: `assets/private/speech/comparison/`. Other `æɹ` words
 ("carry", "marry", "garrison", "parish") have the same short r and are left
 for listening.
 
+### Heteronyms (#313)
+
+Some words are spelled the same but said two ways, so one fixed entry cannot
+fix them. `HETERONYMS`, next to `PRONUNCIATIONS`, maps such a word to its
+readings and a small rule that picks one from the neighbouring words in the
+same clause. espeak-ng guesses too: it says the verb "live" right after a
+pronoun ("I live in Sydney") but as `laɪv` after a plain noun, as an
+imperative and in set phrases.
+
+| Word | Reading | Picked when |
+| --- | --- | --- |
+| live / lives | `lɪv(z)` (verb) | after a pronoun or a noun subject when a word such as *longer*, *there*, *on*, *in* follows; after *to*, helper verbs (*can*, *will*, *do*, *don't* …), *who*, *that*, *where*, *only*; *Live* opening a sentence before *your*, *a*, *and*, *it*, *the*, *with*; the set phrases *long live* and *live and let live* |
+| live / lives | `laɪv(z)` (adjective) | after *go*/*going*/*went*, *is*/*are*/*be*/*'m*/*'re*/*'s*, *a*/*an*/*the*; at the end of a clause that has *is*/*are* earlier ("Are you live?") |
+
+When no rule applies (for example "Cats live.", "Live music", "Nine lives") the
+worker keeps espeak's guess, so what was right stays right. "Lives" opening a
+sentence is the plural noun and is never treated as an imperative. Only
+espeak's own `lɪv`/`laɪv` spellings are swapped, keeping its stress mark and the
+punctuation around the word, and only when the phoneme words line up with the
+text (espeak sometimes runs words together, such as "in the" → `ɪnðə`). The
+vowels are the same in American and British English, so the rule applies to
+both. Further heteronyms (*read*, *lead*, *wind*, *tear*) are new table entries
+with their own rule.
+
 ## 3. Test on the avatar
 
 Run these commands in separate terminals:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
@@ -11,6 +12,7 @@ import re
 import sys
 import threading
 import time
+from typing import Callable
 
 from controller.applio_worker import protocol_stream, read_stdin
 
@@ -45,6 +47,92 @@ PRONUNCIATIONS = {
     'comparisons': 'kəmpˈɛɹːɪsənz',
 }
 SPAN_PUNCTUATION = frozenset(',.!?…;:—"\'()')
+CLAUSE_ENDS = ',.!?…;:—–"“”()'  # a word ending in one of these ends its clause
+
+
+@dataclass(frozen=True)
+class Heteronym:
+    """A word said two ways (#313): its readings by sense, and a rule naming the sense from its clause.
+
+    A reading without a stress mark takes espeak's mark at the same place; one with a mark keeps its own.
+    The rule returns a sense, or None when unsure, which keeps espeak's guess.
+    """
+    readings: dict[str, str]
+    sense: Callable[[list[str], int], str | None]
+
+
+# "live": verb lɪv (to inhabit) or adjective laɪv (happening now). espeak gets the verb right after a
+# pronoun, but says laɪv after a noun, as an imperative and in set phrases (#313, docs/testing-kokoro.md §2i).
+LIVE_ADJECTIVE_AFTER = frozenset({
+    'go', 'goes', 'going', 'went', 'gone', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am',
+    "isn't", "aren't", "wasn't", "weren't", 'a', 'an', 'the'})
+LIVE_ADJECTIVE_CONTRACTIONS = ("'m", "'re", "'s")
+LIVE_QUESTION_START = frozenset({'is', 'are', 'was', 'were', 'am', "isn't", "aren't", "wasn't", "weren't"})
+LIVE_HELPERS = frozenset({
+    'to', 'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must', 'do', 'does', 'did',
+    "don't", "doesn't", "didn't", "won't", "can't", 'cannot', "wouldn't", "couldn't", "shouldn't",
+    'still', 'also', 'never', 'always', 'often', 'usually', 'just'})
+LIVE_HELPER_CONTRACTIONS = ("'ll", "'d")
+LIVE_RELATIVES = frozenset({'who', 'that', 'which', 'where', 'only'})
+LIVE_SUBJECTS = {'live': frozenset({'i', 'you', 'we', 'they'}), 'lives': frozenset({'he', 'she', 'it'})}
+LIVE_FOLLOWERS = frozenset({  # words that follow the verb, not the adjective ("live longer", "lives on")
+    'longer', 'there', 'here', 'on', 'in', 'at', 'with', 'near', 'alone', 'together', 'forever',
+    'abroad', 'without', 'by', 'off', 'under', 'inside', 'outside', 'nearby', 'too', 'happily', 'well',
+    'like', 'for', 'among', 'apart', 'once', 'nearer', 'next'})
+LIVE_IMPERATIVE_BEFORE = frozenset({
+    'your', 'a', 'an', 'and', 'it', 'the', 'with', 'like', 'well', 'for', 'each', 'every', 'life', 'long'})
+LIVE_NOT_SUBJECTS = frozenset({  # words before "live" that are not a noun subject
+    'my', 'your', 'our', 'their', 'his', 'her', 'its', 'this', 'these', 'those', 'many', 'few', 'some',
+    'all', 'no', 'every', 'very', 'so', 'more', 'most', 'of', 'from', 'in', 'on', 'at', 'for', 'with',
+    'and', 'or', 'but', 'not', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+    'ten'})
+
+
+def _clause(words: list[str], index: int) -> tuple[list[str], list[str]]:
+    """The lower-case words (without punctuation) before and after words[index] in its clause."""
+    start = index
+    while start > 0 and not words[start - 1].rstrip("'’").endswith(tuple(CLAUSE_ENDS)):
+        start -= 1
+    end = index
+    while end < len(words) and not words[end].endswith(tuple(CLAUSE_ENDS)):
+        end += 1
+    def core(word):
+        return word.strip(WORD_EDGES).replace('’', "'").lower()
+    return [core(w) for w in words[start:index]], [core(w) for w in words[index + 1:end + 1]]
+
+
+def _live_sense(words: list[str], index: int) -> str | None:
+    word = words[index].strip(WORD_EDGES).lower()
+    before, after = _clause(words, index)
+    prev = before[-1] if before else None
+    next_ = after[0] if after else None
+    window = before[-3:] + [word] + after[:3]
+    if prev == 'long' or 'live and let live' in ' '.join(window):
+        return 'verb'
+    if prev is not None and (prev in LIVE_ADJECTIVE_AFTER or prev.endswith(LIVE_ADJECTIVE_CONTRACTIONS)):
+        return 'adjective'
+    if prev is not None and (prev in LIVE_HELPERS or prev.endswith(LIVE_HELPER_CONTRACTIONS)):
+        return 'verb'
+    if before and before[0] in LIVE_QUESTION_START:  # "Are you live?", "Is the bridge live?"
+        return 'adjective'
+    followed = next_ is None or next_ in LIVE_FOLLOWERS
+    if prev in LIVE_RELATIVES and followed:
+        return 'verb'
+    if prev in LIVE_SUBJECTS[word]:
+        return 'verb'
+    if (prev is not None and next_ in LIVE_FOLLOWERS and prev.isalpha() and prev not in LIVE_NOT_SUBJECTS
+            and not prev.endswith(('ed', 'ing'))):
+        return 'verb'  # a noun subject: "Cats live longer", "The avatar lives on my desktop"
+    if prev is None and word == 'live' and next_ in LIVE_IMPERATIVE_BEFORE:
+        return 'verb'  # "Live your best life"; a sentence-opening "Lives" is the plural noun
+    return None
+
+
+# Words said two ways, picked by their neighbours (#313). English voices only; both accents share these.
+HETERONYMS = {
+    'live': Heteronym({'verb': 'lɪv', 'adjective': 'laɪv'}, _live_sense),
+    'lives': Heteronym({'verb': 'lɪvz', 'adjective': 'laɪvz'}, _live_sense),
+}
 MAX_EMPHASIS = 3          # emphasised words per sentence
 MAX_EMPHASIS_PAUSE = 0.3  # seconds
 SPLICE_FADE = 0.005       # seconds faded out and in around a spliced pause
@@ -158,13 +246,30 @@ def _table_phonemes(word: str, lang: str) -> str | None:
     return PRONUNCIATIONS.get(word.strip(WORD_EDGES).lower()) if lang == 'en-us' else None
 
 
+def _heteronym(word: str, lang: str) -> Heteronym | None:
+    return HETERONYMS.get(word.strip(WORD_EDGES).lower()) if lang.startswith('en') else None
+
+
+def _heteronym_phonemes(heteronym: Heteronym, sense: str | None, core: str) -> str | None:
+    """The reading for sense in place of espeak's core, keeping espeak's stress mark; None keeps espeak's."""
+    plain = ''.join(char for char in core if char not in STRESS_MARKS)
+    if sense is None or plain not in heteronym.readings.values():
+        return None
+    reading = heteronym.readings[sense]
+    marks = [(i, char) for i, char in enumerate(core) if char in STRESS_MARKS]
+    if any(char in STRESS_MARKS for char in reading) or len(marks) != 1 or marks[0][0] > len(reading):
+        return reading
+    at, mark = marks[0]
+    return reading[:at] + mark + reading[at:]
+
+
 def needs_respelling(text: str, lang: str = 'en-us') -> bool:
     return any(AWW_WORD.fullmatch(word.strip(WORD_EDGES)) or hum_phonemes(word) or _table_phonemes(word, lang)
-               for word in text.split())
+               or _heteronym(word, lang) for word in text.split())
 
 
 def respell_phonemes(text: str, phonemes: str, lang: str = 'en-us') -> str:
-    """Fix espeak's aww, hums and PRONUNCIATIONS words (American only); other words are untouched.
+    """Fix espeak's aww, hums, PRONUNCIATIONS words (American only) and HETERONYMS; other words are untouched.
 
     "aw-wuh" for aww/awww becomes one long ɔːɔː, and a hum (hm, hmm, mm, mmm) is
     said like espeak's own "Hmm" (hm → həm) or as m sounds (mm, mmm), keeping the punctuation around it.
@@ -176,14 +281,18 @@ def respell_phonemes(text: str, phonemes: str, lang: str = 'en-us') -> str:
     words = [word for word in text.split() if _is_word(word)]
     tokens = phonemes.split(' ')
     spoken = (i for i, token in enumerate(tokens) if _is_word(token))
-    for word, index in zip(words, spoken):
+    for position, (word, index) in enumerate(zip(words, spoken)):
         core = word.strip(WORD_EDGES)
+        token = tokens[index]
+        lead = len(token) - len(token.lstrip(WORD_EDGES))
+        tail = len(token.rstrip(WORD_EDGES))
         if AWW_WORD.fullmatch(core):
-            tokens[index] = AWW_PHONEMES.sub('ɔːɔː', tokens[index])
+            tokens[index] = AWW_PHONEMES.sub('ɔːɔː', token)
+        elif (heteronym := _heteronym(word, lang)) is not None:
+            sense = heteronym.sense(words, position)
+            if (reading := _heteronym_phonemes(heteronym, sense, token[lead:tail])) is not None:
+                tokens[index] = token[:lead] + reading + token[tail:]
         elif (hum := hum_phonemes(word) or _table_phonemes(word, lang)) is not None:
-            token = tokens[index]
-            lead = len(token) - len(token.lstrip(WORD_EDGES))
-            tail = len(token.rstrip(WORD_EDGES))
             tokens[index] = token[:lead] + hum + token[tail:]
     return ' '.join(tokens)
 

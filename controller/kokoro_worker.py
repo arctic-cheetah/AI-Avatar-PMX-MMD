@@ -38,6 +38,7 @@ AWW_PHONEMES = re.compile('ɔːʊ?wə')
 UMM_PHONEMES = 'ˈʌm'
 HMM_WORD = re.compile(r'hm{1,3}', re.IGNORECASE)
 MM_WORD = re.compile(r'm{2,3}', re.IGNORECASE)
+SWEET_HONEY = re.compile(r"(?<![\w-])sweet,\s+honey(?![\w'’-])", re.IGNORECASE)
 WORD_EDGES = '.,!?…;:"\'()[]—–-*“”‘’'
 # Whole words espeak (en-us) gets wrong → phonemes chosen by listening (#188, docs/testing-kokoro.md §2i).
 PRONUNCIATIONS = {
@@ -160,6 +161,8 @@ def _table_phonemes(word: str, lang: str) -> str | None:
 
 
 def needs_respelling(text: str, lang: str = 'en-us') -> bool:
+    if lang == 'en-us' and SWEET_HONEY.search(text):
+        return True
     return any(AWW_WORD.fullmatch(word.strip(WORD_EDGES)) or hum_phonemes(word) or _table_phonemes(word, lang)
                for word in text.split())
 
@@ -174,6 +177,10 @@ def respell_phonemes(text: str, phonemes: str, lang: str = 'en-us') -> str:
     """
     if not aligned(text, phonemes):
         return phonemes
+    # The comma pause can land before the /t/ release, making "honey" sound
+    # like "tunny". Give Kokoro a stronger boundary without changing the words.
+    if lang == 'en-us' and SWEET_HONEY.search(text):
+        phonemes = re.sub(r'\bswˈiːt,(?= hˈʌni\b)', 'swˈiːt:', phonemes)
     words = [word for word in text.split() if _is_word(word)]
     tokens = phonemes.split(' ')
     spoken = (i for i, token in enumerate(tokens) if _is_word(token))

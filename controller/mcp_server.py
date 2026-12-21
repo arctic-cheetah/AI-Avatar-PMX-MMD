@@ -45,7 +45,7 @@ INSTRUCTIONS = (
     "Keep the full written report intact; put spoken expressions in spoken_text. "
     "Gestures: where they fit the words, add inline action tags to a spoken "
     "reply, each right before the words it goes with, such as [@tilt-left] "
-    f"(at most {MAX_ACTIONS} per reply, one per sentence). "
+    f"(at most {MAX_ACTIONS} per reply). "
     "Gestures she can make while speaking: {gestures}. A Blender pose is "
     "[@pose:<name>]. play_action plays one gesture without speech; its "
     "description lists every action and pose."

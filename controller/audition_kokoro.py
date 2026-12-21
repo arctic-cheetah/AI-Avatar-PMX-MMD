@@ -32,12 +32,14 @@ async def audition(args) -> None:
                              kokoro_speed=args.speed, kokoro_threads=args.threads,
                              kokoro_clause_pause=args.clause_pause,
                              sentence_tail=args.sentence_tail, fragment_tail=args.fragment_tail,
+                             voice_profiles=args.voice_profiles and not args.plain_voice,
                              mood_prosody=args.mood_prosody,
                              punctuation_cadence=args.punctuation_cadence,
                              ellipsis_tail=args.ellipsis_tail, exclaim_tail=args.exclaim_tail,
                              question_tail=args.question_tail, exclaim_gain=args.exclaim_gain,
                              emphasis=args.emphasis, emphasis_pause=args.emphasis_pause,
                              interjection_contours=args.interjection_contours,
+                             bend_ceiling_hz=args.bend_ceiling_hz,
                              interjection_bend=args.interjection_bend,
                              interjection_hold=args.interjection_hold,
                              word_lifts=args.word_lifts, word_lift_bend=args.word_lift_bend,
@@ -64,7 +66,8 @@ async def audition(args) -> None:
                          'clausePause': args.clause_pause, 'sentenceTail': args.sentence_tail,
                          'fragmentTail': args.fragment_tail, 'ellipsisTail': args.ellipsis_tail,
                          'exclaimTail': args.exclaim_tail, 'questionTail': args.question_tail,
-                         'moodProsody': args.mood_prosody,
+                         'voiceProfiles': settings.voice_profiles and settings.mood_prosody,
+                         'moodProsody': args.mood_prosody, 'bendCeilingHz': args.bend_ceiling_hz,
                          'punctuationCadence': args.punctuation_cadence,
                          'emphasis': args.emphasis,
                          'interjectionContours': args.interjection_contours}
@@ -134,6 +137,9 @@ def main() -> None:
     parser.add_argument('--emphasis-pause', type=float, default=0.12)
     parser.add_argument('--interjection-contours', action=argparse.BooleanOptionalAction, default=True,
                         help='Rise-then-fall pitch contour on "Aww"/"Ooh".')
+    parser.add_argument('--bend-ceiling-hz', type=float,
+                        help='Limit combined upward bends to one octave and this frequency in Hz. '
+                             'Preserves higher source pitches. Off by default.')
     parser.add_argument('--interjection-bend', type=float, default=8.0)
     parser.add_argument('--interjection-hold', type=float, default=0.0)
     parser.add_argument('--word-lifts', action=argparse.BooleanOptionalAction, default=True,
@@ -161,6 +167,10 @@ def main() -> None:
     parser.add_argument('--drawl-stretch', type=float, default=0.125)
     parser.add_argument('--plain-voice', action='store_true',
                         help='Turn every expressive voice part off.')
+    parser.add_argument(
+        "--voice-profiles", action="store_true",
+        help="Audition mood-specific Kokoro accents and pacing (requires mood prosody).",
+    )
     parser.add_argument('--mood-prosody', action=argparse.BooleanOptionalAction, default=True,
                         help='Apply mood-driven speed, pauses and RVC pitch.')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'assets/private/speech/kokoro-audition')

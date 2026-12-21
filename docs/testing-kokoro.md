@@ -662,6 +662,24 @@ and hesitation "hmmm" (§2g). Next: a quotation pace (§2f).
 
 ## 2i. Pronunciation table (#188)
 
+**“Sweet, honey” (15 December 2026).** The listener heard “tunny” in both
+pitch-limiter takes and through the avatar. The US phonemes already contained
+the correct /h/. In this phrase the worker now sends `swˈiːt: hˈʌni` in place
+of `swˈiːt, hˈʌni` to separate the final stop from the following breath.
+The displayed text stays unchanged. “Sweet honey” without a comma, “Hey,
+honey” and British voices keep their original pronunciation.
+
+On “Aww, that's so sweet, honey!” the peak 5–10 kHz level in the first
+20 ms of the last word fell from about −24 to −42 dBFS in the audition.
+Measured in 5 ms RMS windows from the first frame above −40 dBFS after
+the gap. The refreshed native GPU avatar rendered about −45 dBFS there.
+The new take was 2.36 s versus 2.51 s before. The model can also change
+earlier timing when punctuation changes. Clips are private under
+`assets/private/speech/188-honey/`. On 15 December 2026 the listener confirmed
+that the live retest sounded like “honey” and the “tunny” pronunciation was gone.
+Both earlier pitch-limiter takes sounded like Yidhari to the listener, with
+no preference expressed for either ceiling setting.
+
 Some whole words come out of espeak wrong. `PRONUNCIATIONS` in
 `controller/kokoro_worker.py` maps a lower-case word to the phonemes chosen by
 listening. The worker swaps them in, keeping the word's punctuation and quotes,
@@ -762,3 +780,306 @@ Validation commands:
 .venv/bin/python -m unittest discover -s tests -v
 node --test tests/renderer/
 ```
+
+### Phase 0 listening test for overlapping pitch bends
+
+Both the bridge and the audition tool accept an optional `--bend-ceiling-hz`.
+With it enabled, the worker sums all active bends in semitones at each frame,
+then limits upward movement to one octave above the incoming pitch and the
+available room below the chosen frequency. The incoming curve already includes
+the RVC register shift. A frame already above the ceiling can fall or stay put.
+Silence stays unvoiced. The limit applies to pitch conditioning before synthesis,
+so measured output can exceed it. Omit the option for the original behaviour.
+
+Run the same set twice, changing only the ceiling. The first two prompts check
+ordinary timing and questions. The last two exercise lifts and endearments.
+
+```bash
+for variant in reference limited; do
+    options=()
+    if [[ "$variant" == limited ]]; then
+        options=(--bend-ceiling-hz 350)
+    fi
+    .venv/bin/python -m controller.audition_kokoro "${options[@]}" \
+        --text "Oh, you're back. I missed you." \
+        --text "You're back already?" \
+        --text "Aww, that's so sweet, honey!" \
+        --text "Are you okay, sweetheart?" \
+        --output-dir "assets/private/speech/phase0/$variant"
+done
+```
+
+350 Hz is a listening trial. Compare the peak, voiced 5th–95th percentile
+pitch span, movement between adjacent voiced frames, duration and words per
+minute. Check by ear for roughness or a flattened lift on “Aww” and whether
+the final question still sounds natural. Both takes preserved voice identity
+in the first listening test. Keep the limiter opt-in until a setting is preferred.
+
+### Phase 1 blind listening test · 15 December 2026
+
+For “Oh, you're back. I missed you.” the listener chose B (melody and timing)
+as closest to Yidhari, followed by C (melody only). A (timing only) and D
+(current delivery) were both weak matches. All four measured −20 LUFS.
+The added melody was preferred at both tested paces. B also added 140 ms
+between sentences and slowed “Oh” and “missed you”. The test does not
+separate the effects of those timing changes. Use B as a reference for
+further listening across phrases. Private clips and measurements are in
+`assets/private/speech/phase1-welcome/`.
+
+### “Wait, you’re back already?” · 15 December 2026
+
+The listener heard “waichu” in the surprise trial and chose B in the follow-up
+pause comparison. B used a colon in Kokoro’s US phoneme stream after “wait”
+and a 400 ms clause pause target (about 410 ms measured). The original had
+a similar gap, but a high-frequency burst moved from after the gap to before
+it in B. Keep B as the reference for this phrase. The original surprise
+melody comparison remains unranked. Clips are in `assets/private/speech/188-wait/`.
+
+### Tender delivery · 15 December 2026
+
+For “Come here, sweetheart. I missed you.” the listener liked B and C equally
+and could not distinguish them. Both used the added melody. B (2.92 s) added
+140 ms between sentences and 60 ms across the two rendered clips compared
+with C (2.72 s). No preference for the added timing on this line. The listener
+did not explicitly rate A. Recordings are in `assets/private/speech/phase1-emotions/`.
+
+### Mischievous delivery · 15 December 2026
+
+The listener chose C (added melody, original timing) for “Oh, so you finally
+remembered me?” and wanted a slightly higher final word. With the saved
+Kokoro source and fixed RVC seed, raising the final bend from 9 to 10 st,
+moving its peak earlier, and combining both changes all yielded identical
+level-matched WAVs. The RVC pitch track was zero in all 15 frames inside
+the reported “me” span (2.035–2.185 s). A multiplicative bend cannot lift
+zero. Check source voicing and pitch detection before tuning the global
+question rise. Private measurements are in `assets/private/speech/phase1-me/`.
+
+### Thinking delivery · 15 December 2026
+
+The listener heard no clear difference between A, B and C on “Hmm, let me
+think about that.” All three used the same −1 semitone bend on “Hmm”.
+The measured gap after it was about 510 ms for A and 360 ms for B and C
+(10 ms frames below −45 dBFS). B added melody to C’s original timing.
+No preference established. Keep the current delivery as the reference.
+
+### Excited delivery · 15 December 2026
+
+For “We did it! It actually works!” the listener ranked B (melody and
+pacing) first and A (melody only) second. B slowed “did” and “actually”
+and lasted 2.32 s versus 2.26 s for A. Both measured −20 LUFS. B also
+had a wider measured pitch spread (9.8 versus 8.8 semitones), so the
+preference cannot be attributed to timing alone. Use B as the reference
+for further excited lines. Recordings are in `assets/private/speech/phase1-emotions/`.
+
+### Surprise retest and question pitch · 15 December 2026
+
+The listener preferred C (melody and pacing) on “Wait, you're back already?”
+with the corrected boundary and requested more lift per word. The original
+70% peak on “already” landed on a zero-pitch frame. D and E move it to 45%
+and increase all four lifts. Peak RVC conditioning frequencies by word were
+325/202/259/214 Hz for C, 343/223/279/263 Hz for D and 363/246/303/278 Hz
+for E. All three use the same source, last 2.12 s and measure −20 LUFS.
+Auditions in `assets/private/speech/question-lift/` await listener feedback.
+
+### “Already” at 300 Hz · 15 December 2026
+
+The listener chose E and asked for a higher peak on “already”. F keeps E's
+samples up to 1.385 s and blends over 10 ms into the aligned retake. The
+last bend peaks 39.7% into the word at +11.81 semitones, targeting 300 Hz
+in the RVC pitch input. On the final audio, pYIN (16 kHz, 5 ms hop, 512
+and 1024 sample windows) estimated 299–301 Hz versus 274 Hz on E.
+Both clips last 2.12 s. E measured −20.0 LUFS and F −19.9 LUFS.
+Private comparison: `assets/private/speech/question-lift/EF.wav`.
+Listening verdict on F pending.
+
+The listener requested higher trials after F. G, H and I target 320, 340
+and 360 Hz on “already”. Each uses F’s exact samples through 1.385 s and a
+10 ms crossfade into a separately pitched RVC take. The two pYIN windows
+estimate 320, 339–341 and 358–364 Hz respectively. Each clip lasts 2.12 s
+and measures −19.9 or −20.0 LUFS. Compare `FGHI.wav` in the same private
+folder. No live settings changed. Listening verdict pending.
+
+The listener preferred I’s pitch but heard a robotic tone on “already”.
+I crossfaded over 10 ms between renders with roughly 183 and 230 Hz of
+conditioning at the join. Both pYIN windows lost pitch tracking around
+that edit. A single-pass retake J blends the pitch curves over 170 ms
+instead. Its 32 ms analysis window tracks the transition continuously,
+though the 64 ms window still has a short gap later. J peaks at 358–362 Hz.
+Both I and J last 2.12 s and measure −20 LUFS. Compare `IJ.wav` before
+attributing the perceived artifact to the edit or peak. The listener heard less robotic tone on J, with residual roughness near
+the final “ee”. The 360 Hz conditioning peak is at 1.81 s in source time.
+Kokoro's timing puts the final /i/ at 1.935 s. RMVPE reported no pitch
+from 1.85 through 1.99 s, then two voiced frames. K restores these frames
+to 161 and 150 Hz instead of 208 and 190 Hz. L also peaks 30 ms earlier
+and eases down before the gap. Estimated output peaks were 358–362 Hz
+for J and K and 351–358 Hz for L. All measure −20 LUFS and last 2.12 s.
+The listener chose L as the most natural ending for “already” on
+15 December 2026. Use `L.wav` as the listening reference for this line
+and `JKL.wav` for comparison. The cause of the robotic tone remains unconfirmed.
+
+## Phase 2 opt-in voice profiles
+
+Use `--voice-profiles` with the bridge or the Kokoro audition tool. The
+default is off. The profiles require Kokoro and mood prosody. Plain voice,
+zero mood weight, one-word lines and recognised quote deliveries keep the
+existing behaviour. Explicit word effects get first use of the four available
+timing spans. The profile adds accents only on free words, with at most one
+extra paced word. Without timings it adds no pitch bends.
+
+| Mood tag | Listening reference | New behaviour |
+| --- | --- | --- |
+| surprised | L | Strong opening, time on a word before the ending, earlier question peak and release on final spans of at least 250 ms |
+| excited | B | Opening lift and paced emphasis before the ending, keeping the exclamation lift |
+| tender | B/C tie | Gentle opening and downward accent without added pace |
+| mischievous | C | Playful rise before the ending without added pace |
+| thinking and other moods | Existing delivery | No additional profile |
+
+The focus search works backwards before the final word, skipping common
+function words. This is an English heuristic. Timings vary by sentence, and
+per-token pace needs the patched model. Surprise uses a stronger internal
+boundary for the opening “Wait, you’re” and scales the clause pause by up to
+1.6 on comma-containing lines. It approximates L’s earlier peak using word
+duration. It does not prescribe a fixed frequency or infer syllables.
+
+To compare a new line with the original delivery, repeat this command without
+`--voice-profiles` and change the output directory to preserve both takes.
+
+```bash
+.venv/bin/python -m controller.audition_kokoro --voice-profiles \
+    --mood surprised --text "You finished it already?" \
+    --output-dir assets/private/speech/phase2-audition
+```
+
+The first private batch in `assets/private/speech/phase2/` covers five new
+lines and the previous “Wait” line. Each `*-AB.wav` plays A, 800 ms of
+silence, then B. Order varies per pair. All twelve takes measured −20 LUFS
+after gain matching. See `review.png` for the key and pitch tracks after
+listening. The batch used CPU ONNX Kokoro, RVC and Rhubarb. Two separate
+native ROCm Kokoro checks on “You finished it already?” and “Come and see!”
+each reported one paced word and generated converted audio and lip sync.
+Keep the live defaults unchanged pending listening.
+
+### Phase 2 listening feedback · 15 December 2026
+
+| Line | Listener feedback | Blind key |
+| --- | --- | --- |
+| You finished it already? | A | Profile |
+| How did you know? | A | Profile |
+| It’s working! Come and see! | B, request a peak around 340 Hz | Profile |
+| Come closer, darling. | Hard to distinguish, tentative A | Current |
+| Oh, you thought I forgot? | A, request a little more time on the question ending | Profile |
+
+The separate “Wait” control pair was not ranked in this batch.
+
+Excited follow-up in `assets/private/speech/phase2/higher/`: reuse B’s two
+Kokoro sources, retain the accents, and raise the RVC register three semitones
+relative to B for this audition. The two sentences peak at 339–341 and
+341–343 Hz respectively in the level-matched WAV (pYIN with 512 and 1024
+sample windows at 16 kHz). Both versions last 2.05 s at −20 LUFS. This
+result is specific to the line. A fixed register shift cannot guarantee the
+same frequency on other lines. The listener clarified that only the words
+before the exclamation marks should rise. Supersede the register experiment
+with `higher/B-vs-words.wav` (B then `higher/words-only.wav`). Each final
+word peaks at 337–341 Hz in the converted WAV using the same two pYIN
+windows. The opening samples through 295 ms and 440 ms of the respective
+sentences match B exactly, with a 25 ms blend into each new word.
+The retake measures −20.2 LUFS and remains 2.05 s. On 15 December 2026 the
+listener confirmed the corrected second take (`higher/words-only.wav`) as
+the preferred Excited reference. Lift “working!” and “see!” only, keeping
+the lead-in at B’s original pitch.
+
+Mischievous follow-up in `assets/private/speech/phase2/longer/`: the original
+A, then two slower deliveries of “forgot”. The candidates suppress automatic
+comma-gap insertion to match the original final-word onset. Their total
+durations increase by 70 and 130 ms, with about 80 and 120 ms more audible
+speech at −40 dBFS. No extra trailing silence was used. The listener chose
+D (`longer/short.wav`, about 80 ms more audible speech) for this question.
+Live defaults are unchanged.
+
+### Default punctuation lift (15 December 2026)
+
+The listener requested the corrected Excited rise for both `!` and `?`.
+Kokoro word lifts now target 340 Hz on the last word across moods, even
+with voice profiles off. The fifth bend field gives the target in Hz.
+RVC fits the contour to voiced frames after the sentence pitch shift.
+The extra exclamation rise peaks about 95 ms into longer words. Moving
+the question peak earlier brought “ready?” from 301–302 to 335–337 Hz
+after conversion (pYIN, 512- and 1024-sample windows at 16 kHz).
+
+Private retest in `assets/private/speech/endings340/`. Peak estimates from
+30 ms autocorrelation windows every 10 ms on the trimmed 40 kHz output,
+within Kokoro's final word span, accepting correlation above 0.55 at the
+selected lag. The short voiced regions in “already?” and “know?” made
+pYIN unreliable there. These are estimates, pending listening.
+
+| Clip | Last words | Estimated peaks |
+| --- | --- | --- |
+| check-1.wav, Excited profile | working! / see! | 336 / 339 Hz |
+| fresh-0.wav, default | together! / ready? | 339 / 336 Hz |
+| surprise-1.wav, Surprised profile | already? / know? | 331 / 333 Hz |
+
+The target never forces an unvoiced sound to sing (#314), lowers a
+natural high note or adds more than one octave. A configured lower
+ceiling still applies. Use a non-default question or word lift in
+semitones for fixed bends, or disable word lifts to skip the target.
+Restart the bridge to load changed controller and worker code.
+
+### Mischievous D with the punctuation rise (15 December 2026)
+
+The listener chose D on “Oh, you thought I forgot?” but heard a high
+spike. The original conversion reproduced a brief 354 Hz estimate even
+though the input contour stayed at or below 340 Hz. In the opt-in
+Mischievous profile, keep the 0.81 final question word pace and move
+the peak from 95 to 155 ms into the word at full weight. Short words
+still peak by 40% of the span. The optional sixth bend field gives this
+time in seconds. For a single opening “Oh,” skip extra comma silence.
+
+The fresh profile render in
+`assets/private/speech/phase2/longer/rise340/corrected.wav` measured
+1.79 s at −20 LUFS with a 339 Hz peak on “forgot?” using the same
+30 ms autocorrelation check. The revised take awaits listening.
+
+The listener approved the corrected Mischievous D on 15 December 2026.
+
+### Tender follow-up · 15 December 2026
+
+“Come closer, darling.” in `assets/private/speech/phase2/tender-next/`.
+A reuses the earlier Tender A (1.90 s). B lingers on “closer” with
+a smaller lift on “darling” (2.01 s). C dips on “closer” and stretches
+“darling” (2.11 s). Both candidates use 0.95 sentence speed and a 0.79
+multiplier on the featured word. The converted clips measure −20 LUFS
+each. Tender-ABC.wav separates them by 800 ms. The listener chose C for the
+drawn-out “darling”. The opt-in Tender profile applies C to statements
+ending in a term of address. The full pipeline reproduced the 580 ms
+Kokoro span for “darling” (1.415–1.995 s) and 2.11 s converted line.
+Questions and exclamations retain their punctuation contours.
+
+### Four-profile live audition · 15 December 2026
+
+The renderer reconnected to the agent bridge with `--voice-profiles`.
+Native Kokoro and Applio both ran on the Radeon 8060S. Each live line
+reported one paced word. Surprised “You finished it already?” took 1.63 s,
+Excited “It's working!” 1.03 s, Mischievous “Oh, you thought I forgot?”
+1.79 s and Tender “Come closer, darling.” 2.11 s. The last two match
+the approved clip durations. The private replay in
+`assets/private/speech/phase2/live-four-moods.wav` adds 400 ms between
+the converted clips. The listener approved all four moods, especially Tender “darling”.
+They requested another 50 ms after Surprised “already?”. The live retest
+with the default question tail increased that clip from 1.63 to 1.68 s.
+“It's working!” stayed at 1.03 s. The private replay `phase2/already-pause.wav`
+joins both clips without extra spacing.
+
+### Final vowel in “already” · 15 December 2026
+
+The listener found the extra 50 ms more natural and preferred B with
+the higher final /i/. In `assets/private/speech/ee360/`, each
+`*-BCD.wav` plays that B, then C and D. Pitch-synchronous overlap-add
+within the converted vowel adds 19.7 and 39.3 ms to “already!” and
+19.4 and 39.0 ms to “already?”. The samples before the vowel and the
+trailing audio match B exactly after accounting for the inserted time.
+All clips measure −20 LUFS. These are private listening tests only.
+
+The listener chose D and described the longer “ee” as natural. Use D as
+the reference for a live audition of “already”, aiming for 360 Hz on
+the final vowel with about 40 ms of extra voicing. Keep the separate
+50 ms pause on the Surprised question.

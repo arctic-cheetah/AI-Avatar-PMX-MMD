@@ -21,8 +21,17 @@ if not __package__:
     # Support `python controller/bridge.py` as well as `python -m controller.bridge`.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from controller.actions import MAX_ACTIONS, default_actions, resolve_action  # noqa: E402
-from controller.speech_buffer import BUFFERING_MODES, DEFAULT_MAX_HOLD, SpeechHold, SynthesisRate  # noqa: E402
+from controller.actions import (
+    MAX_ACTIONS,
+    default_actions,
+    resolve_action,
+)  # noqa: E402
+from controller.speech_buffer import (
+    BUFFERING_MODES,
+    DEFAULT_MAX_HOLD,
+    SpeechHold,
+    SynthesisRate,
+)  # noqa: E402
 from controller.replay_store import (  # noqa: E402
     DEFAULT_CAP_MB,
     MB,
@@ -195,7 +204,7 @@ def prompts_emphasis(settings):
 def actions_prompt(actions):
     """Teach the chat LLM the speech-safe actions (#269, --chat-actions)."""
     return (
-        f"You may add up to {MAX_ACTIONS} gesture tags per reply, at most one per sentence, "
+        f"You may add up to {MAX_ACTIONS} gesture tags per reply, atleast one per sentence, "
         "right before the words they go with, and only when they fit. "
         "Use [@pose:name] for a Blender pose the user named. Allowed gestures:\n"
         + "\n".join(
@@ -638,7 +647,9 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
 
     started = time.perf_counter()
     slots = asyncio.Semaphore(MAX_IN_FLIGHT)
-    waiting = asyncio.Queue()  # every sentence received so far, so the hold knows what is left
+    waiting = (
+        asyncio.Queue()
+    )  # every sentence received so far, so the hold knows what is left
     ordered = asyncio.Queue()
     known = {"chars": 0, "done": False}
     finished = {}  # task -> when it finished, for the throughput samples
@@ -658,7 +669,9 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
                 await slots.acquire()
                 submitted = time.monotonic()
                 task = asyncio.create_task(synthesise(segment))
-                task.add_done_callback(lambda done: finished.__setitem__(done, time.monotonic()))
+                task.add_done_callback(
+                    lambda done: finished.__setitem__(done, time.monotonic())
+                )
                 ordered.put_nowait((segment, task, submitted))
         finally:
             # Always end the ordered stream, so a submit failure surfaces instead of hanging.
@@ -749,7 +762,9 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
             elif not thinking:
                 # The silence while clips are held should look intentional.
                 thinking = True
-                await send({"type": "expression", "name": THINKING, "weight": THINKING_WEIGHT})
+                await send(
+                    {"type": "expression", "name": THINKING, "weight": THINKING_WEIGHT}
+                )
         await release()
         await submitter
         return spoken
@@ -832,7 +847,8 @@ async def handle_connection(socket, args, catalog):
         from controller.agent import Stage
 
         fallback = (
-            "fixed" if args.mode == "agent"
+            "fixed"
+            if args.mode == "agent"
             else getattr(args, "report_fallback", None) or "summarise"
         )
         llm = None
@@ -1019,7 +1035,12 @@ async def handle_connection(socket, args, catalog):
                     if speech_settings is None:
                         continue
                     if "speechBuffering" not in request:
-                        await send({"type": "settings", "speechBuffering": speech_settings.speech_buffering})
+                        await send(
+                            {
+                                "type": "settings",
+                                "speechBuffering": speech_settings.speech_buffering,
+                            }
+                        )
                         continue
                     mode = request["speechBuffering"]
                     if mode is None:
@@ -1076,11 +1097,13 @@ async def handle_connection(socket, args, catalog):
                 LOG.warning("Dropped invalid browser request")
                 continue
             if request["type"] == "start" and args.mode == "agent":
-                await send({
-                    "type": "error",
-                    "text": "Chat is unavailable in agent-only mode. "
-                    "Use your MCP host or restart with --mode llm.",
-                })
+                await send(
+                    {
+                        "type": "error",
+                        "text": "Chat is unavailable in agent-only mode. "
+                        "Use your MCP host or restart with --mode llm.",
+                    }
+                )
                 continue
             if greeting is not None and not greeting.done():
                 # A chat reply or new chat takes the voice from the greeting.
@@ -1147,12 +1170,15 @@ async def run(args):
             raise
         summary = ready_summary(ready)
         print(
-            "Applio worker ready" + (" " if summary.startswith("on ") else ": ") + summary,
+            "Applio worker ready"
+            + (" " if summary.startswith("on ") else ": ")
+            + summary,
             flush=True,
         )
         kokoro = getattr(args.speech_worker, "kokoro", None)
         if kokoro is not None and isinstance(kokoro.ready, dict):
             from controller.kokoro_runtime import ready_summary as kokoro_summary
+
             print("Kokoro worker ready " + kokoro_summary(kokoro.ready), flush=True)
         if args.thinking_filler:
             from controller.filler import prepare_filler
@@ -1175,7 +1201,8 @@ async def run(args):
             raise SystemExit(f"bridge: error: {error}") from None
         print(f"Agent socket: {args.agent_socket}", flush=True)
         if (
-            args.mode == "llm" and getattr(args, "llm_external", False)
+            args.mode == "llm"
+            and getattr(args, "llm_external", False)
             and getattr(args, "report_fallback", None) != "fixed"
         ):
             print(
@@ -1229,10 +1256,16 @@ async def run(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["demo", "llm", "agent"], default="demo",
-                        help="agent: MCP voice/presentation only, with no chat or summary LLM.")
     parser.add_argument(
-        "--report-fallback", choices=("summarise", "fixed"), default=None,
+        "--mode",
+        choices=["demo", "llm", "agent"],
+        default="demo",
+        help="agent: MCP voice/presentation only, with no chat or summary LLM.",
+    )
+    parser.add_argument(
+        "--report-fallback",
+        choices=("summarise", "fixed"),
+        default=None,
         help="Missing report narration: summarise with the chat LLM, or speak a fixed line. "
         "Default: fixed in agent mode, summarise otherwise (fixed if no LLM is available).",
     )
@@ -1330,9 +1363,15 @@ def build_parser():
         help="Seconds Kokoro pauses at commas and other clause breaks (0-0.5).",
     )
     parser.add_argument("--kokoro-threads", type=int, default=2)
-    parser.add_argument("--kokoro-device", choices=("cpu", "gpu", "auto"), default="cpu")
-    parser.add_argument("--kokoro-backend", choices=("auto", "onnx", "native"), default="auto")
-    parser.add_argument("--kokoro-python", type=Path, help="Override the Kokoro worker interpreter")
+    parser.add_argument(
+        "--kokoro-device", choices=("cpu", "gpu", "auto"), default="cpu"
+    )
+    parser.add_argument(
+        "--kokoro-backend", choices=("auto", "onnx", "native"), default="auto"
+    )
+    parser.add_argument(
+        "--kokoro-python", type=Path, help="Override the Kokoro worker interpreter"
+    )
     parser.add_argument(
         "--sentence-tail",
         type=float,
@@ -1374,6 +1413,12 @@ def build_parser():
         help='Kokoro: give "Aww"/"Ooh" a rise-then-fall pitch contour (RVC F0 bend).',
     )
     parser.add_argument(
+        "--bend-ceiling-hz",
+        type=float,
+        help="Limit combined upward bends to one octave and this frequency in Hz. "
+        "Preserves higher source pitches. Off by default.",
+    )
+    parser.add_argument(
         "--interjection-bend",
         type=float,
         default=8.0,
@@ -1383,13 +1428,13 @@ def build_parser():
         "--word-lifts",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help='Kokoro: lift endearments in address ("sweetheart!") and the word before "!".',
+        help='Kokoro: lift endearments and target 340 Hz on the final word before ! or ?.',
     )
     parser.add_argument(
         "--word-lift-bend",
         type=float,
         default=4.0,
-        help="Semitones at a word lift's peak (-12 to 12).",
+        help="Word lift in semitones (-12 to 12). A non-default value overrides the 340 Hz exclamation target.",
     )
     parser.add_argument(
         "--surprise-bend",
@@ -1473,7 +1518,7 @@ def build_parser():
         "--question-rise-bend",
         type=float,
         default=9.0,
-        help="Semitones a question's last word rises with --word-lifts (-12 to 12).",
+        help="Question lift in semitones (-12 to 12). A non-default value overrides the 340 Hz target.",
     )
     parser.add_argument(
         "--interjection-hold",
@@ -1498,6 +1543,10 @@ def build_parser():
         type=float,
         default=3.0,
         help="dB louder for a clip ending in ! with --punctuation-cadence (0-6; peak-limited).",
+    )
+    parser.add_argument(
+        "--voice-profiles", action="store_true",
+        help="Audition mood-specific Kokoro accents and pacing (requires mood prosody).",
     )
     parser.add_argument(
         "--mood-prosody",
@@ -1557,6 +1606,7 @@ def speech_settings(args):
         kokoro_python=args.kokoro_python,
         sentence_tail=args.sentence_tail,
         fragment_tail=args.fragment_tail,
+        voice_profiles=args.voice_profiles and not plain,
         mood_prosody=args.mood_prosody and not plain,
         punctuation_cadence=args.punctuation_cadence and not plain,
         ellipsis_tail=args.ellipsis_tail,
@@ -1565,6 +1615,7 @@ def speech_settings(args):
         exclaim_gain=args.exclaim_gain,
         emphasis=args.emphasis and not plain,
         interjection_contours=args.interjection_contours and not plain,
+        bend_ceiling_hz=args.bend_ceiling_hz,
         interjection_bend=args.interjection_bend,
         interjection_hold=args.interjection_hold,
         word_lifts=args.word_lifts and not plain,
@@ -1598,8 +1649,10 @@ def main():
     args = build_parser().parse_args()
     if args.mode == "agent":
         if args.report_fallback == "summarise" or args.tools or args.web_search:
-            raise SystemExit("bridge: error: agent-only mode cannot use LLM summaries, "
-                             "--tools or --web-search")
+            raise SystemExit(
+                "bridge: error: agent-only mode cannot use LLM summaries, "
+                "--tools or --web-search"
+            )
         args.agent = True
     args.report_fallback = args.report_fallback or (
         "fixed" if args.mode == "agent" else "summarise"

@@ -10,6 +10,19 @@ import test_contours  # the module, not its TestCase class, so its tests do not 
 
 
 class PronunciationTableTests(unittest.TestCase):
+    def test_sweet_honey_keeps_the_t_on_the_sweet_side_of_the_pause(self):
+        text = "Aww, that's so sweet, honey!"
+        phones = 'ˈɔːɔː, ðæts sˌoʊ swˈiːt, hˈʌni!'
+        self.assertEqual(respell_phonemes(text, phones), 'ˈɔːɔː, ðæts sˌoʊ swˈiːt: hˈʌni!')
+        self.assertTrue(needs_respelling('Sweet, HONEY?'))
+        self.assertFalse(needs_respelling('Sweet, honey!', 'en-gb'))
+        self.assertEqual(respell_phonemes(text, phones, 'en-gb'), phones)
+        for line, original in [('Sweet honey', 'swˈiːt hˈʌni'),
+                               ('Sweet, honeycomb!', 'swˈiːt, hˈʌnikəʊm!'),
+                               ('Hey, honey!', 'hˈeɪ, hˈʌni!'),
+                               ('Sweet, honey!', 'swˈiːt,')]:
+            self.assertEqual(respell_phonemes(line, original), original)
+
     def test_listened_entries(self):
         self.assertEqual(PRONUNCIATIONS['comparison'], 'kəmpˈɛɹːɪsən')
         self.assertEqual(PRONUNCIATIONS['comparisons'], 'kəmpˈɛɹːɪsənz')
@@ -40,6 +53,13 @@ class PronunciationTableTests(unittest.TestCase):
 
 
 class SynthesizePronunciationTests(unittest.TestCase):
+    def test_sweet_honey_also_works_without_pitch_bends(self):
+        synth = test_contours.AwwPronunciationTests.synthesizer(self, 'swˈiːt, hˈʌni!')
+        synth.synthesize('Sweet, honey!', 'out.wav')
+        args, kwargs = synth.model.create.call_args
+        self.assertEqual(args[0], 'swˈiːt: hˈʌni!')
+        self.assertTrue(kwargs['is_phonemes'])
+
     def test_a_table_word_is_fixed_without_other_options(self):
         synthesizer = test_contours.AwwPronunciationTests.synthesizer(self, 'ɐ kəmpˈæɹɪsən.')
         synthesizer.synthesize('A comparison.', 'out.wav')

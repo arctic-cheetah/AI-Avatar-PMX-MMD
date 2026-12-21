@@ -65,6 +65,19 @@ export function actionWordOf(value) {
 }
 
 /**
+ * Whether a built-in action must stop, or not start, because she is speaking:
+ * true for an action that is not speech-safe, like the tongue (#299), even
+ * when the agent started it.
+ * @param {string | null} name The playing or requested action.
+ * @param {boolean} speaking
+ * @param {Record<string, ActionEntry>} [actions]
+ * @returns {boolean}
+ */
+export function stopsWhileSpeaking(name, speaking, actions = ACTION_CATALOG) {
+  return Boolean(speaking && name && Object.hasOwn(actions, name) && !actions[name].speech);
+}
+
+/**
  * Why a speech or agent action cannot play now, or null when it can. Unlike
  * the panel buttons (manualPlayBlocked), speech does not block it.
  * @param {{ loaded: boolean, enabled: boolean, held: boolean, previewing: boolean, state: string }} status

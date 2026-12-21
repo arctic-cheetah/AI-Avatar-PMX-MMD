@@ -4,6 +4,8 @@ This inventory comes from the local `yidhari-mmd/伊德海莉.pmx` file, parsed 
 
 The restored renderer previews the 50 presets in `renderer/expressions.json`, loaded through `renderer/expression-catalog.js`. Older current-use labels in the inventory below reflect the initial preset set. `[neutral]` clears the active mood, and the face then settles into the resting face (`calm` by default; see [Calm presets and the resting face](./shared-expression-catalog.md#calm-presets-and-the-resting-face-99-step-3)). It is **not** a PMX morph. Automatic blinking uses `まばたき` separately. These local previews are not yet driven by `controller/bridge.py` or the LLM.
 
+The renderer adds three tongue morphs after the PMX's own: `舌上げ` (shita-age), `舌ちょい` (shita-choi) and `舌出し` (shita-dashi). They are not in the PMX file; see [Extra morphs: the tongue](./extra-morphs.md).
+
 To audition anything below, use the renderer's test bench panel (see [Testing morphs in the renderer](#testing-morphs-in-the-renderer)). It reads the morph list straight from the PMX, so it always matches the model even if this table drifts.
 
 | Current control | PMX morphs                      | Pronunciation (Romaji) | State                          |

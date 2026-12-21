@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from controller.bridge import build_parser, speech_settings
 from controller.kokoro_worker import (

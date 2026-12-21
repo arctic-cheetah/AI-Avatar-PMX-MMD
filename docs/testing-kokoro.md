@@ -778,7 +778,9 @@ Validation commands:
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-node --test tests/renderer/
+uvx ruff check
+npm ci --ignore-scripts
+node --test tests/renderer/*.test.mjs
 ```
 
 ### Phase 0 listening test for overlapping pitch bends

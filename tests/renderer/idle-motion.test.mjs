@@ -64,7 +64,8 @@ function asleep(name, seconds = 5) {
   return { kind: motion.sleepAction, poses };
 }
 
-const FACE = ["yawn", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
+const FACE = ["yawn", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale",
+  "tongueReach", "tongueTease", "tongueLift", "tongueOut", "tonguePeek", "tongueMouth"];
 const isRest = (pose) => pose.glance === null && FACE.every((k) => pose[k] === 0) && pose.shiverWave === 0 && ANGLES.every((k) => Math.abs(pose[k]) < 1e-9);
 const peak = (poses, key) => Math.max(...poses.map((p) => Math.abs(p[key])));
 const signedPeak = (poses, key) => poses.reduce((best, p) => (Math.abs(p[key]) > Math.abs(best) ? p[key] : best), 0);
@@ -85,7 +86,7 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
   assert.deepEqual(NAMES, ["glance", "tilt-left", "tilt-right", "shrug-left", "shrug-right", "shrug-both", "sigh", "stretch-yawn", "nod", "sneeze",
     "wink-left", "wink-right", "look-around", "shiver", "hiccup", "nodding-off",
     "humming-bob", "contented-smile", "eyebrow-raise", "deep-breath",
-    "sniffle", "neck-roll", "weight-shift", "shy-look-away", "hop"]);
+    "sniffle", "neck-roll", "weight-shift", "shy-look-away", "hop", "tongue-out", "tongue-peek", "tehepero"]);
   // The sigh is fixed at 15 % (the user, 14 Nov 2026): new actions never take from it.
   assert.ok(Math.abs(ACTIONS.sigh.weight - 0.15) < 1e-12, "the sigh keeps 15 %");
   const total = Object.values(ACTIONS).reduce((sum, action) => sum + action.weight, 0);
@@ -96,7 +97,9 @@ test("one set of actions serves both idle and sleep, with the user's mix: shrugs
     "shrug-both": 0.5, "stretch-yawn": 3, nod: 1, sneeze: 0.5,
     "wink-left": 0.5, "wink-right": 0.5, "look-around": 1, shiver: 0.5, hiccup: 0.5, "nodding-off": 1,
     "humming-bob": 1, "contented-smile": 1, "eyebrow-raise": 0.5, "deep-breath": 1,
-    sniffle: 0.5, "neck-roll": 0.5, "weight-shift": 1, "shy-look-away": 0.5, hop: 0.5 };
+    sniffle: 0.5, "neck-roll": 0.5, "weight-shift": 1, "shy-look-away": 0.5, hop: 0.5,
+    // The tongue (#299): a small chance, a quarter of a glance each (the user, 15 Dec 2026).
+    "tongue-out": 0.25, "tongue-peek": 0.25, tehepero: 0.25 };
   for (const [name, share] of Object.entries(relative)) {
     const expected = (share / relative.glance) * ACTIONS.glance.weight;
     assert.ok(Math.abs(ACTIONS[name].weight - expected) < 1e-9, `${name} keeps its share relative to a glance`);
@@ -390,6 +393,9 @@ const SHOWS = {
   "weight-shift": (poses) => peak(poses, "lean") > 2 * DEG,
   "shy-look-away": (poses) => peak(poses, "shy") > 0.9 && poses.some((p) => p.glance && p.glance.y > 0.3),
   hop: (poses) => Math.max(...poses.map((p) => p.hop)) > 0.8 && Math.min(...poses.map((p) => p.hop)) < -0.5,
+  "tongue-out": (poses) => peak(poses, "tongueOut") > 0.99,
+  "tongue-peek": (poses) => peak(poses, "tonguePeek") > 0.99,
+  tehepero: (poses) => peak(poses, "tongueOut") > 0.99 && peak(poses, "winkRight") > 0.99,
 };
 
 test("every action also plays while asleep, the happy hop included", () => {
@@ -1209,4 +1215,120 @@ test("while awake and idle, a hop-only tick hops", () => {
   motion.setActions(["hop"]);
   const poses = play(motion, "idle", IDLE_MOTION.gap[1] + 3, { fps: 30 });
   assert.ok(poses.some((p) => p.hop > 0.8), "she hops");
+});
+
+// Tongue out and てへぺろ (#299). The tongue morphs were checked in Blender only
+// along one path: 舌上げ lifts the tongue behind the teeth, then 舌出し (or
+// 舌ちょい) takes over from it. A straight 0 → 舌出し blend cuts through the lower
+// teeth, so the weights must always follow that path, even when cut short.
+const TONGUE_ACTIONS = ["tongue-out", "tongue-peek", "tehepero"];
+
+/** Play a tongue action from a button while idle; returns every pose. */
+function tongue(name, seconds = 5, motion = new IdleMotion()) {
+  assert.equal(motion.play(name), true, name);
+  return { motion, poses: play(motion, "idle", seconds) };
+}
+
+/** The pose stays on the checked path: lift and the far shape add up to 1 once past the lift, mouth open. */
+function onPath(pose, far, label) {
+  const lift = pose.tongueLift;
+  const out = pose[far];
+  assert.ok(lift >= 0 && lift <= 1 + 1e-9 && out >= 0 && out <= 1 + 1e-9, `${label}: weights in range`);
+  if (out > 1e-9) {
+    assert.ok(Math.abs(lift + out - 1) < 1e-9, `${label}: ${far} ${out} grows only as 舌上げ ${lift} gives way`);
+    assert.ok(pose.tongueMouth > 1 - 1e-9, `${label}: the mouth is fully open while the tongue is past the teeth`);
+  }
+}
+
+test("tongue morph channels: 舌上げ, 舌出し, 舌ちょい and an あ 0.6 mouth", () => {
+  assert.deepEqual({ ...FACE_MORPHS.tongueLift }, { "舌上げ": 1 });
+  assert.deepEqual({ ...FACE_MORPHS.tongueOut }, { "舌出し": 1 });
+  assert.deepEqual({ ...FACE_MORPHS.tonguePeek }, { "舌ちょい": 1 });
+  assert.deepEqual({ ...FACE_MORPHS.tongueMouth }, { "あ": 0.6 }, "the mouth the shapes were checked against");
+  assert.ok(!Object.hasOwn(FACE_MORPHS, "tongueReach") && !Object.hasOwn(FACE_MORPHS, "tongueTease"),
+    "the progress channels drive no morph themselves");
+});
+
+test("the tongue actions have buttons, idle checkboxes and a small chance, but never speech", () => {
+  for (const name of TONGUE_ACTIONS) {
+    assert.ok(ACTIONS[name].weight > 0 && ACTIONS[name].weight < ACTIONS.glance.weight / 2, `${name} is rare`);
+    assert.ok(!SPEECH_GESTURES.includes(name), `${name} is not a speech gesture`);
+    assert.equal(typeof IDLE_ACTION_LABELS[name], "string", `${name} has an idle checkbox`);
+    assert.equal(typeof ACTION_LABELS[name], "string", `${name} has a play button`);
+  }
+  const motion = new IdleMotion();
+  motion.setActions(["tongue-out"]);
+  assert.deepEqual(motion.actions, ["tongue-out"], "it can be the only one ticked");
+});
+
+test("an idle pick of the tongue stays on the path, and leaving idle mid-way takes it back along it", () => {
+  const { poses } = awake("tongue-out", 1.2);
+  poses.forEach((pose, i) => onPath(pose, "tongueOut", `frame ${i}`));
+  assert.ok(peak(poses, "tongueOut") > 0.5, "it was on its way out");
+  const motion = new IdleMotion({ random: scripted(0, rollFor("tehepero"), 0.9, 0) });
+  play(motion, "idle", IDLE_MOTION.gap[0] + 0.02);
+  assert.equal(motion.current?.kind, "tehepero");
+  play(motion, "idle", 1.2);
+  const back = play(motion, "active", 3);
+  back.forEach((pose, i) => onPath(pose, "tongueOut", `frame ${i}`));
+  assert.ok(isRest(back.at(-1)));
+});
+
+test("tongue-out: the mouth opens, the tongue lifts, slides out, holds, and goes back the same way", () => {
+  const { poses } = tongue("tongue-out", 5);
+  poses.forEach((pose, i) => onPath(pose, "tongueOut", `frame ${i}`));
+  assert.ok(peak(poses, "tongueOut") > 1 - 1e-6, "all the way out");
+  assert.ok(peak(poses, "tonguePeek") === 0, "no peek");
+  const out = poses.map((p) => p.tongueOut > 0.99);
+  assert.ok(out.filter(Boolean).length / 60 >= 1, "held out for at least a second");
+  const first = out.indexOf(true);
+  const last = out.lastIndexOf(true);
+  assert.ok(out.slice(first, last + 1).every(Boolean), "one hold, no flicker");
+  assert.ok(isRest(poses.at(-1)), "every channel is back to exactly 0");
+});
+
+test("tongue-peek: the same path to 舌ちょい instead", () => {
+  const { poses } = tongue("tongue-peek", 5);
+  poses.forEach((pose, i) => onPath(pose, "tonguePeek", `frame ${i}`));
+  assert.ok(peak(poses, "tonguePeek") > 1 - 1e-6);
+  assert.equal(peak(poses, "tongueOut"), 0);
+  assert.ok(isRest(poses.at(-1)));
+});
+
+test("てへぺろ: a wink on the right of the screen, the tongue out and lifted mouth corners together", () => {
+  const { poses } = tongue("tehepero", 5);
+  poses.forEach((pose, i) => onPath(pose, "tongueOut", `frame ${i}`));
+  const full = poses.filter((p) => p.tongueOut > 1 - 1e-6);
+  assert.ok(full.length > 30, "the tongue is fully out for a while");
+  for (const pose of full) {
+    assert.ok(pose.winkRight > 0.99, "the eye is shut while the tongue is out");
+    assert.ok(Math.abs(pose.mouthLift - 0.5) < 0.01, "the user's pick: 口角上げ 0.5");
+    assert.ok(pose.tilt < 0, "the head tips toward the winking eye");
+  }
+  assert.equal(peak(poses, "winkLeft"), 0);
+  assert.ok(isRest(poses.at(-1)));
+});
+
+test("cut short at any moment, the tongue still goes back through the lift", () => {
+  for (const name of ["tongue-out", "tehepero", "tongue-peek"]) {
+    const far = name === "tongue-peek" ? "tonguePeek" : "tongueOut";
+    for (const stopAt of [0.2, 0.45, 0.7, 1.2, 2.4]) {
+      const { motion, poses } = tongue(name, stopAt);
+      motion.stop();
+      const back = play(motion, "idle", 3);
+      [...poses, ...back].forEach((pose, i) => onPath(pose, far, `${name} stopped at ${stopAt}s, frame ${i}`));
+      assert.ok(isRest(back.at(-1)), `${name} stopped at ${stopAt}s settles to exactly 0`);
+    }
+  }
+});
+
+test("leaving idle mid-tongue (speech, thinking) also takes the tongue back along the path", () => {
+  // main.js stops the action when speech or thinking blocks idle (refreshActionPlay).
+  const motion = new IdleMotion();
+  motion.play("tongue-out");
+  play(motion, "idle", 1.2);
+  motion.stop();
+  const back = play(motion, "active", 3);
+  back.forEach((pose, i) => onPath(pose, "tongueOut", `frame ${i}`));
+  assert.ok(isRest(back.at(-1)));
 });

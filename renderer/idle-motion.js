@@ -174,6 +174,34 @@ export const IDLE_MOTION = Object.freeze({
     smile: Object.freeze([0, 0.4, 0.4, 0]),
   }),
   /**
+   * Tongue actions (#299): rare idle picks and buttons, never while speaking.
+   * `tongueReach` (`tongueTease` for the peek) runs 0 → 1 → 2: the mouth
+   * opens and the tongue lifts (舌上げ), then it slides out. tongueWeights()
+   * turns it into morph weights. Out by 1 s, held 1.2 s, in again by 3.2 s.
+   */
+  tongueOut: Object.freeze({
+    keys: Object.freeze([0, 0.6, 1.0, 2.2, 2.6, 3.2]),
+    tongueReach: Object.freeze([0, 1, 2, 2, 1, 0]),
+  }),
+  /** The small peek: the same path to 舌ちょい, held 0.8 s. */
+  tonguePeek: Object.freeze({
+    keys: Object.freeze([0, 0.6, 0.9, 1.7, 2.0, 2.6]),
+    tongueTease: Object.freeze([0, 1, 2, 2, 1, 0]),
+  }),
+  /**
+   * てへぺろ: the tongue out with a wink on the right of the screen (ウィンク),
+   * the mouth corners lifted 0.5 (the user's pick B, 15 Dec 2026) and the
+   * head tipped toward the wink. The eye shuts as the tongue lifts and opens
+   * as it goes back in.
+   */
+  tehepero: Object.freeze({
+    keys: Object.freeze([0, 0.6, 1.0, 2.2, 2.6, 3.2]),
+    tongueReach: Object.freeze([0, 1, 2, 2, 1, 0]),
+    winkRight: Object.freeze([0, 1, 1, 1, 0, 0]),
+    mouthLift: Object.freeze([0, 0.5, 0.5, 0.5, 0, 0]),
+    tilt: Object.freeze([0, -3 * DEG, -3 * DEG, -3 * DEG, 0, 0]),
+  }),
+  /**
    * Arm drift (#193): always on while idle, not an action. Sizes in radians;
    * each channel mixes two sine waves (periods in seconds, weights in `mix`)
    * that never line up, and the right of the screen runs `rightScale` slower
@@ -218,7 +246,8 @@ export const IDLE_MOTION = Object.freeze({
 });
 
 const ANGLES = ["tilt", "chest", "shoulders", "shoulderLeft", "shoulderRight", "back", "headPitch", "shiver", "hum", "lean",
-  "turn", "forward", "hop", "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale"];
+  "turn", "forward", "hop", "yawn", "yawnHand", "squint", "winkLeft", "winkRight", "mouthLift", "surprise", "smile", "browRaise", "shy", "exhale",
+  "tongueReach", "tongueTease"];
 
 /**
  * Face channels (#149): an action writes a 0-1 weight per channel, and the
@@ -241,7 +270,42 @@ export const FACE_MORPHS = Object.freeze({
   shy: Object.freeze({ "笑い": 0.35, "困る": 0.4 }),
   /** Breathing mouth for the sigh and the deep breath (the user's idea: お). */
   exhale: Object.freeze({ "お": 1 }),
+  /**
+   * The tongue (#299): extra morphs from assets/morphs/tongue.json, written by
+   * tongueWeights() from the reach channels, never by an action directly.
+   * The shapes were checked against a mouth opened by あ 0.6.
+   */
+  tongueLift: Object.freeze({ "舌上げ": 1 }),
+  tongueOut: Object.freeze({ "舌出し": 1 }),
+  tonguePeek: Object.freeze({ "舌ちょい": 1 }),
+  tongueMouth: Object.freeze({ "あ": 0.6 }),
 });
+
+/** How far into the lift (reach 0-1) the mouth is fully open (#299). */
+const TONGUE_MOUTH_OPEN = 0.5;
+
+/**
+ * Morph weights for the tongue's reach channels (#299), each 0-2: 0 → 1
+ * lifts the tongue (舌上げ) as the mouth opens, 1 → 2 hands 舌上げ over to
+ * 舌出し (reach) or 舌ちょい (tease), so the two always add up to 1. That is
+ * the only path checked for clearance against the teeth and lips, and a
+ * spring easing the reach back stays on it.
+ * @param {number} reach
+ * @param {number} tease
+ * @returns {{ tongueLift: number, tongueOut: number, tonguePeek: number, tongueMouth: number }}
+ */
+export function tongueWeights(reach, tease) {
+  const lift = (r) => (r <= 1 ? r : 2 - r);
+  const far = (r) => Math.max(0, r - 1);
+  const mouth = (r) => smoothstep(r / TONGUE_MOUTH_OPEN);
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  return {
+    tongueLift: clamp(Math.max(lift(reach), lift(tease))),
+    tongueOut: clamp(far(reach)),
+    tonguePeek: clamp(far(tease)),
+    tongueMouth: clamp(Math.max(mouth(reach), mouth(tease))),
+  };
+}
 const LIMITS = Object.freeze({
   tilt: [-IDLE_MOTION.tilt.angle, IDLE_MOTION.tilt.angle],
   chest: [0, IDLE_MOTION.sigh.chest],
@@ -263,6 +327,8 @@ const LIMITS = Object.freeze({
   browRaise: [0, 1],
   shy: [0, 1],
   exhale: [0, 1],
+  tongueReach: [0, 2],
+  tongueTease: [0, 2],
   lean: [-IDLE_MOTION.weightShift.lean, IDLE_MOTION.weightShift.lean],
   turn: [-6 * DEG, 6 * DEG],
   forward: [0, IDLE_MOTION.bowSmall.forward[1]],
@@ -622,6 +688,11 @@ const ACTION_TABLE = {
   // Idle and sleep may pick it as rarely as a shrug (she hops in her sleep too, for fun).
   // Only the hips follow their keys closely, so the jump stays crisp; the lean, head and smile keep soft springs.
   hop: Object.freeze({ share: 0.5, ...keyedAction(IDLE_MOTION.hop), fast: Object.freeze(["hop"]) }),
+  // The tongue (#299): rare, a quarter of a glance each (the user, 15 Dec 2026), and not speech-safe (actions.json).
+  // Only the reach follows its keys closely.
+  "tongue-out": Object.freeze({ share: 0.25, ...keyedAction(IDLE_MOTION.tongueOut), fast: Object.freeze(["tongueReach"]) }),
+  "tongue-peek": Object.freeze({ share: 0.25, ...keyedAction(IDLE_MOTION.tonguePeek), fast: Object.freeze(["tongueTease"]) }),
+  tehepero: Object.freeze({ share: 0.25, ...keyedAction(IDLE_MOTION.tehepero), fast: Object.freeze(["tongueReach"]) }),
   "nod-yes": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.nodYes, { fast: true }) }),
   "shake-no": Object.freeze({ idle: false, quick: true, ...keyedAction(IDLE_MOTION.shakeNo, { fast: true }) }),
   "bow-small": Object.freeze({ idle: false, ...keyedAction(IDLE_MOTION.bowSmall) }),
@@ -778,6 +849,8 @@ export class IdleMotion {
       spring.clamp(...LIMITS[key]);
       pose[key] = spring.settle(target[key], 1e-6);
     }
+    // The tongue's morphs follow its eased reach, so it always moves along the checked path (#299).
+    Object.assign(pose, tongueWeights(pose.tongueReach, pose.tongueTease));
     // The shiver's size is eased by its spring; its fast wave is added here, after it.
     pose.shiverWave = pose.shiver * Math.sin(2 * Math.PI * IDLE_MOTION.shiver.hz * this.clock);
     // The humming bob's beat and sway, sized by its spring-eased amount, likewise.

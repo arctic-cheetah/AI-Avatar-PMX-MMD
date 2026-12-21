@@ -325,6 +325,36 @@ body, `上半身`, pitching toward the viewer).
 - The yes nod is separate from the dozing `nod`, which stays an idle and
   sleep action and is not speech-safe.
 
+### Tongue actions (#299)
+
+Three face actions stick her tongue out, using the
+[extra tongue morphs](./extra-morphs.md). Each has a play button and an
+**Actions** checkbox. Idle and sleep pick each one rarely: a share of 0.25,
+a quarter of a glance (the user, 15 December 2026). They are **not
+speech-safe** (`speech: false`), because the tongue would fight lip sync.
+They play from idle and sleep picks, their buttons and the agent's
+`play_action`, never during speech.
+
+| Action | Length | What happens |
+| --- | --- | --- |
+| `tongue-out` | 3.2 s | The mouth opens to `あ` 0.6, the tongue lifts, slides out (`舌出し`), holds 1.2 s, and goes back the same way |
+| `tongue-peek` | 2.6 s | The same path to the small peek (`舌ちょい`), held 0.8 s |
+| `tehepero` | 3.2 s | てへぺろ: `tongue-out` with a wink on the right of the screen (`ウィンク`), the mouth corners lifted (`口角上げ` 0.5, the user's pick B) and the head tipped toward the wink |
+
+**One progress channel per path.** The morphs were checked only along
+0 → `舌上げ` → `舌出し` (see [why](./extra-morphs.md#the-three-morphs)). So
+an action writes one channel, `tongueReach` (or `tongueTease` for the peek),
+from 0 to 2, and `IdleMotion` turns it into morph weights after the springs:
+
+| Reach | `tongueLift` (`舌上げ`) | `tongueOut` (`舌出し`) | `tongueMouth` (`あ` 0.6) |
+| --- | --- | --- | --- |
+| 0 → 1 | reach | 0 | smoothstep(reach / 0.5) |
+| 1 → 2 | 2 − reach | reach − 1 | 1 |
+
+Because the spring eases the reach itself, a stopped or interrupted action
+(a button, speech, thinking) also goes back through the lift, never straight
+through the teeth. The reach uses the quick gesture spring rate (20).
+
 ### Happy hop (#286)
 
 `hop` is a small, happy jump: she bends her knees, springs up, lands softly
@@ -561,7 +591,8 @@ message wakes her.
   expression controller itself.
 - `renderer/idle-motion.js`: the pure `IdleMotion` that turns the idle state
   into a glance target and small bone angles each frame, including the arm
-  drift (`armDriftAngles`, `bindArmDriftSetting`).
+  drift (`armDriftAngles`, `bindArmDriftSetting`) and the tongue's path
+  (`tongueWeights`, #299).
 - `renderer/tentacle-motion.js`: the pure `TentacleWave` that turns the idle
   state into a travelling wave along the tails (#182).
 - `renderer/gaze-tracking.js`: `setIdle(target)`, the idle glance source.

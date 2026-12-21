@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - "ci/**"
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-lint:
+    name: Python Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        id: setup-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Cache Python lint venv
+        id: cache-lint-venv
+        uses: actions/cache@v6
+        with:
+          path: .venv-lint
+          key: venv-lint-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements-dev.txt') }}
+
+      - name: Install Ruff
+        if: steps.cache-lint-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv-lint
+          .venv-lint/bin/python -m pip install --upgrade pip
+          .venv-lint/bin/pip install -r requirements-dev.txt
+
+      - name: Run Ruff lint check
+        run: .venv-lint/bin/ruff check --output-format=github
+
+  python-tests:
+    name: Python (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        id: setup-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Cache Python test venv
+        id: cache-test-venv
+        uses: actions/cache@v6
+        with:
+          path: .venv-ci
+          key: venv-test-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Install system audio tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install runtime dependencies
+        if: steps.cache-test-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv-ci
+          .venv-ci/bin/python -m pip install --upgrade pip
+          .venv-ci/bin/pip install -r requirements.txt
+
+      - name: Stub sibling Applio directory for default settings tests
+        # Default ApplioSettings checks that ../Applio exists before workers are mocked.
+        run: mkdir -p ../Applio
+
+      - name: Bytecode compile check
+        run: .venv-ci/bin/python -m compileall -q controller tools tests
+
+      - name: Run Python unit tests
+        run: .venv-ci/bin/python -m unittest discover -s tests -v
+
+  renderer-tests:
+    name: Renderer (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node 22
+        id: setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Three.js test dependency
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Run renderer tests
+        run: node --test tests/renderer/*.test.mjs
+
+  repo-hygiene:
+    name: Repo Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate tracked JSON files
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          patterns = [
+              "renderer/*.json",
+              "assets/morphs/*.json",
+              "assets/poses/*.json",
+              "tests/*.json",
+              "package.json",
+              "jsconfig.json",
+          ]
+          files = sorted({p for pat in patterns for p in Path(".").glob(pat)})
+          assert files, "No JSON files matched"
+          for path in files:
+              json.loads(path.read_text(encoding="utf-8"))
+          print(f"Validated {len(files)} JSON files")
+          PY
+
+      - name: Ensure no private assets are tracked
+        run: |
+          tracked="$(git ls-files assets/private)"
+          if [ -n "$tracked" ]; then
+            echo "Private assets must not be tracked:"
+            echo "$tracked"
+            exit 1
+          fi
+
+      - name: Check for merge conflict markers
+        run: |
+          if git grep -n -E '^(<{7} |={7}$|>{7} )'; then
+            echo "Found merge conflict markers above."
+            exit 1
+          fi

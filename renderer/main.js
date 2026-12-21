@@ -72,7 +72,8 @@ import { createAmmoLoader } from "./ammo-loader.js";
 import { filterPhysics } from "./physics-groups.js";
 import { CHEST_TUNING, HIP_TUNING, readTuning, tuneGroup } from "./physics-tuning.js";
 import { PhysicsLayer } from "./physics-layer.js";
-import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose } from "./speech-actions.js";
+import { addMorphTargets, modelFingerprint, validateMorphFile } from "./extra-morphs.js";
+import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose, stopsWhileSpeaking } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
@@ -82,6 +83,10 @@ import {
 
 // Served by renderer/serve.py from the workspace root. Do not rename the PMX.
 const MODEL_URL = "/yidhari-mmd/伊德海莉.pmx";
+/** Extra vertex morphs added after the PMX loads (#299, docs/extra-morphs.md), by status-line label. */
+const EXTRA_MORPHS = Object.freeze({ tongue: "/assets/morphs/tongue.json" });
+/** Why an extra morph file was not added, for the ready status line. */
+let extraMorphNotes = [];
 // Gitignored. Create the track with controller/speech_align.py.
 const SPEECH_SAMPLE = {
   audio: "/assets/private/speech/sample-01.wav",
@@ -494,6 +499,7 @@ async function playSpokenAction(ref, from) {
   const reason = speechActionReason();
   let note;
   if (reason) note = `${label}: ${reason}`;
+  else if (action.layer === "body" && stopsWhileSpeaking(action.name, !speechIdle())) note = `${label}: not while speaking`;
   else if (action.layer === "body") {
     idleMotion.play(action.name, source);
     note = label;
@@ -525,6 +531,8 @@ function refreshActionPlay() {
   // A speech or agent action (#269) has its own gate: speech does not stop it.
   const spokenReason = speechActionReason();
   if (reason && !(spokenSource(idleMotion.playingSource) && !spokenReason)) idleMotion.stop();
+  // Speech never plays over an action that is not speech-safe, even the agent's (#299: the tongue).
+  if (stopsWhileSpeaking(idleMotion.playing, !speechIdle())) idleMotion.stop();
   const tailReason = reason ?? (tentacleWave.enabled ? null : "Tentacle wave is off");
   if (tailReason && !(spokenSource(tentacleSource) && !spokenReason && tentacleWave.enabled)) tentacleWave.stop();
   if (!tentacleWave.playing) tentacleSource = null;
@@ -2295,9 +2303,9 @@ function onModelLoaded(loaded, data) {
       unavailable.push(`${name}: ${expressions.getMissingMorphs(name).join(", ")}`);
     }
   }
-  setStatus(unavailable.length > 0
-    ? `Ready · ${morphCount} morphs · unavailable: ${unavailable.join("; ")}`
-    : `Ready · ${morphCount} morphs`);
+  setStatus([`Ready · ${morphCount} morphs`,
+    ...extraMorphNotes,
+    ...(unavailable.length > 0 ? [`unavailable: ${unavailable.join("; ")}`] : [])].join(" · "));
   scheduleBlink(performance.now() / 1000);
   const transcript = document.querySelector('#bridge-transcript');
   // Page-open greeting (#72): claimed once per page load here, shown on first connect.
@@ -2708,16 +2716,41 @@ function loadModel() {
   setStatus("Loading PMX…");
   const loader = new MMDLoader();
   const resourcePath = THREE.LoaderUtils.extractUrlBase(MODEL_URL);
-  loader.loadPMX(MODEL_URL, (data) => {
+  loader.loadPMX(MODEL_URL, async (data) => {
     try {
       const built = loader.meshBuilder
         .setCrossOrigin(loader.crossOrigin)
         .build(data, resourcePath, onModelProgress, onModelError);
+      await addExtraMorphs(built, data);
       onModelLoaded(built, data);
     } catch (error) {
       onModelError(error);
     }
   }, onModelProgress, onModelError);
+}
+
+/**
+ * Add the extra morph files (#299) to the freshly built mesh, before anything
+ * reads its morphs. A missing, invalid or mismatched file is skipped whole and
+ * its reason kept for the status line; the model loads either way.
+ * @param {THREE.SkinnedMesh} built
+ * @param {{ vertices: { position: number[] }[], morphs: { name: string }[] }} data The parsed PMX.
+ * @returns {Promise<void>}
+ */
+async function addExtraMorphs(built, data) {
+  extraMorphNotes = [];
+  const model = await modelFingerprint(data.vertices);
+  for (const [label, url] of Object.entries(EXTRA_MORPHS)) {
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const morphs = validateMorphFile(await response.json(), model, { existing: Object.keys(built.morphTargetDictionary) });
+      addMorphTargets(built, morphs, (array, size) => new THREE.Float32BufferAttribute(array, size));
+    } catch (error) {
+      extraMorphNotes.push(`${label} morphs refused: ${error.message}`);
+      console.warn(`[morphs] ${url} not added: ${error.message}`);
+    }
+  }
 }
 
 /**

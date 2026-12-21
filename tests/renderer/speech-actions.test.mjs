@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ACTION_CATALOG, MOTION_STEP_LIMIT, SPEECH_ACTIONS_KEY, SPEECH_POSE_HOLD, actionDelay, bindSpeechActionsSetting, motionStep, parseActionRef,
+  ACTION_CATALOG, MOTION_STEP_LIMIT, stopsWhileSpeaking, SPEECH_ACTIONS_KEY, SPEECH_POSE_HOLD, actionDelay, bindSpeechActionsSetting, motionStep, parseActionRef,
   poseSpeechSettings, speechActionBlocked, speechMayPlayPose,
 } from "../../renderer/speech-actions.js";
 import { ACTION_LABELS, ACTIONS, IdleMotion } from "../../renderer/idle-motion.js";
@@ -209,4 +209,15 @@ test("the #282 gestures and the #286 hop are speech-safe catalog actions", () =>
   }
   assert.deepEqual(parseActionRef("tentacle-curl", ACTION_CATALOG, { speaking: true }),
     { layer: "tentacle", name: "curl", ref: "tentacle-curl" });
+});
+
+test("an action that is not speech-safe stops, or never starts, while she speaks (#299)", () => {
+  // The agent's play_action may start the tongue; speech must still never show it.
+  for (const name of ["tongue-out", "tongue-peek", "tehepero", "sneeze"]) {
+    assert.equal(stopsWhileSpeaking(name, true), true, name);
+    assert.equal(stopsWhileSpeaking(name, false), false, `${name} plays when she is quiet`);
+  }
+  for (const name of ["tilt-left", "nod-yes", "hop"]) assert.equal(stopsWhileSpeaking(name, true), false, name);
+  assert.equal(stopsWhileSpeaking(null, true), false, "nothing playing");
+  assert.equal(stopsWhileSpeaking("moonwalk", true), false, "unknown names are not ours to stop");
 });

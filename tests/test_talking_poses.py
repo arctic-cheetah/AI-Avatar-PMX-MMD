@@ -28,7 +28,7 @@ TALKING_POSES = {
     "palms-up": {"右", "左"},
     "finger-wag": {"右"},  # #297: point-up with a wrist swing
 }
-ARM_BONES = {"肩P", "肩", "腕", "腕捩", "ひじ", "手捩", "手首"} | {
+ARM_BONES = {"肩P", "肩", "腕", "腕捩", "ひじ", "手捩", "手首", "ダミー"} | {
     finger + joint
     for finger, joints in (("親指", "０１２"), ("人指", "１２３"), ("中指", "１２３"), ("薬指", "１２３"), ("小指", "１２３"))
     for joint in joints

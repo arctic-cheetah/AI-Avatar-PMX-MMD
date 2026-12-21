@@ -63,6 +63,15 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(ACTIONS[name]["speech"])
 
+    def test_tongue_actions_are_body_face_actions_that_never_play_while_speaking(self):
+        # The tongue fights lip sync (#299): buttons, idle picks and play_action only.
+        for name in ("tongue-out", "tongue-peek", "tehepero"):
+            with self.subTest(name=name):
+                self.assertEqual(ACTIONS[name].get("layer", "body"), "body")
+                self.assertFalse(ACTIONS[name]["speech"])
+                self.assertIsNone(resolve_action(name, ACTIONS))
+                self.assertEqual(resolve_action(name, ACTIONS, speaking=False), name)
+
     def test_gestures_are_speech_safe(self):
         for name in ("glance", "tilt-left", "tilt-right", "shrug-both", "wink-left",
                      "eyebrow-raise", "shy-look-away", "tentacle-perk",
@@ -135,6 +144,13 @@ class TagTests(unittest.TestCase):
             events = parse(["A [@moonwalk] B [@sneeze] C [@pose:../x] D [@] E [@pose:] F"])
         self.assertEqual([e for e in events if e["type"] == "action"], [])
         self.assertEqual(spoken(events), "A  B  C  D  E  F")
+
+    def test_tongue_tags_are_dropped_from_speech(self):
+        # Speech never shows the tongue (#299): the bridge refuses the tag, the words stay.
+        with self.assertLogs("controller.bridge", "WARNING"):
+            events = parse(["Oops [@tongue-out] teehee [@tehepero] bye [@tongue-peek] now"])
+        self.assertEqual([e for e in events if e["type"] == "action"], [])
+        self.assertEqual(spoken(events), "Oops  teehee  bye  now")
 
     def test_a_reply_keeps_up_to_eight_actions(self):
         # The user asked for up to 8 action tags per reply (27 Nov 2026).
@@ -217,6 +233,8 @@ class PromptTests(unittest.TestCase):
         prompt = system_prompt(CATALOG, actions=ACTIONS)
         self.assertIn("[@tilt-left]", prompt)
         self.assertNotIn("[@sneeze]", prompt)
+        self.assertNotIn("[@tongue-out]", prompt)
+        self.assertNotIn("[@tehepero]", prompt)
         self.assertIn("[@pose:", prompt)
 
 

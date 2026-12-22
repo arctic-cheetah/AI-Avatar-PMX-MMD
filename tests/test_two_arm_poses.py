@@ -1,7 +1,8 @@
-"""Two-arm and contact poses (#284): gasshō, heart hands, facepalm, arms crossed.
+"""Two-arm and contact poses (#284): gasshō, heart hands, facepalm, arms crossed, finger heart.
 
 Drafted in Blender, then posed by the user (gasshō, heart hands and arms
-crossed are the user's own). Each is checked as a committed file: it parses,
+crossed are the user's own; the user re-posed the finger heart with both hands
+on 21 Dec 2026). Each is checked as a committed file: it parses,
 moves the arms it should (plus a little neck or chest bow for gasshō and the
 heart), keeps any face to the user's wink, and has a sidecar that tells the
 agent when it fits. See docs/speech-actions.md.
@@ -25,6 +26,7 @@ from vpd_lib import parse_vpd  # noqa: E402
 POSES = {
     "gassho": ({"右", "左"}, {"上半身2", "首"}, True),
     "heart-hands": ({"右", "左"}, {"首"}, True),
+    "finger-heart": ({"右", "左"}, {"首"}, True),
     "facepalm": ({"右"}, set(), False),
     "arms-crossed": ({"右", "左"}, set(), False),
 }

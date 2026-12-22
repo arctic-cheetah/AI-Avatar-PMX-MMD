@@ -47,7 +47,7 @@ PRONUNCIATIONS = {
     'comparisons': 'kəmpˈɛɹːɪsənz',
 }
 SPAN_PUNCTUATION = frozenset(',.!?…;:—"\'()')
-CLAUSE_ENDS = ',.!?…;:—–"“”()'  # a word ending in one of these ends its clause
+CLAUSE_ENDS = tuple(',.!?…;:—–"“”()')  # a word ending in one of these ends its clause
 
 
 @dataclass(frozen=True)
@@ -70,10 +70,13 @@ LIVE_ADJECTIVE_CONTRACTIONS = ("'m", "'re", "'s")
 LIVE_QUESTION_START = frozenset({'is', 'are', 'was', 'were', 'am', "isn't", "aren't", "wasn't", "weren't"})
 LIVE_HELPERS = frozenset({
     'to', 'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must', 'do', 'does', 'did',
-    "don't", "doesn't", "didn't", "won't", "can't", 'cannot', "wouldn't", "couldn't", "shouldn't",
-    'still', 'also', 'never', 'always', 'often', 'usually', 'just'})
+    "don't", "doesn't", "didn't", "won't", "can't", 'cannot', "wouldn't", "couldn't", "shouldn't", "let's"})
 LIVE_HELPER_CONTRACTIONS = ("'ll", "'d")
-LIVE_RELATIVES = frozenset({'who', 'that', 'which', 'where', 'only'})
+# Adverbs come before both readings ("is still live", "still live longer"), so the word before them decides.
+LIVE_ADVERBS = frozenset({
+    'still', 'also', 'never', 'always', 'often', 'usually', 'just', 'really', 'now', 'already', 'finally'})
+LIVE_WH = frozenset({'who', 'that', 'which', 'where'})  # a clause inside a question: "Is this where you live?"
+LIVE_RELATIVES = LIVE_WH | {'only'}
 LIVE_SUBJECTS = {'live': frozenset({'i', 'you', 'we', 'they'}), 'lives': frozenset({'he', 'she', 'it'})}
 LIVE_FOLLOWERS = frozenset({  # words that follow the verb, not the adjective ("live longer", "lives on")
     'longer', 'there', 'here', 'on', 'in', 'at', 'with', 'near', 'alone', 'together', 'forever',
@@ -85,40 +88,49 @@ LIVE_NOT_SUBJECTS = frozenset({  # words before "live" that are not a noun subje
     'my', 'your', 'our', 'their', 'his', 'her', 'its', 'this', 'these', 'those', 'many', 'few', 'some',
     'all', 'no', 'every', 'very', 'so', 'more', 'most', 'of', 'from', 'in', 'on', 'at', 'for', 'with',
     'and', 'or', 'but', 'not', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
-    'ten'})
+    'ten', 'me', 'us', 'him', 'them', 'it'})  # object pronouns: "Catch us live on Twitch" is the adverb
+
+
+def _ends_clause(word: str) -> bool:
+    return word.rstrip("'’").endswith(CLAUSE_ENDS)
+
+
+def _core(word: str) -> str:
+    return word.strip(WORD_EDGES).replace('’', "'").lower()
 
 
 def _clause(words: list[str], index: int) -> tuple[list[str], list[str]]:
     """The lower-case words (without punctuation) before and after words[index] in its clause."""
     start = index
-    while start > 0 and not words[start - 1].rstrip("'’").endswith(tuple(CLAUSE_ENDS)):
+    while start > 0 and not _ends_clause(words[start - 1]):
         start -= 1
     end = index
-    while end < len(words) and not words[end].endswith(tuple(CLAUSE_ENDS)):
+    while end < len(words) and not _ends_clause(words[end]):
         end += 1
-    def core(word):
-        return word.strip(WORD_EDGES).replace('’', "'").lower()
-    return [core(w) for w in words[start:index]], [core(w) for w in words[index + 1:end + 1]]
+    return [_core(w) for w in words[start:index]], [_core(w) for w in words[index + 1:end + 1]]
 
 
 def _live_sense(words: list[str], index: int) -> str | None:
-    word = words[index].strip(WORD_EDGES).lower()
+    word = _core(words[index])
     before, after = _clause(words, index)
-    prev = before[-1] if before else None
+    leading = [w for w in before if w not in LIVE_ADVERBS]
+    prev = leading[-1] if leading else None
     next_ = after[0] if after else None
     window = before[-3:] + [word] + after[:3]
-    if prev == 'long' or 'live and let live' in ' '.join(window):
+    if before == ['long'] or 'live and let live' in ' '.join(window):
+        return 'verb'
+    if prev in LIVE_HELPERS:  # before the contractions, so "let's" is not "it's"
         return 'verb'
     if prev is not None and (prev in LIVE_ADJECTIVE_AFTER or prev.endswith(LIVE_ADJECTIVE_CONTRACTIONS)):
         return 'adjective'
-    if prev is not None and (prev in LIVE_HELPERS or prev.endswith(LIVE_HELPER_CONTRACTIONS)):
+    if prev is not None and prev.endswith(LIVE_HELPER_CONTRACTIONS):
         return 'verb'
-    if before and before[0] in LIVE_QUESTION_START:  # "Are you live?", "Is the bridge live?"
-        return 'adjective'
+    if before and before[0] in LIVE_QUESTION_START and not LIVE_WH.intersection(before):
+        return 'adjective'  # "Are you live?", "Is the bridge live?"
     followed = next_ is None or next_ in LIVE_FOLLOWERS
     if prev in LIVE_RELATIVES and followed:
         return 'verb'
-    if prev in LIVE_SUBJECTS[word]:
+    if prev in LIVE_SUBJECTS.get(word, ()):
         return 'verb'
     if (prev is not None and next_ in LIVE_FOLLOWERS and prev.isalpha() and prev not in LIVE_NOT_SUBJECTS
             and not prev.endswith(('ed', 'ing'))):

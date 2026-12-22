@@ -690,8 +690,14 @@ imperative and in set phrases.
 
 | Word | Reading | Picked when |
 | --- | --- | --- |
-| live / lives | `lɪv(z)` (verb) | after a pronoun or a noun subject when a word such as *longer*, *there*, *on*, *in* follows; after *to*, helper verbs (*can*, *will*, *do*, *don't* …), *who*, *that*, *where*, *only*; *Live* opening a sentence before *your*, *a*, *and*, *it*, *the*, *with*; the set phrases *long live* and *live and let live* |
-| live / lives | `laɪv(z)` (adjective) | after *go*/*going*/*went*, *is*/*are*/*be*/*'m*/*'re*/*'s*, *a*/*an*/*the*; at the end of a clause that has *is*/*are* earlier ("Are you live?") |
+| live / lives | `lɪv(z)` (verb) | after a subject pronoun, or a noun subject when a word such as *longer*, *there*, *on*, *in* follows; after *to*, *let's* and helper verbs (*can*, *will*, *do*, *don't* …); after *who*, *that*, *where*, *only*; *Live* opening a clause before *your*, *a*, *and*, *it*, *the*, *with*; the set phrases *long live* (opening the clause) and *live and let live* |
+| live / lives | `laɪv(z)` (adjective) | after *go*/*going*/*went*, *is*/*are*/*be*/*'m*/*'re*/*'s* (not *let's*), *a*/*an*/*the*; in a clause opening with *is*/*are* ("Are you live?"), unless *where*, *who*, *that* or *which* comes first ("Is this where you live?") |
+
+Adverbs such as *still*, *just*, *always*, *never* come before both readings, so
+the rule looks at the word before them ("The stream is still live", "Cats still
+live longer"). An object pronoun (*me*, *us*, *him*, *them*, *it*) is not a
+subject: in "Catch us live on Twitch" the word is the adverb, so espeak's `laɪv`
+stays (PR #320 review).
 
 When no rule applies (for example "Cats live.", "Live music", "Nine lives") the
 worker keeps espeak's guess, so what was right stays right. "Lives" opening a

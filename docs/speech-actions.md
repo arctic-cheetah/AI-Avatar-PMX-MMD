@@ -222,12 +222,11 @@ Five poses give her hands something to do while she talks, and `finger-wag` (#29
 
 ### One-arm poses, set 2 (#283)
 
-Eight more poses for everyday talk. Each has a sidecar so the agent knows
+Seven more poses for everyday talk. Each has a sidecar so the agent knows
 when it fits:
 
 | Pose | Hand | Fits | While speaking |
 | --- | --- | --- | --- |
-| `finger-heart` | Her left thumb crossed over a half-raised index finger (a finger heart, the "love V") | Love, affection, "I like you" | ✅ |
 | `hand-to-ear` | Her right hand raised beside her ear | Listening, "pardon?", waiting for an answer | ✅ |
 | `chotto-wave` | Her right hand upright and side-on in front of her chin (ちょっと, chotto) | "No, not me!", a modest denial | ✅ |
 | `so-so` | Her right hand flat, palm down, above her chest, rocking side to side (#302) | "Kinda", "so-so", "maybe" | ✅ |
@@ -238,38 +237,37 @@ when it fits:
 
 - **Counting:** `point-up` (#275) is "one". The user posed the counting
   poses, and their faces stay as they made them, with no morph.
-- **The wink:** the five new poses wear the face from the user's
+- **The wink:** the four new poses wear the face from the user's
   `thumbs-up`: `ウィンク` 1, `にやり` 0.6, `笑い` 0.3 and `お` 0.25. The user
   asked for it on 4 December 2026. While she speaks, `HeldPose.quietMouth`
   leaves the mouth to lip sync, so only the wink and the smile show.
 - **How they were made:**
   - Drafted in Blender (Goo Engine 4.4), using the arm solve and palm search
     from #275.
-  - `finger-heart` starts from the user's `thumbs-up` fist. The index finger
-    is raised halfway and the thumb crosses over it. The user then tweaked
-    the thumb and index finger by hand.
+  - `finger-heart` was drafted here from the user's `thumbs-up` fist, then
+    re-posed by the user with both hands (now in the two-arm set below).
   - The working file is `assets/private/blender/one-arm-poses.blend`.
 - **Clearance**, against her body mesh including her hair: no hand vertex is
   inside her for any pose. `hand-to-ear` first went 71 vertices into her bob
-  and was moved out to 3.8 cm. `finger-heart` and `finger-to-lips` rest
-  against her collar and lips. The grids are in
+  and was moved out to 3.8 cm. `finger-to-lips` rests against her lips. The grids are in
   `assets/private/talking-poses/` (gitignored).
 - **Not in this set:** the finger wag is motion, tracked in #297.
 
 ### Two-arm and contact poses (#284)
 
-Four poses where her hands meet each other or touch her face:
+Five poses where her hands meet each other or touch her face, or both hands gesture together:
 
 | Pose | Hands | Fits |
 | --- | --- | --- |
 | `gassho` | 合掌 (gasshō): palms pressed together before her chest, with a small bow of the chest and neck and a wink | "Onegai", thanks, "itadakimasu" |
 | `heart-hands` | Both hands form a heart in front of her chin, with a small bow of the neck and a wink | Love, affection, a sweet moment |
+| `finger-heart` | A finger heart in both hands (each thumb crossed over the index finger, the "love V"), with a small neck tilt and a wink | Love, affection, "I like you" |
 | `facepalm` | Her right palm resting on her forehead | A very cursed bug, "oh no" |
 | `arms-crossed` | Her arms crossed under her bust | Playful sulking, "hmph" |
 
-All four play while she speaks.
+All five play while she speaks.
 
-- **The wink:** `gassho` and `heart-hands` wear the user's second wink
+- **The wink:** `gassho`, `heart-hands` and `finger-heart` wear the user's second wink
   (`ウィンク２`) with `お２` and a grin (`にやり２` or `にやり`). The mouth
   morphs are PMX panel 3, so `HeldPose.quietMouth` gives the mouth back to
   lip sync while she speaks.
@@ -278,7 +276,8 @@ All four play while she speaks.
 - **How they were made:**
   - Drafted in Blender (Goo Engine 4.4). A hand-to-hand check sits beside the
     body check.
-  - The user posed `gassho`, `heart-hands` and `arms-crossed` by hand. Shapes
+  - The user posed `gassho`, `heart-hands`, `arms-crossed` and the two-hand
+    `finger-heart` (21 Dec 2026) by hand. Shapes
     where hands meet are where a numeric solve kept going wrong (an
     upside-down heart, two fists).
   - `facepalm` is the fitted draft.
@@ -292,6 +291,7 @@ All four play while she speaks.
   | `heart-hands` | 0 / 0 | 168 | The fingertips interlock at the top of the heart; it reads cleanly in the grids |
   | `facepalm` | 0 | — | Rests 0.9 cm off her bangs; the first draft sank 94 vertices into her forehead |
   | `arms-crossed` | 0 / 47 | 0 | The left hand grips her side under the bust |
+  | `finger-heart` | not yet measured | — | Re-posed with both hands on 21 Dec 2026 |
 
   The grids are in `assets/private/talking-poses/` (gitignored).
 - **Framing:** in the default Bust view, `gassho` sits at the bottom edge and

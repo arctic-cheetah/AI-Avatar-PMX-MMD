@@ -8,7 +8,8 @@ Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words 
 import importlib.util
 import unittest
 
-from controller.kokoro_worker import HETERONYMS, PRONUNCIATIONS, aligned, needs_respelling, respell_phonemes
+from controller.kokoro_worker import (HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned, needs_respelling,
+                                     respell_phonemes)
 import test_contours  # the module, not its TestCase class, so its tests do not run twice here
 
 
@@ -92,6 +93,31 @@ UNCERTAIN_LIVE = [
 ]
 
 
+# Streaming phrasing from the PR #320 review: adverbs, object pronouns, "a long live show" and
+# verbs inside questions. espeak's phonemes (16 Dec 2026) → what the rule must give.
+STREAMING_LIVE = [
+    # adverbs come before both readings, so the word before them decides
+    ('We are always live on Fridays.', 'wiː ɑːɹ ˈɔːlweɪz lˈaɪv ˌɔn fɹˈaɪdeɪz.',
+     'wiː ɑːɹ ˈɔːlweɪz lˈaɪv ˌɔn fɹˈaɪdeɪz.'),
+    ('The stream is still live.', 'ðə stɹˈiːm ɪz stˈɪl lˈɪv.', 'ðə stɹˈiːm ɪz stˈɪl lˈaɪv.'),
+    ("We're just live tonight.", 'wɪɹ dʒˈʌst lˈɪv tənˈaɪt.', 'wɪɹ dʒˈʌst lˈaɪv tənˈaɪt.'),
+    ('Is it still live?', 'ɪz ɪt stˈɪl lˈɪv?', 'ɪz ɪt stˈɪl lˈaɪv?'),
+    ('Cats still live longer.', 'kˈæts stˈɪl lˈɪv lˈɔŋɡɚ.', 'kˈæts stˈɪl lˈɪv lˈɔŋɡɚ.'),
+    ('They never live alone.', 'ðeɪ nˈɛvɚ lˈɪv ɐlˈoʊn.', 'ðeɪ nˈɛvɚ lˈɪv ɐlˈoʊn.'),
+    # an object pronoun is not a subject: "live" here is the adverb
+    ('Catch us live on Twitch!', 'kˈætʃ ˌʌs lˈaɪv ˌɔn twˈɪtʃ!', 'kˈætʃ ˌʌs lˈaɪv ˌɔn twˈɪtʃ!'),
+    ('Join us live at 7.', 'dʒˈɔɪn ˌʌs lˈaɪv æt sˈɛvən.', 'dʒˈɔɪn ˌʌs lˈaɪv æt sˈɛvən.'),
+    ('Watch it live on stream.', 'wˈɑːtʃ ɪt lˈaɪv ˌɔn stɹˈiːm.', 'wˈɑːtʃ ɪt lˈaɪv ˌɔn stɹˈiːm.'),
+    # "long live" is the set phrase only when it opens the clause
+    ('We did a long live show.', 'wiː dˈɪd ɐ lˈɔŋ lˈaɪv ʃˈoʊ.', 'wiː dˈɪd ɐ lˈɔŋ lˈaɪv ʃˈoʊ.'),
+    # a verb after where/who inside a question stays a verb
+    ('Is this where you live?', 'ɪz ðɪs wˌɛɹ juː lˈɪv?', 'ɪz ðɪs wˌɛɹ juː lˈɪv?'),
+    ('Are there people who live here?', 'ɑːɹ ðɛɹ pˈiːpəl hˌuː lˈɪv hˈɪɹ?', 'ɑːɹ ðɛɹ pˈiːpəl hˌuː lˈɪv hˈɪɹ?'),
+    # "let's" is not "it's"
+    ("Let's live a little.", 'lˈɛts lˈaɪv ɐ lˈɪɾəl.', 'lˈɛts lˈɪv ɐ lˈɪɾəl.'),
+    ("Let's go live!", 'lˈɛts ɡˌoʊ lˈaɪv!', 'lˈɛts ɡˌoʊ lˈaɪv!'),
+]
+
 class HeteronymTests(unittest.TestCase):
     """"live"/"lives" (#313): espeak says the verb as laɪv after a noun, as an imperative and in set phrases."""
 
@@ -132,6 +158,19 @@ class HeteronymTests(unittest.TestCase):
         # Only lɪv/laɪv are swapped; anything else espeak says is left as it is.
         self.assertEqual(respell_phonemes('Cats live longer.', 'kˈæts lˈaɪf lˈɔŋɡɚ.'), 'kˈæts lˈaɪf lˈɔŋɡɚ.')
 
+    def test_streaming_phrasing(self):
+        for text, phonemes, expected in STREAMING_LIVE:
+            with self.subTest(text=text):
+                self.assertEqual(respell_phonemes(text, phonemes), expected)
+
+    def test_a_quote_after_punctuation_ends_the_clause_both_ways(self):
+        self.assertEqual(_clause(["Live", "longer,'", 'cats'], 0), ([], ['longer']))
+        self.assertEqual(_clause(["said,'", 'live', 'longer'], 1), ([], ['longer']))
+
+    def test_the_rule_does_not_fail_on_other_forms(self):
+        # A future "lived"/"living" entry may reuse the rule; unknown forms have no subjects.
+        self.assertIsNone(_live_sense(['it', 'lived'], 1))
+
     def test_the_table_is_for_heteronyms(self):
         self.assertEqual(set(HETERONYMS), {'live', 'lives'})
         self.assertFalse(needs_respelling('Lively music.'))
@@ -142,7 +181,7 @@ class RealEspeakHeteronymTests(unittest.TestCase):
     def test_every_issue_row_with_real_espeak(self):
         from kokoro_onnx.tokenizer import Tokenizer
         tokenizer = Tokenizer()
-        for text, _, expected in LIVE_CASES:
+        for text, _, expected in LIVE_CASES + STREAMING_LIVE:
             with self.subTest(text=text):
                 phonemes = tokenizer.phonemize(text, 'en-us')
                 self.assertEqual(respell_phonemes(text, phonemes), expected)

@@ -53,8 +53,8 @@ Yidhari avatar alongside written replies:
   per reply as the words carry, with inline `[mood]` tags; one mood is fine
   when the words carry one feeling. Change moods at natural phrase boundaries
   and never put the same mood twice in a row, even at a different weight.
-  Default to quiet moods (calm, composed, soft-smile, neutral, attentive,
-  thinking) at about 0.4–0.6 weight; use a strong mood only when the words
+  Default to quiet moods, such as calm, composed, soft-smile, neutral,
+  attentive and thinking, at about 0.4–0.6 weight; use a strong mood only when the words
   really carry that feeling (#331).
 - `set_mood` — show an expression without speaking, such as `thinking` during
   long work.

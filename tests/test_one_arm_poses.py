@@ -1,8 +1,9 @@
-"""One-arm gesture poses, set 2 (#283): eight Blender VPD poses for everyday talk.
+"""One-arm gesture poses, set 2 (#283): seven Blender VPD poses for everyday talk.
 
-The finger heart, hand to ear, chotto wave, so-so and finger to lips (drafted
+The hand to ear, chotto wave, so-so and finger to lips (drafted
 in Blender, then polished by the user), and the user's counting poses (two,
-three and four fingers up). Each is checked as a committed file: it parses,
+three and four fingers up). The finger heart was re-posed by the user with
+both hands on 21 Dec 2026, so it is checked in test_two_arm_poses.py. Each is checked as a committed file: it parses,
 moves one arm, keeps any face to the wink the user asked for, and has a
 sidecar that tells the agent when it fits. See docs/speech-actions.md.
 """
@@ -23,7 +24,6 @@ from vpd_lib import parse_vpd  # noqa: E402
 
 # Pose name → (the arm it moves, plays while she speaks, winks).
 POSES = {
-    "finger-heart": ("左", True, True),
     "hand-to-ear": ("右", True, True),
     "chotto-wave": ("右", True, True),
     "so-so": ("右", True, True),

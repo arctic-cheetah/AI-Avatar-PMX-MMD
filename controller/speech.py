@@ -20,11 +20,11 @@ import math
 import re
 import secrets
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from controller.kokoro_worker import AWW_WORD, MAX_EMPHASIS, MAX_SPANS, WORD_EDGES as AWW_EDGES
-from controller.prosody import Prosody, combine, prosody_for, punctuation_prosody
+from controller.prosody import PhrasePlan, Prosody, combine, phrase_plan, prosody_for, punctuation_prosody
 from controller.speech_align import align
 from controller.speech_buffer import BUFFERING_MODES, DEFAULT_MAX_HOLD, SynthesisRate
 from controller.speech_trim import FRAGMENT_TAIL_KEEP, MAX_TAIL_KEEP, apply_gain, ending, trim_clip
@@ -53,6 +53,7 @@ ENDEARMENTS = frozenset({
     "sweetheart", "honey", "darling", "dear", "dearest", "sweetie", "love", "babe",
     "baby", "cutie", "hun", "sweetpea", "sugar", "angel", "precious", "pumpkin", "treasure",
 })
+PUNCTUATION_HZ = 340.0
 QUESTION_PEAK = 0.7  # a question's rise peaks 70 % into its last word (measured on RVC)
 # Dynamic emphasis (#83): words said deeper and drawn out ("buuut", sarcastic "suuure").
 DRAWL_OPENERS = frozenset({"but", "well", "so", "now", "okay"})
@@ -134,6 +135,7 @@ class ApplioSettings:
     kokoro_python: Path | None = None
     sentence_tail: float = 0.4  # silence kept after a sentence: the gap between clips
     fragment_tail: float = FRAGMENT_TAIL_KEEP  # after a mood-tag fragment
+    voice_profiles: bool = False
     mood_prosody: bool = True  # mood tags also nudge speed, pauses and RVC pitch (#29)
     punctuation_cadence: bool = True  # endings, ! pitch, … pace, dashes shape delivery (#84)
     ellipsis_tail: float = 0.6  # used with punctuation_cadence
@@ -142,6 +144,7 @@ class ApplioSettings:
     emphasis: bool = True  # Kokoro: pause before *word* emphasis from the LLM (#84)
     emphasis_pause: float = 0.12
     interjection_contours: bool = True  # Kokoro: "Aww"/"Ooh" rise then fall (#84)
+    bend_ceiling_hz: float | None = None
     interjection_bend: float = 8.0  # semitones at the peak: about one octave with Kokoro's rise (#84)
     word_lifts: bool = True  # Kokoro: lift endearments in address and the word before ! (#84)
     word_lift_bend: float = 4.0  # semitones at the lift's peak
@@ -186,6 +189,7 @@ class ApplioSettings:
             "voice": self.voice,
             "rate": self.rate,
             "pitch": self.pitch,
+            "bend_ceiling_hz": self.bend_ceiling_hz,
             "index_rate": self.index_rate,
             "volume_envelope": self.volume_envelope,
             "protect": self.protect,
@@ -214,6 +218,9 @@ class ApplioSettings:
             value = getattr(self, name)
             if not math.isfinite(value) or not 0.0 <= value <= MAX_TAIL_KEEP:
                 raise ValueError(f"{name} must be between 0 and {MAX_TAIL_KEEP} seconds.")
+        if self.bend_ceiling_hz is not None and (
+                not math.isfinite(self.bend_ceiling_hz) or self.bend_ceiling_hz <= 0):
+            raise ValueError("bend_ceiling_hz must be finite and positive.")
         if not math.isfinite(self.interjection_bend) or abs(self.interjection_bend) > 12.0:
             raise ValueError("interjection_bend must be between -12 and 12 semitones.")
         if not math.isfinite(self.word_lift_bend) or abs(self.word_lift_bend) > 12.0:
@@ -776,10 +783,12 @@ class ApplioWorker:
         holds: tuple[tuple[int, float], ...] = (),
         lifts: tuple[int, ...] = (),
         rises: tuple[int, ...] = (),
+        punctuation_word: int | None = None,
         quotes: tuple[tuple[int, int], ...] = (),
         drawls: tuple[int, ...] = (),
         endearments: tuple[int, ...] = (),
         elongated: tuple[tuple[int, float], ...] = (),
+        profile: PhrasePlan | None = None,
         delivered: tuple[tuple[int, float | None, float | None, bool], ...] = (),
     ) -> dict:
         """Synthesise ``text`` into ``source`` and convert into ``output``.
@@ -815,14 +824,42 @@ class ApplioWorker:
         pace = self.settings.quote_pace
         paces = [[first, last, pace] for first, last in quotes][:MAX_SPANS] if pace != 1.0 else []
         spanned = tuple(dict.fromkeys([*contours, *drawls, *row_bends, *rises, *quoted, *lifts]))[:MAX_SPANS]
+        if punctuation_word is not None and punctuation_word not in spanned:
+            spanned = (*spanned[:MAX_SPANS - 1], punctuation_word)
+        source_text = text
+        accents = {}
+        question_peak_seconds = None
+        tender_word = None
+        if profile:
+            # Reserve the worker's limited spans for existing word effects first.
+            accents = {i: value for i, value in profile.accents if i not in spanned}
+            spanned = (*spanned, *accents)[:MAX_SPANS]
+            if profile.pace and profile.pace[0] in accents and profile.pace[0] in spanned:
+                paces.append(list(profile.pace))
+            if profile.tender and endearments:
+                last = endearments[-1]
+                if last in spanned and last not in seconds and last not in contours:
+                    tender_word = last
+                    paces.append([last, last, round(1 - .21 * profile.tender, 4)])
+            if (profile.mischievous and rises and rises[-1] in spanned
+                    and rises[-1] not in seconds and rises[-1] not in contours):
+                # D stretches the final vowel. Delay the peak so the onset stays soft.
+                last = rises[-1]
+                paces.append([last, last, round(1 - .19 * profile.mischievous, 4)])
+                question_peak_seconds = round(.095 + .060 * profile.mischievous, 4)
+            if profile.surprise and re.match(r"^wait,\s+you['’]re\b", text, re.I):
+                source_text = text.replace(",", ":", 1)
         if self.kokoro is not None:
             source_metrics = await self.kokoro.request(
-                text, source, output, run,
+                source_text, source, output, run,
                 fields={
                     **self._kokoro_fields(prosody, emphasis, spanned),
                     **({"holds": held} if held else {}),
                     **({"stretch": stretch} if stretch else {}),
                     **({"paces": paces} if paces else {}),
+                    # Kokoro's paced pass can insert a second gap after the opening "Oh,".
+                    **({"clause_pause": 0.} if question_peak_seconds and text.count(",") == 1
+                       and text.lower().startswith("oh,") else {}),
                 },
             )
         request_id = secrets.token_hex(8)
@@ -845,12 +882,27 @@ class ApplioWorker:
                     semitones, peak = row_bends[word]
                     bends.append([start, end, semitones, *([] if peak is None else [peak])])
                 elif word in rises:  # a question rises against Kokoro's fall
-                    bends.append([start, end, self.settings.question_rise_bend, QUESTION_PEAK])
+                    amount = self.settings.question_rise_bend
+                    bends.append(profile.question(start, end, amount, QUESTION_PEAK) if profile
+                                 else [start, end, amount, QUESTION_PEAK])
                 elif word in lifts:
                     lift = self.settings.endearment_bend if word in endearments else self.settings.word_lift_bend
-                    bends.append([start, end, lift])
+                    if word == tender_word and lift == ApplioSettings.endearment_bend:
+                        bends.append([start, end, lift - 2 * profile.tender, .43])
+                    else:
+                        bends.append([start, end, lift])
+                elif word in accents:
+                    peak = (.4 if word == 0 else .55) if profile.tender else .45
+                    bends.append([start, end, accents[word], peak])
                 else:
                     continue
+                # Keep the chosen contour and let RVC fit its height to the voiced frames.
+                if word == punctuation_word and bends[-1][2] > 0:
+                    if len(bends[-1]) == 3:
+                        bends[-1].append(.4)
+                    bends[-1].append(PUNCTUATION_HZ)
+                    if question_peak_seconds and word in rises:
+                        bends[-1].append(question_peak_seconds)
                 bent.append(word)
             dipped = 0
             for first, last in quotes:  # one gentle dip across the whole quotation
@@ -1010,6 +1062,13 @@ async def synthesise(
                 merged = tuple(dict.fromkeys([*options.get("emphasis", ()), *firsts]))
                 options["emphasis"] = merged[:MAX_EMPHASIS]  # a pause before each quote
         if settings.word_lifts and settings.tts_provider == "kokoro":
+            # Non-default semitone settings retain the fixed-bend behaviour.
+            mark = ending(text)
+            if ((mark == "exclaim" and settings.word_lift_bend == ApplioSettings.word_lift_bend)
+                    or (mark == "question" and settings.question_rise_bend == ApplioSettings.question_rise_bend)):
+                words = spoken_words(text)
+                if words:
+                    options["punctuation_word"] = len(words) - 1
             rises = question_words(text)
             lifts = tuple(index for index in lift_words(text) if index not in rises)
             if rises:
@@ -1061,6 +1120,21 @@ async def synthesise(
             endearments = tuple(i for i in endearment_words(text) if i in options["lifts"])
             if endearments:
                 options["endearments"] = endearments
+        if (settings.voice_profiles and settings.mood_prosody and settings.tts_provider == "kokoro"
+                and not options.get("quotes")):
+            words = spoken_words(text)
+            address = ending(text) == "sentence" and len(words) - 1 in options.get("endearments", ())
+            profile = phrase_plan(segment.expression, segment.weight, words, address=address)
+            if profile:
+                options["profile"] = profile
+                if profile.tender:
+                    prosody = replace(prosody, speed=round(prosody.speed * (1 - .05 * profile.tender), 4))
+                # Leave a beat after surprised “already?” without stretching the vowel.
+                if (profile.surprise and tails.get("question_tail") == ApplioSettings.question_tail
+                        and ending(text) == "question" and words[-1].strip(WORD_EDGES).lower() == "already"):
+                    tails["question_tail"] += .05
+                if profile.surprise and "," in text:
+                    prosody = replace(prosody, clause_pause=1 + .6 * profile.surprise)
         reply = await worker.request(text, source, wav, run, prosody=prosody, **options)
         # Trim before aligning so the lip-sync timings match the audio that plays.
         trim = await asyncio.to_thread(trim_clip, source, wav, text, **tails)

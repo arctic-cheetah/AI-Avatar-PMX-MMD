@@ -83,6 +83,58 @@ class HookTests(unittest.TestCase):
                 return coarse_pitch(f0, MEL_MIN, MEL_MAX), f0
         return FakePipe
 
+    def test_target_fits_one_smooth_bend_to_the_voiced_word(self):
+        for amount, peak in [(4., .4), (9., .7)]:
+            cls = self.fake_pipeline_class()
+            bends = [[.2, .6, amount, peak, 340.]]
+            validate_bends(bends)
+            install_f0_bend(cls, lambda: bends)
+            coarse, hz = cls().get_f0(None, 200)
+            self.assertAlmostEqual(max(hz), 340., places=3)
+            self.assertEqual(hz[:121], [220.] * 121)
+            self.assertEqual(hz[160:], [220.] * 40)
+            self.assertEqual(coarse, coarse_pitch(hz, MEL_MIN, MEL_MAX))
+            self.assertLess(hz[159], 225.)
+            if peak == .7:
+                self.assertLess(hz.index(max(hz)), 135)  # before the weak tail
+
+    def test_later_peak_on_stretched_question_keeps_the_same_target(self):
+        cls = self.fake_pipeline_class()
+        bends = [[.2, .69, 9., .7, 340., .155]]
+        validate_bends(bends)
+        install_f0_bend(cls, lambda: bends)
+        _, hz = cls().get_f0(None, 200)
+        self.assertAlmostEqual(max(hz), 340.)
+        self.assertIn(hz.index(max(hz)), (135, 136))
+        for invalid in [0., -.1, 2., True]:
+            with self.assertRaises(ValueError):
+                validate_bends([[.2, .69, 9., .7, 340., invalid]])
+
+    def test_question_peaks_before_pitch_tracking_drops_out(self):
+        cls = self.fake_pipeline_class()
+        def get_f0(self, x, p_len):
+            hz = [0.] * p_len
+            hz[121:133] = [215.] * 12
+            return coarse_pitch(hz, MEL_MIN, MEL_MAX), hz
+        cls.get_f0 = get_f0
+        install_f0_bend(cls, lambda: [[.2, .6, 9., .7, 340.]])
+        _, hz = cls().get_f0(None, 200)
+        self.assertAlmostEqual(max(hz), 340.)
+        self.assertFalse(any(hz[133:]))
+
+    def test_target_preserves_silence_high_notes_and_octave_limit(self):
+        cls = self.fake_pipeline_class()
+        def get_f0(self, x, p_len):
+            hz = [0.] * p_len
+            hz[128], hz[148], hz[168] = 90., 420., 220.  # early peaks at 40%
+            return coarse_pitch(hz, MEL_MIN, MEL_MAX), hz
+        cls.get_f0 = get_f0
+        bends = [[.2, .4, 4., .5, 340.], [.4, .6, 9., .5, 340.],
+                 [.6, .8, 9., .5, 340.], [.8, 1., 9., .5, 340.]]
+        install_f0_bend(cls, lambda: bends, ceiling_hz=310.)
+        _, hz = cls().get_f0(None, 200)
+        self.assertEqual([v for v in hz if v], [180., 420., 310.])
+
     def test_hook_bends_f0_and_coarse_only_while_converting(self):
         cls, state = self.fake_pipeline_class(), Mock(bends=())
         self.assertTrue(install_f0_bend(cls, lambda: state.bends))
@@ -96,6 +148,32 @@ class HookTests(unittest.TestCase):
         self.assertEqual(bent[10], 220.0)
         self.assertGreater(coarse[peak], flat_coarse[peak])
         self.assertTrue(install_f0_bend(cls, lambda: state.bends))  # idempotent
+
+    def test_optional_ceiling_limits_stacked_bends_without_lowering_natural_highs(self):
+        cls = self.fake_pipeline_class()
+        def get_f0(self, x, p_len):
+            f0 = [220.] * p_len
+            f0[126:130] = [0., 460., 180., 220.]
+            return coarse_pitch(f0, MEL_MIN, MEL_MAX), f0
+        cls.get_f0 = get_f0
+        bends = [(0.2, 0.4, 9.), (0.2, 0.4, 9.)]
+        install_f0_bend(cls, lambda: bends, ceiling_hz=400.)
+        coarse, bent = cls().get_f0(None, 200)
+        self.assertEqual(bent[126:130], [0., 460., 360., 400.])
+        self.assertEqual(bent[100], 220.)
+        self.assertEqual(coarse, coarse_pitch(bent, MEL_MIN, MEL_MAX))
+        bends[:] = [(0.2, 0.4, -12.)]
+        self.assertAlmostEqual(cls().get_f0(None, 200)[1][128], 90.)
+        install_f0_bend(cls, lambda: [(0.2, 0.4, 12.)])
+        self.assertGreater(cls().get_f0(None, 200)[1][129], 400.)
+
+    def test_optional_ceiling_configuration(self):
+        settings = speech_settings(build_parser().parse_args(['--speech', '--bend-ceiling-hz', '400']))
+        self.assertEqual(settings.worker_config()['bend_ceiling_hz'], 400.)
+        self.assertIsNone(ApplioSettings().worker_config()['bend_ceiling_hz'])
+        for bad in [float('nan'), float('inf'), 0, -1]:
+            with self.assertRaisesRegex(ValueError, 'bend_ceiling_hz'):
+                ApplioSettings(bend_ceiling_hz=bad).check()
 
     def test_hook_refuses_an_unexpected_applio(self):
         class Different:

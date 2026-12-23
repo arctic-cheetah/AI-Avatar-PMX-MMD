@@ -1,7 +1,7 @@
 """Map a sentence's mood tag to small, clamped voice changes (#29 tier 2).
 
 RVC keeps the source's rhythm and pitch contour, so speed and pauses are set at
-Kokoro; RVC can only shift the overall register. Changes are scaled by the mood
+Kokoro; RVC shapes register and word accents. Changes are scaled by the mood
 tag's weight and clamped narrowly so neighbouring clips do not sound stitched.
 Standard library only.
 """
@@ -94,3 +94,66 @@ def combine(first: Prosody, second: Prosody) -> Prosody:
     gain = _clamp(first.gain_db + second.gain_db, 0.0, MAX_GAIN_DB)
     return Prosody(round(speed, 4), round(pause, 4), _semitones(first.pitch + second.pitch),
                    round(gain, 2))
+
+
+@dataclass(frozen=True)
+class VoiceProfile:
+    """Additional pitch accents in semitones and optional word pace multiplier."""
+    opening: float
+    accent: float
+    pace: float = 1.0
+
+
+VOICE_PROFILES = {
+    'surprised': VoiceProfile(5.2, 5.5, .77),
+    'excited': VoiceProfile(1.5, 3.0, .83),
+    'tender': VoiceProfile(1.8, -1.1),
+    'mischievous': VoiceProfile(1.7, 3.1),
+}
+
+
+@dataclass(frozen=True)
+class PhrasePlan:
+    accents: tuple[tuple[int, float], ...]
+    pace: tuple[int, int, float] | None
+    surprise: float
+    mischievous: float = 0.
+    tender: float = 0.
+
+    def question(self, start, end, amount, peak):
+        """Let a long surprised ending settle after the stressed vowel (take L).
+
+        Short words need the existing rise. Respect disabled or negative lifts.
+        """
+        if not self.surprise or end - start < .25 or amount <= 0:
+            return [start, end, amount, peak]
+        return [start, end - (end - start) * .45 * self.surprise,
+                min(12., amount + 3 * self.surprise), peak - .2 * self.surprise]
+
+
+_UNSTRESSED = frozenset("a an the and or but for of to from with in on at by you your my it".split())
+
+
+def phrase_plan(mood: str, weight: float, words: list[str], *, address: bool = False) -> PhrasePlan | None:
+    """Aim for a short opening and an accent before the final punctuation lift."""
+    count = len(words)
+    profile = VOICE_PROFILES.get(mood)
+    w = _weight(weight)
+    if not profile or not w or count < 2:
+        return None
+    tender = w if mood == 'tender' and address else 0.
+    if tender:
+        profile = VoiceProfile(1., -1.5)  # Tender C
+    # Leave the last word free for question rises and exclamation lifts.
+    focus = next((i for i in range(count - 2, -1, -1)
+                  if words[i].lower().strip(",.!?") not in _UNSTRESSED), None)
+    accents = {0: profile.opening}
+    if mood == 'surprised' and count >= 4:
+        accents[1] = 2.5
+    if focus:
+        accents[focus] = profile.accent
+    pace = None
+    if profile.pace != 1 and focus is not None:
+        pace = (focus, focus, round(1 + w * (profile.pace - 1), 4))
+    return PhrasePlan(tuple((i, semitones * w) for i, semitones in accents.items()),
+                      pace, w if mood == 'surprised' else 0., w if mood == 'mischievous' else 0., tender)

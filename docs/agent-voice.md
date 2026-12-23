@@ -504,10 +504,36 @@ Without an `id`, the tool returns the diagnostics view:
 | Field             | Meaning |
 | ----------------- | ------- |
 | `renderer`        | `connected` or `disconnected` (no avatar page) |
-| `speech`          | `on`, `text-only`, or `unknown` while no page is connected |
+| `speech`          | `on`, `text-only`, `unavailable` while the speech worker is backing off after repeated crashes, or `unknown` while no page is connected |
 | `current`         | This session's utterance that is playing, else synthesising, else ready, else queued; `null` when idle |
 | `queue_depth`     | Agent items queued or synthesising in the newest page's speech lane, from every session |
 | `recent_failures` | This session's last five failures, oldest first: `id`, `stage`, `message`, `age_seconds` |
+| `worker_events`   | The speech workers' last ten crashes, failed starts, restarts and backoffs, oldest first; see [Speech worker crashes](#speech-worker-crashes) |
+
+### Speech worker crashes
+
+The Kokoro and Applio workers are restarted on the next sentence when one
+dies (#349). Each crash, failed start and restart is recorded, in memory only:
+
+```json
+{"worker": "Kokoro", "event": "crashed", "code": 3, "age_seconds": 4.2,
+ "last_log": "RuntimeError: a path not found"}
+```
+
+| Field      | Meaning |
+| ---------- | ------- |
+| `worker`   | `Kokoro` or `Applio` |
+| `event`    | `crashed` (it exited by itself), `start-failed` (it never became ready), `restarted` (it is running again), or `backing-off` (see below) |
+| `code`     | The exit code, when there is one |
+| `last_log` | The last line of that worker's log, at most 200 characters, with secrets, links, paths and hashes replaced by the same redaction as speech |
+
+After 3 crashes or failed starts within 60 seconds, the bridge stops
+restarting for 60 seconds instead of restart-looping on every sentence. During
+that time speech fails fast, diagnostics report `speech: unavailable`, and each
+reply posts one chat notice saying that speech is unavailable, so the text
+carries on and she never goes quiet without a word. An utterance lost to the
+backoff fails with stage `synthesis` and a message naming the worker. The first
+sentence after the backoff tries to start the worker again.
 
 ### Sessions and retention
 

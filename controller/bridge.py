@@ -41,6 +41,7 @@ from controller.replay_store import (  # noqa: E402
     prune_turns,
     record_clip,
 )
+from controller.utterances import PLAYBACK_STATES  # noqa: E402
 
 CATALOG = Path(__file__).resolve().parents[1] / "renderer" / "expressions.json"
 ORIGIN = "http://127.0.0.1:8770"
@@ -1027,8 +1028,20 @@ async def handle_connection(socket, args, catalog):
                     "answer",
                     "greet",
                     "settings",
+                    "playback",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "playback":
+                    # #57: the page confirms what it played. The stage accepts only IDs it
+                    # gave this page, and only as a forward step.
+                    if (
+                        stage is None
+                        or not isinstance(request.get("id"), str)
+                        or request.get("state") not in PLAYBACK_STATES
+                    ):
+                        raise ValueError("Invalid playback")
+                    stage.playback(request["id"], request["state"])
+                    continue
                 if request["type"] == "settings":
                     # Speech buffering (#278): a mode, null for the launch flag's mode,
                     # or no key to ask which mode is in use.

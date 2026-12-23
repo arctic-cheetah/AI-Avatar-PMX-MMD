@@ -33,6 +33,7 @@ import { ExpressionController } from "./expression-controller.js";
 import { MorphAudition, buildMorphInventory } from "./morph-audition.js";
 import { AuditionPanel } from "./audition-panel.js";
 import { bridgeEnabled, connectBridge } from "./bridge-client.js";
+import { UtteranceTracker } from "./utterance-tracker.js";
 import { SpeechPlayer, loadSpeechShapes } from "./speech-player.js";
 import { VoiceVolume, bindVoiceVolume } from "./voice-volume.js";
 import { LiveSpeechSession } from "./speech-session.js";
@@ -246,6 +247,10 @@ let speech = null;
 let speechClip = null;
 /** @type {{ clip: Promise<import("./speech-player.js").SpeechClip>, expression: string, weight: number, text: string, filler?: boolean }[]} */
 const speechQueue = [];
+/** #57: confirms to the bridge which agent utterances actually played. */
+const utterances = new UtteranceTracker((id, state) => bridgeControls?.sendPlayback(id, state));
+/** The agent utterance of the clip playing now, or null. */
+let playingUtterance = null;
 /** The mood of the clip taken off the queue but not started yet, or null (#287). */
 let startingMood = null;
 /** Bumped on every new response or stop, so stale clip loads are discarded. */
@@ -1721,6 +1726,8 @@ function syncReplayControls() {
  * @returns {void}
  */
 function stopSpeech(message) {
+  utterances.cancelAll();
+  playingUtterance = null;
   liveRun += 1;
   playingReplay = false;
   speechQueue.length = 0;
@@ -1757,7 +1764,7 @@ function applyMood(name, weight) {
  * @param {{ id: string, expression: string, weight: number, text: string, turn?: string }} event Validated speak event.
  * @returns {void}
  */
-function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn }) {
+function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn, utterance }) {
   const kept = dropQueuedReplay(speechQueue);
   speechQueue.length = 0;
   speechQueue.push(...kept);
@@ -1774,7 +1781,9 @@ function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn:
     ? speech.load(turnFile(diskTurn, `${id}.wav`), turnFile(diskTurn, `${id}.visemes.json`))
     : speech.load(`${LIVE_CLIP_DIR}${id}.wav`, `${LIVE_CLIP_DIR}${id}.visemes.json`);
   clip.catch(() => {}); // Reported when its turn comes.
-  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, ...(action ? { action, actionWord } : {}) });
+  utterances.clipQueued(utterance);
+  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, ...(action ? { action, actionWord } : {}),
+    ...(utterance ? { utterance } : {}) });
   if (interruptReplay) speech.stop();
   if (interruptReplay || (!speech.playing && !speechStarting)) playNextSpeech();
   syncReplayControls();
@@ -1806,6 +1815,8 @@ async function playNextSpeech() {
         continue;
       }
       if (!started) continue;
+      playingUtterance = next.utterance ?? null;
+      utterances.clipStarted(next.utterance);
       // #269: the clip's action starts with its word, on replays too. A
       // mid-sentence word waits (review of #271), unless the clip ends first.
       clipSerial += 1;
@@ -1826,6 +1837,7 @@ async function playNextSpeech() {
       break;
     } catch (error) {
       console.error(error);
+      utterances.clipSkipped(next.utterance);
       speechStatus.textContent = "Skipped a clip that could not be played.";
     }
   }
@@ -2189,6 +2201,9 @@ function onModelLoaded(loaded, data) {
   audition = new MorphAudition(mesh, buildMorphInventory(data, mesh));
   speech = new SpeechPlayer(mesh, SPEECH_SHAPES, voiceVolume);
   speech.onEnded = () => {
+    const ended = playingUtterance;
+    playingUtterance = null;
+    utterances.clipEnded(ended);
     playingReplay = false;
     if (speechQueue.length > 0) {
       playNextSpeech();
@@ -2359,6 +2374,8 @@ function onModelLoaded(loaded, data) {
     onText: (text) => { transcript.textContent = (transcript.textContent + text).slice(-50000); },
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
+    onUtterance: ({ id, clips }) => utterances.announced(id, clips),
+    onDisconnect: () => utterances.clear(),
     onTurn: () => { speechTurn += 1; },
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.

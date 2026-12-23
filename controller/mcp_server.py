@@ -9,6 +9,8 @@ agent socket, and the bridge's reply is the tool result. Start the bridge with
 # No `from __future__ import annotations`: the tool signatures use the Mood type
 # built from the catalog at run time, which FastMCP must see as a real type.
 import argparse
+import math
+import secrets
 import sys
 from pathlib import Path
 from typing import Literal
@@ -33,7 +35,9 @@ INSTRUCTIONS = (
     "returns their typed or spoken reply, or 'no answer' after the timeout. "
     "Call set_mood (for example thinking) during long work. Results: queued or "
     "ok means accepted; busy, no renderer or bridge not running mean she could "
-    "not take it, so carry on without her. She has {count} moods: {names}. "
+    "not take it, so carry on without her. say and report return 'queued u-<id>' "
+    "('text-only' at the end when speech is off); get_utterance_status says whether "
+    "it was actually heard. She has {count} moods: {names}. "
     "The set_mood description says what each one looks like. "
     "For each spoken reply with at least two meaningful phrases, choose exactly two "
     "distinct, context-appropriate facial expressions from the allowed catalog. "
@@ -56,11 +60,14 @@ REPORT = (
     + REPORT_SPEECH_RULES
     + "Omitting spoken_text (or passing null) uses the bridge's configured fallback: "
     "an LLM summary or a fixed acknowledgement. Empty or invalid narration is an error. "
-    "kind is progress, done or error. Returns queued at once; it does not wait for audio."
+    "kind is progress, done or error. Returns 'queued u-<id>' at once; it does not wait for audio. "
+    "Pass the ID to get_utterance_status to learn whether it played."
 )
 SAY = """Speak text aloud as Yidhari, exactly as written (at most 500 characters).
 
-Returns at once with "queued"; it never waits for playback. mood is an optional
+Returns at once with "queued u-<id>" ("queued u-<id> text-only" when speech
+is off); it never waits for playback. Pass the ID to get_utterance_status to
+learn whether it played. mood is an optional
 expression for the start (any mood listed under set_mood); weight is its
 intensity from 0 to 1. Inline tags such as [relieved] change mood mid-text.
 Inline action tags such as [@tilt-left] or [@pose:<name>] start a gesture with
@@ -76,6 +83,16 @@ and report narration.
 {actions}
 Blender poses (a pose added later works too, as pose:<file name>):
 {poses}"""
+UTTERANCE_STATUS = """Did my speech play? Status of a say or report by its utterance ID (#57).
+
+Returns JSON: state is queued, synthesising, ready, playing, finished,
+cancelled, failed (with stage and message), text-only, or unknown (not this
+session's ID, or expired after 10 minutes). finished means the avatar page
+confirmed playback. wait (seconds, at most 30) returns as soon as the state is
+final, or with the current state when the time runs out. Without an id it
+returns diagnostics: renderer, speech, current utterance, queue_depth and
+recent_failures. Most calls never need this; use it when it matters whether
+the user heard a line."""
 GET_AVATAR_STATE = """Read Yidhari's current state (#322), for checks on demand such as "is she
 visible before I speak?". Read-only; it changes nothing. The user shares this
 sense from her page; it is off by default. Returns JSON: renderer_connected;
@@ -83,7 +100,7 @@ sense_enabled; mood (the target) with previous_mood still fading, target_weight,
 and observed_weight (an estimate until settled is true); action and pose playing
 (null for none); speech (idle, queued, loading or playing) and speaking (true
 only while playing); visible (false when her window is hidden or minimised);
-window (page, pip or popup); utterance_id (null for now); and age_seconds since
+window (page, pip or popup); utterance_id (the say or report ID playing now, else null); and age_seconds since
 the page last sent a change. With no renderer connected, renderer_connected is
 false, sense_enabled is null, every state field is "unknown", and
 utterance_id and age_seconds are null. With the sense off, or a field that
@@ -115,6 +132,8 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
     moods = "\n".join(
         f"- {name}: {entry['description']}" for name, entry in catalog.items()
     )
+    # #57: one token per server process scopes utterance status to this agent session.
+    session = secrets.token_hex(8)
     server = FastMCP(
         "yidhari",
         instructions=INSTRUCTIONS.format(
@@ -132,6 +151,7 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
                 "text": text,
                 "mood": mood,
                 "weight": weight,
+                "session": session,
             },
         )
 
@@ -140,7 +160,21 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
         return await call_bridge(
             socket_path,
             {"tool": "report", "source": source, "text": text, "kind": kind,
-             **({"spoken_text": spoken_text} if spoken_text is not None else {})},
+             **({"spoken_text": spoken_text} if spoken_text is not None else {}),
+             "session": session},
+        )
+
+    @server.tool(description=UTTERANCE_STATUS)
+    async def get_utterance_status(id: str | None = None, wait: float = 0.0) -> str:
+        if not math.isfinite(wait):
+            # max/min would turn NaN into 30 s (#340 review).
+            return "error: wait must be a number from 0 to 30 seconds"
+        wait = max(0.0, min(30.0, float(wait)))
+        return await call_bridge(
+            socket_path,
+            {"tool": "get_utterance_status", "source": source, "session": session,
+             **({"id": id} if id is not None else {}), "wait": wait},
+            timeout=wait + 10,
         )
 
     @server.tool()

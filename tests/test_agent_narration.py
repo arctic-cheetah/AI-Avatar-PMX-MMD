@@ -11,7 +11,7 @@ from controller import bridge, mcp_server
 from controller.agent import (
     AgentError, AgentRouter, MAX_SUMMARY_CHARS, Stage, validate,
 )
-from tests.test_agent import CATALOG, Clock, FakeSpeech, settle
+from tests.test_agent import CATALOG, QUEUED, Clock, FakeSpeech, settle
 
 
 class NarrationValidationTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class NarrationStageTests(unittest.IsolatedAsyncioTestCase):
                                          "spoken_text": spoken_text})
 
     async def test_direct_narration_bypasses_llm_and_keeps_report_and_replay_turn(self):
-        self.assertEqual(await self.report("[happy] Done. [relieved] All checked."), "queued")
+        self.assertRegex(await self.report("[happy] Done. [relieved] All checked."), QUEUED)
         await settle()
         self.assertEqual(self.calls, [])
         self.assertEqual(self.speech.spoken, [[("Done.", "happy", 1.0),
@@ -76,7 +76,7 @@ class NarrationStageTests(unittest.IsolatedAsyncioTestCase):
         narration = ("[unknown][happy:2] Fixed /etc/passwd. "
                      "[relieved] See https://example.com now. "
                      "password=hunter2 is hidden. Fourth sentence.")
-        self.assertEqual(await self.report(narration), "queued")
+        self.assertRegex(await self.report(narration), QUEUED)
         await settle()
         spoken = self.speech.spoken[0]
         self.assertEqual(len(spoken), 3)
@@ -95,11 +95,11 @@ class NarrationStageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rate_limit_queue_order_and_cancellation_are_shared(self):
         self.speech.hold = asyncio.Event()
-        self.assertEqual(await self.report("First."), "queued")
+        self.assertRegex(await self.report("First."), QUEUED)
         await self.speech.started.wait()
         self.assertEqual(await self.report("Too soon."), "busy")
         self.clock.now += 2
-        self.assertEqual(await self.report("Second."), "queued")
+        self.assertRegex(await self.report("Second."), QUEUED)
         self.assertEqual(self.stage.pending, 2)
         self.stage.chat_started()
         self.stage.chat_finished()
@@ -111,14 +111,14 @@ class NarrationStageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fixed_policy_never_calls_available_llm(self):
         self.stage.report_fallback = "fixed"
-        self.assertEqual(await self.router.handle({"tool": "report", "text": "Full result"}), "queued")
+        self.assertRegex(await self.router.handle({"tool": "report", "text": "Full result"}), QUEUED)
         await settle()
         self.assertEqual(self.calls, [])
         self.assertIn("details are in the chat", " ".join(s[0] for s in self.speech.spoken[0]))
 
     async def test_text_only_still_shows_full_report(self):
         self.stage.worker = None
-        self.assertEqual(await self.report("[happy] Done."), "queued")
+        self.assertRegex(await self.report("[happy] Done."), QUEUED)
         await settle()
         self.assertEqual(self.sent[0]["text"], "# Full result\n\nPassed.")
         self.assertEqual(self.calls, [])
@@ -144,7 +144,9 @@ class NarrationMcpTests(unittest.IsolatedAsyncioTestCase):
         forward = AsyncMock(return_value="queued")
         with patch("controller.mcp_server.call_bridge", forward):
             await server.call_tool("report", {"text": "# Full report", "spoken_text": "Done."})
-        self.assertEqual(forward.call_args.args[1], {
+        request = dict(forward.call_args.args[1])
+        self.assertRegex(request.pop("session"), r"^[0-9a-f]{16,32}$")  # #57
+        self.assertEqual(request, {
             "tool": "report", "source": "Codex", "text": "# Full report",
             "kind": "done", "spoken_text": "Done.",
         })
@@ -205,7 +207,9 @@ class AgentModeConnectionTests(unittest.IsolatedAsyncioTestCase):
              patch("controller.bridge.llama_chunks", Mock()) as llm:
             await bridge.handle_connection(Socket(), args, CATALOG)
         llm.assert_not_called()
-        self.assertEqual(results, ["ok", "queued", "queued", "Yes please"])
+        self.assertEqual([results[0], results[3]], ["ok", "Yes please"])
+        for result in results[1:3]:
+            self.assertRegex(result, QUEUED)  # #57: each spoken call returns its utterance ID
         texts = [text for turn in speech.spoken for text, _, _ in turn]
         self.assertEqual(texts, ["Checking.", "All done.", "The details are in the chat.", "Continue?"])
 

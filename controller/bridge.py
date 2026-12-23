@@ -41,6 +41,7 @@ from controller.replay_store import (  # noqa: E402
     prune_turns,
     record_clip,
 )
+from controller.utterances import PLAYBACK_STATES  # noqa: E402
 
 CATALOG = Path(__file__).resolve().parents[1] / "renderer" / "expressions.json"
 ORIGIN = "http://127.0.0.1:8770"
@@ -1027,10 +1028,24 @@ async def handle_connection(socket, args, catalog):
                     "answer",
                     "greet",
                     "settings",
+                    "playback",
                     "state",
                     "senses",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "playback":
+                    # #57: the page confirms what it played. The stage accepts only IDs it
+                    # gave this page, and only as a forward step.
+                    if (
+                        stage is None
+                        or not isinstance(request.get("id"), str)
+                        or request.get("state") not in PLAYBACK_STATES
+                    ):
+                        raise ValueError("Invalid playback")
+                    stage.playback(request["id"], request["state"],
+                                   {"played": request.get("played"), "skipped": request.get("skipped")}
+                                   if "played" in request or "skipped" in request else None)
+                    continue
                 if request["type"] == "senses":
                     # #321 rule 4: the page's own opt-in for the self-state sense (#322).
                     enabled = request.get("self_state")

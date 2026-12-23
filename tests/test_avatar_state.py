@@ -110,8 +110,15 @@ class CleanStateTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertEqual(state[field], "unknown")
 
-    def test_utterance_id_is_null_until_57(self):
-        self.assertIsNone(clean_state({**SHOWN, "utterance_id": "abc"}, CATALOG)["utterance_id"])
+    def test_utterance_id_must_be_a_playing_utterance_id(self):
+        """#57: only a well-formed ID while speech is playing; the router then checks the page."""
+        playing = {**SHOWN, "speech": "playing"}
+        ok = "u-" + "a" * 16
+        self.assertEqual(clean_state({**playing, "utterance_id": ok}, CATALOG)["utterance_id"], ok)
+        for raw in ({**playing, "utterance_id": "abc"}, {**SHOWN, "utterance_id": ok},
+                    {**playing, "utterance_id": 7}):
+            with self.subTest(raw=raw):
+                self.assertIsNone(clean_state(raw, CATALOG)["utterance_id"])
 
     def test_not_an_object_raises(self):
         with self.assertRaises(ValueError):

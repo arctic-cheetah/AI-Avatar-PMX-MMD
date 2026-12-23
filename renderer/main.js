@@ -249,7 +249,7 @@ let speechClip = null;
 /** @type {{ clip: Promise<import("./speech-player.js").SpeechClip>, expression: string, weight: number, text: string, filler?: boolean }[]} */
 const speechQueue = [];
 /** #57: confirms to the bridge which agent utterances actually played. */
-const utterances = new UtteranceTracker((id, state) => bridgeControls?.sendPlayback(id, state));
+const utterances = new UtteranceTracker((id, state, counts) => bridgeControls?.sendPlayback(id, state, counts));
 /** The agent utterance of the clip playing now, or null. */
 let playingUtterance = null;
 /** The mood of the clip taken off the queue but not started yet, or null (#287). */
@@ -1766,6 +1766,8 @@ function applyMood(name, weight) {
  * @returns {void}
  */
 function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn, utterance }) {
+  // #340 review: a clip still in flight for an utterance stopped in this page is dropped before loading.
+  if (!utterances.accepts(utterance)) return;
   const kept = dropQueuedReplay(speechQueue);
   speechQueue.length = 0;
   speechQueue.push(...kept);
@@ -1815,7 +1817,11 @@ async function playNextSpeech() {
         run = liveRun;
         continue;
       }
-      if (!started) continue;
+      if (!started) {
+        // Cancelled during setup without a new run: count it, or the utterance never ends (#340 review).
+        utterances.clipSkipped(next.utterance);
+        continue;
+      }
       playingUtterance = next.utterance ?? null;
       utterances.clipStarted(next.utterance);
       // #269: the clip's action starts with its word, on replays too. A
@@ -2376,7 +2382,7 @@ function onModelLoaded(loaded, data) {
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
     onUtterance: ({ id, clips }) => utterances.announced(id, clips),
-    onDisconnect: () => utterances.clear(),
+    onDisconnect: () => { utterances.clear(); playingUtterance = null; },
     onTurn: () => { speechTurn += 1; },
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.
@@ -3016,6 +3022,7 @@ function buildAvatarSnapshot() {
     }),
     host: window,
     popOut,
+    utterance: playingUtterance,
   });
 }
 /** Offer the current snapshot; it is built and sent only if the sense is on and it changed. @returns {void} */

@@ -58,9 +58,12 @@ export function bridgeEnabled(search = globalThis.location?.search ?? '') {
 }
 
 /** Speech playback status (#57): what this page did with an agent utterance's clips. */
-export function playbackFrame(id, state) {
+export function playbackFrame(id, state, counts = null) {
   if (typeof id !== 'string' || !UTTERANCE_ID.test(id) || !PLAYBACK_STATES.has(state)) throw new Error('Invalid playback');
-  return JSON.stringify({ type: 'playback', id, state });
+  // Played and skipped clip counts on a final frame (#340 review); invalid counts are left out.
+  const count = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_CLIPS;
+  const extra = counts && count(counts.played) && count(counts.skipped) ? { played: counts.played, skipped: counts.skipped } : {};
+  return JSON.stringify({ type: 'playback', id, state, ...extra });
 }
 
 /** Page-open greeting (#129): the bridge speaks this fixed phrase without the LLM. */
@@ -653,8 +656,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   }
   return {
     /** Confirm an agent utterance's playback to the bridge (#57). */
-    sendPlayback(id, state) {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state));
+    sendPlayback(id, state, counts = null) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state, counts));
     },
     /** @returns {boolean} Whether the bridge socket is open. */
     isConnected: () => socket?.readyState === WebSocket.OPEN,

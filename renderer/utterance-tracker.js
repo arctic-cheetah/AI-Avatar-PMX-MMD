@@ -12,22 +12,42 @@ export const UTTERANCE_ID = /^u-[0-9a-f]{16}$/;
 export const MAX_TRACKED = 64;
 
 export class UtteranceTracker {
-  /** @param {(id: string, state: "playing" | "finished" | "cancelled" | "failed") => void} report */
+  /**
+   * @param {(id: string, state: "playing" | "finished" | "cancelled" | "failed",
+   *   counts?: { played: number, skipped: number }) => void} report Final states carry counts (#340 review).
+   */
   constructor(report) {
     this.report = report;
     /** @type {Map<string, { total: number | null, done: number, played: number, playing: boolean }>} */
     this.open = new Map();
+    /** Stopped utterances whose in-flight clips must not play (#340 review); bounded, oldest first. */
+    this.stopped = new Set();
   }
 
   get size() {
     return this.open.size;
   }
 
-  /** A clip of this utterance was queued. */
+  get stoppedSize() {
+    return this.stopped.size;
+  }
+
+  /** @returns {boolean} False for a clip of a stopped utterance; chat clips (no ID) are always accepted. */
+  accepts(id) {
+    return !this.stopped.has(id);
+  }
+
+  /**
+   * A clip of this utterance arrived. Returns false if it belongs to a stopped
+   * utterance, so the caller drops it before loading.
+   * @returns {boolean}
+   */
   clipQueued(id) {
-    if (typeof id !== "string" || !UTTERANCE_ID.test(id) || this.open.has(id)) return;
+    if (!this.accepts(id)) return false;
+    if (typeof id !== "string" || !UTTERANCE_ID.test(id) || this.open.has(id)) return true;
     this.open.set(id, { total: null, done: 0, played: 0, playing: false });
     while (this.open.size > MAX_TRACKED) this.open.delete(this.open.keys().next().value);
+    return true;
   }
 
   /** The bridge announced every clip: there are this many. */
@@ -67,7 +87,12 @@ export class UtteranceTracker {
   cancelAll() {
     const ids = [...this.open.keys()];
     this.open.clear();
-    for (const id of ids) this.report(id, "cancelled");
+    for (const id of ids) {
+      this.stopped.delete(id);
+      this.stopped.add(id);
+      this.report(id, "cancelled");
+    }
+    while (this.stopped.size > MAX_TRACKED) this.stopped.delete(this.stopped.values().next().value);
   }
 
   /** The bridge connection closed; it already treats these as failed. */
@@ -78,6 +103,6 @@ export class UtteranceTracker {
   #check(id, entry) {
     if (entry.total === null || entry.done < entry.total) return;
     this.open.delete(id);
-    this.report(id, entry.played > 0 ? "finished" : "failed");
+    this.report(id, entry.played > 0 ? "finished" : "failed", { played: entry.played, skipped: entry.done - entry.played });
   }
 }

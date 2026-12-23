@@ -1,6 +1,7 @@
 // The avatar's own state (#322): a compact snapshot for the agent's
 // get_avatar_state tool, sent to the bridge only when it changes and at most
 // about 4 times a second. See docs/agent-voice.md#reading-her-own-state.
+import { UTTERANCE_ID } from "./utterance-tracker.js";
 
 /** Shortest gap between two state frames, in milliseconds. */
 export const STATE_INTERVAL_MS = 250;
@@ -55,9 +56,10 @@ export function speechPhase({ playing, loading, queued }) {
  * @param {"idle" | "queued" | "loading" | "playing"} parts.speech From speechPhase().
  * @param {{ document: { visibilityState: string } }} parts.host The main page's window.
  * @param {{ kind: string, window: { document: { visibilityState: string } } | null } | null} parts.popOut The pop-out (#52), if any.
+ * @param {string | null} [parts.utterance] The agent utterance whose clip is playing (#57).
  * @returns {object}
  */
-export function avatarSnapshot({ shown, action, tentacle, pose, speech, host, popOut }) {
+export function avatarSnapshot({ shown, action, tentacle, pose, speech, host, popOut, utterance = null }) {
   // Popped out, she is drawn in the floating window, so its visibility counts.
   const view = popOut?.window ?? host;
   return {
@@ -72,8 +74,8 @@ export function avatarSnapshot({ shown, action, tentacle, pose, speech, host, po
     speech,
     visible: view?.document?.visibilityState === "visible",
     window: popOut?.window ? (popOut.kind === "pip" ? "pip" : "popup") : "page",
-    // Names the utterance whose clip is playing once #340 lands.
-    utterance_id: null,
+    // #57: the agent utterance whose clip is audible now; null otherwise.
+    utterance_id: speech === "playing" && typeof utterance === "string" && UTTERANCE_ID.test(utterance) ? utterance : null,
   };
 }
 

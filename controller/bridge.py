@@ -1042,7 +1042,9 @@ async def handle_connection(socket, args, catalog):
                         or request.get("state") not in PLAYBACK_STATES
                     ):
                         raise ValueError("Invalid playback")
-                    stage.playback(request["id"], request["state"])
+                    stage.playback(request["id"], request["state"],
+                                   {"played": request.get("played"), "skipped": request.get("skipped")}
+                                   if "played" in request or "skipped" in request else None)
                     continue
                 if request["type"] == "senses":
                     # #321 rule 4: the page's own opt-in for the self-state sense (#322).

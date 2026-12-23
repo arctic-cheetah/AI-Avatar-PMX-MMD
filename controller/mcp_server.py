@@ -9,6 +9,7 @@ agent socket, and the bridge's reply is the tool result. Start the bridge with
 # No `from __future__ import annotations`: the tool signatures use the Mood type
 # built from the catalog at run time, which FastMCP must see as a real type.
 import argparse
+import math
 import secrets
 import sys
 from pathlib import Path
@@ -165,6 +166,9 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
 
     @server.tool(description=UTTERANCE_STATUS)
     async def get_utterance_status(id: str | None = None, wait: float = 0.0) -> str:
+        if not math.isfinite(wait):
+            # max/min would turn NaN into 30 s (#340 review).
+            return "error: wait must be a number from 0 to 30 seconds"
         wait = max(0.0, min(30.0, float(wait)))
         return await call_bridge(
             socket_path,

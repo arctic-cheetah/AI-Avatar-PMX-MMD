@@ -39,6 +39,10 @@ MESSAGES = {
     "Reopen or reload the avatar page.",
     "renderer-silent": "The avatar page sent no playback confirmation in time. "
     "Reload the avatar page.",
+    "stalled": "It waited too long before any clip was ready: a chat reply or the speech "
+    "worker stalled. Check the bridge terminal log.",
+    "evicted": "Too many utterances were unfinished at once, so the bridge dropped this one, "
+    "the oldest. Send fewer lines, or check that the avatar page is playing them.",
 }
 CANCELLED = {
     "chat": "Interrupted by a chat reply or a new chat.",
@@ -73,18 +77,31 @@ class Utterance:
         self.state = "queued"
         self.stage = self.message = None
         self.clips = self.skipped = None
+        self.played = self.playback_skipped = None  # the page's counts, once final
+        self.counted = False  # whether a final page frame carried counts at all
         self.created = self.updated = registry.clock()
         self.done = asyncio.Event()
+        self._on_final = []  # callbacks, such as the stage releasing its reference
 
     @property
     def final(self):
         return self.state in FINAL
+
+    def on_final(self, callback):
+        """Call callback(self) once this utterance is final (at once if it already is)."""
+        if self.final:
+            callback(self)
+        else:
+            self._on_final.append(callback)
 
     def _set(self, state):
         self.state = state
         self.updated = self.registry.clock()
         if self.final:
             self.done.set()
+            callbacks, self._on_final = self._on_final, []
+            for callback in callbacks:
+                callback(self)
 
     def advance(self, state):
         """Move forward to synthesising, ready or playing; False if that is not forward."""
@@ -99,10 +116,32 @@ class Utterance:
         if sentences > clips:
             self.skipped = sentences - clips
 
-    def finish(self):
+    def count(self, counts):
+        """Keep the page's played and skipped counts if they add up to the announced clips."""
+        self.counted = True
+        if not isinstance(counts, dict) or self.clips is None:
+            return
+        played, skipped = counts.get("played"), counts.get("skipped")
+        if all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (played, skipped)) \
+                and played + skipped == self.clips:
+            self.played, self.playback_skipped = played, skipped
+
+    @property
+    def delivery(self):
+        if self.played is None:
+            return "unknown"
+        if self.played == 0:
+            return "none"
+        return "partial" if self.playback_skipped or self.skipped else "complete"
+
+    def finish(self, counts=None):
         """Only the renderer calls this, after it played the item."""
         if self.state != "playing" or self.clips is None:
             return False
+        self.count(counts)
+        if self.played == 0:
+            self.counted = False  # counts that claim nothing played contradict finished
+            self.played = self.playback_skipped = None
         self._set("finished")
         return True
 
@@ -131,6 +170,11 @@ class Utterance:
             record["clips"] = self.clips
         if self.skipped:
             record["skipped"] = self.skipped
+        if self.counted and (self.state == "finished" or self.stage == "playback"):
+            record["delivery"] = self.delivery
+            if self.played is not None:
+                record["played"] = self.played
+                record["playback_skipped"] = self.playback_skipped
         if self.stage:
             record["stage"] = self.stage
         if self.message:
@@ -153,13 +197,20 @@ class UtteranceRegistry:
         if records is None:
             records = OrderedDict()
             while len(self._sessions) >= MAX_SESSIONS:
-                dropped, _ = self._sessions.popitem(last=False)
+                dropped, old = self._sessions.popitem(last=False)
+                for record in old.values():
+                    record.fail("bridge", "evicted")  # releases the stage's reference too
                 self._failures.pop(dropped, None)
         self._sessions[session] = records  # most recently used last
         record = Utterance(self, session, tool)
         records[record.id] = record
         while len(records) > MAX_PER_SESSION:
-            records.popitem(last=False)
+            # Final records go first; an unfinished one is failed, never dropped silently.
+            oldest = next((u for u, r in records.items() if r.final), None)
+            if oldest is None:
+                oldest = next(iter(records))
+                records[oldest].fail("bridge", "evicted")
+            del records[oldest]
         return record
 
     def get(self, session, utterance):
@@ -185,14 +236,18 @@ class UtteranceRegistry:
         return record.as_dict()
 
     async def wait(self, session, utterance, timeout):
-        """Wait until the utterance is final or timeout seconds pass, then return its status."""
+        """Wait until the utterance is final or timeout seconds pass, then return its status.
+
+        A record dropped while waiting still reports the final state it ended in."""
         record = self.get(session, utterance) if isinstance(utterance, str) else None
-        if record is not None and timeout > 0 and not record.final:
+        if record is None:
+            return self.status(session, utterance)
+        if timeout > 0 and not record.final:
             try:
                 await asyncio.wait_for(record.done.wait(), min(timeout, MAX_STATUS_WAIT))
             except asyncio.TimeoutError:
                 pass
-        return self.status(session, utterance)
+        return record.as_dict()
 
     def current(self, session):
         """The session's utterance that is playing, else synthesising, ready or queued."""
@@ -205,6 +260,7 @@ class UtteranceRegistry:
         return None
 
     def recent_failures(self, session):
+        self._prune()
         return [
             {"id": r.id, "stage": r.stage, "message": r.message,
              "age_seconds": round(self.clock() - r.updated, 1)}
@@ -217,7 +273,10 @@ class UtteranceRegistry:
         for session, records in list(self._sessions.items()):
             for utterance, record in list(records.items()):
                 if not record.final and now - record.created > MAX_PENDING_AGE:
-                    record.fail("renderer", "renderer-silent")
+                    if record.state in ("queued", "synthesising"):
+                        record.fail("synthesis", "stalled")
+                    else:
+                        record.fail("renderer", "renderer-silent")
                 if record.final and now - record.updated > RETENTION:
                     del records[utterance]
             if not records:

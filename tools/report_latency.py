@@ -9,6 +9,7 @@ with an explicitly simulated delay and identical narration for paired trials.
 import asyncio
 import json
 import math
+import re
 import statistics
 import sys
 import time
@@ -23,7 +24,20 @@ from controller.agent import AgentRouter, Stage
 from controller.speech import ApplioWorker
 
 NARRATION = "[happy] The tests pass and the report is ready."
+SPEECH_RECEIPT = re.compile(r"queued(?: (u-[0-9a-f]{16}))?")
 REPORT = "# Validation\n\nThe tests pass and the report is ready."
+
+
+def speech_receipt(result):
+    """The utterance ID of a receipt that will speak (None from a bridge before #57).
+
+    Raise RuntimeError for text-only, busy, errors or anything malformed: none of
+    them produces the audio the benchmark times.
+    """
+    match = SPEECH_RECEIPT.fullmatch(result) if isinstance(result, str) else None
+    if match is None:
+        raise RuntimeError(f"report was not queued for speech: {result!r}")
+    return match.group(1)
 
 
 async def measure(args):
@@ -99,8 +113,7 @@ async def measure(args):
                             request["spoken_text"] = NARRATION
                         started = time.perf_counter()
                         result = await router.handle(request)
-                        if result != "queued":
-                            raise RuntimeError(result)
+                        speech_receipt(result)
                         seconds = await asyncio.wait_for(first_audio, args.timeout)
                         # Let the lane finish before reusing the warm worker.
                         while stage.pending:

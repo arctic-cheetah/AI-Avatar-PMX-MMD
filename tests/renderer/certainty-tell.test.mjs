@@ -1,0 +1,146 @@
+// #327: a low-confidence line shows a small "unsure" tell while it is spoken,
+// and its chat bubble is marked, so the signal survives a hidden window.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CertaintyTell, UNSURE_MARK, UNSURE_TELL, confidenceOf, unsureMark } from "../../renderer/certainty-tell.js";
+import { ACTION_CATALOG } from "../../renderer/speech-actions.js";
+import { ChatHistory } from "../../renderer/chat-history.js";
+import { connectBridge } from "../../renderer/bridge-client.js";
+import { installPage } from "./fake-dom.mjs";
+
+const CATALOG = { neutral: {}, happy: {}, thinking: {} };
+const noop = () => {};
+const bodyOf = (line) => line.children[1];
+
+function storage() {
+  const items = new Map();
+  return {
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => { items.set(key, String(value)); },
+    removeItem: (key) => { items.delete(key); },
+  };
+}
+
+function recorder() {
+  const calls = [];
+  const tell = new CertaintyTell({ play: () => { calls.push("play"); return true; }, stop: () => calls.push("stop") });
+  return { tell, calls };
+}
+
+test("only low, medium and high are confidence levels; anything else is unset", () => {
+  for (const level of ["low", "medium", "high"]) assert.equal(confidenceOf(level), level);
+  for (const value of [undefined, null, "", "LOW", "unsure", 0, true, ["low"]]) assert.equal(confidenceOf(value), null);
+});
+
+test("the tell is an existing gesture that may play while speaking", () => {
+  assert.ok(Object.hasOwn(ACTION_CATALOG, UNSURE_TELL));
+  assert.equal(ACTION_CATALOG[UNSURE_TELL].speech, true);
+});
+
+test("a low-confidence utterance plays the tell once, at its first clip", () => {
+  const { tell, calls } = recorder();
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  assert.deepEqual(calls, ["play"]);
+  assert.equal(tell.active, true);
+});
+
+test("the tell clears when the utterance's speech ends", () => {
+  const { tell, calls } = recorder();
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  tell.speechEnded();
+  assert.deepEqual(calls, ["play", "stop"]);
+  assert.equal(tell.active, false);
+  tell.speechEnded();
+  assert.deepEqual(calls, ["play", "stop"], "nothing more to clear");
+});
+
+test("the next utterance clears the tell unless it is low too", () => {
+  const { tell, calls } = recorder();
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  tell.clipStarted({ confidence: "high", turn: 2 });
+  assert.deepEqual(calls, ["play", "stop"]);
+  tell.clipStarted({ confidence: "low", turn: 3 });
+  assert.deepEqual(calls, ["play", "stop", "play"], "a new low utterance gets its own tell");
+});
+
+test("medium, high and unset never play or stop anything", () => {
+  const { tell, calls } = recorder();
+  let turn = 0;
+  for (const confidence of ["medium", "high", null, undefined]) tell.clipStarted({ confidence, turn: ++turn });
+  tell.speechEnded();
+  assert.deepEqual(calls, []);
+  assert.equal(tell.active, false);
+});
+
+test("a tell that could not start is not stopped later", () => {
+  const calls = [];
+  const tell = new CertaintyTell({ play: () => false, stop: () => calls.push("stop") });
+  tell.clipStarted({ confidence: "low", turn: 1 });
+  tell.speechEnded();
+  assert.equal(tell.active, false);
+  assert.deepEqual(calls, []);
+});
+
+test("the chat mark is a compass prefix for low only", () => {
+  assert.equal(UNSURE_MARK, "🧭");
+  assert.equal(unsureMark("low"), "🧭 ");
+  for (const level of ["medium", "high", null, undefined]) assert.equal(unsureMark(level), "");
+});
+
+test("a turn event passes its confidence on, and unset or invalid as none", (t) => {
+  const page = installPage(t);
+  const turns = [];
+  connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
+    onTurn: (info) => turns.push(info?.confidence ?? null) });
+  page.receive({ type: "turn", id: "a".repeat(16), confidence: "low" });
+  page.receive({ type: "turn", id: "b".repeat(16) });
+  page.receive({ type: "turn", id: "c".repeat(16), confidence: "maybe" });
+  page.receive({ type: "turn", id: "d".repeat(16), confidence: "high" });
+  assert.deepEqual(turns, ["low", null, null, "high"]);
+});
+
+test("low-confidence say and report bubbles are marked; others are not", (t) => {
+  const page = installPage(t);
+  connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
+    history: new ChatHistory({ storage: storage() }) });
+  page.receive({ type: "agent", kind: "say", source: "Claude Code", text: "Maybe the cache?", confidence: "low" });
+  page.receive({ type: "agent", kind: "say", source: "Claude Code", text: "Tests pass.", confidence: "high" });
+  page.receive({ type: "agent", kind: "say", source: "Claude Code", text: "Plain." });
+  page.receive({ type: "agent", kind: "report", source: "Claude Code", status: "done", text: "Probably fixed.", confidence: "low" });
+  const [low, high, plain, report] = page.log().children;
+  assert.equal(bodyOf(low).textContent, "🧭 Maybe the cache?");
+  assert.ok(low.classList.contains("chat-unsure"));
+  assert.equal(bodyOf(high).textContent, "Tests pass.");
+  assert.ok(!high.classList.contains("chat-unsure"));
+  assert.equal(bodyOf(plain).textContent, "Plain.");
+  assert.ok(!plain.classList.contains("chat-unsure"));
+  assert.equal(bodyOf(report).querySelector("summary").textContent, "🧭 Report · done: Probably fixed.");
+  assert.ok(report.classList.contains("chat-unsure"));
+});
+
+test("the mark survives a refresh with the saved log", (t) => {
+  const session = storage();
+  const first = installPage(t);
+  connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
+    history: new ChatHistory({ storage: session }) });
+  first.receive({ type: "agent", kind: "say", source: "Claude Code", text: "A guess.", confidence: "low" });
+  first.receive({ type: "agent", kind: "say", source: "Claude Code", text: "Checked." });
+  const saved = new ChatHistory({ storage: session }).load().entries;
+  assert.equal(saved[0].confidence, "low");
+  assert.equal("confidence" in saved[1], false, "unset stays unset in the saved log");
+  const second = installPage(t);
+  connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
+    history: new ChatHistory({ storage: session }) });
+  const [guess, checked] = second.log().children;
+  assert.equal(bodyOf(guess).textContent, "🧭 A guess.");
+  assert.equal(bodyOf(checked).textContent, "Checked.");
+});
+
+test("a saved entry with an unknown confidence is kept without it", () => {
+  const session = storage();
+  const history = new ChatHistory({ storage: session });
+  history.add({ who: "agent", kind: "say", source: "A", text: "x", confidence: "unsure" });
+  assert.equal("confidence" in new ChatHistory({ storage: session }).load().entries[0], false);
+});

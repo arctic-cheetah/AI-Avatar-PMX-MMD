@@ -204,11 +204,12 @@ Options for `mcp_server.py`: `--name` is the label on her chat bubbles (default
 
 | Tool       | Arguments                                     | What she does                                     | Result                                   |
 | ---------- | --------------------------------------------- | ------------------------------------------------- | ---------------------------------------- |
-| `say`      | `text` (≤ 500 chars), optional `mood`, `weight` | Logs the text in the chat, then speaks it as written | `queued` at once; never waits for playback |
-| `report`   | `text` (≤ 16384 chars), optional `spoken_text` (≤ 600 chars), `kind`: `progress`, `done` (default) or `error` | Logs the full text; speaks supplied narration directly, or uses the configured missing-narration fallback | `queued` at once |
+| `say`      | `text` (≤ 500 chars), optional `mood`, `weight` | Logs the text in the chat, then speaks it as written | `queued u-…` at once with its utterance ID; never waits for playback |
+| `report`   | `text` (≤ 16384 chars), optional `spoken_text` (≤ 600 chars), `kind`: `progress`, `done` (default) or `error` | Logs the full text; speaks supplied narration directly, or uses the configured missing-narration fallback | `queued u-…` at once |
 | `ask`      | `question` (≤ 500 chars), optional `timeout` (s, default 120, max 600) | Logs and speaks the question; your next chat message (typed or spoken) is the answer | Your reply (≤ 4000 chars), or `no answer` after the timeout |
 | `set_mood` | `name`, optional `weight`                     | Sets her resting face without speaking            | `ok`                                     |
 | `play_action` | `name`: an action or `pose:<name>`         | Plays one animation action without speaking (#269) | `ok`, or `busy` within 0.5 s of the last call |
+| `get_utterance_status` | optional `id` (from `say`/`report`), optional `wait` (s, max 30) | Reads playback status, or the diagnostics view without an `id` (#57) | JSON; see [Playback status](#playback-status-and-utterance-ids) |
 
 `say`, `report` narration and `ask` questions also take inline action tags:
 `[@tilt-left]` for a built-in action and `[@pose:elated-fist]` for a Blender
@@ -391,6 +392,122 @@ Other results:
 | `skipped`            | A hook report arrived within 2 minutes of the agent's own `report` |
 | `error: …`           | Invalid tool call, for example an unknown mood or text too long   |
 | `bridge not running` | Nothing listens on the socket; start the bridge with `--agent`    |
+
+## Playback status and utterance IDs
+
+`queued` only says that the bridge accepted a call. To learn whether the line
+was actually heard, `say` and `report` return an utterance ID with the
+acceptance, still at once (#57):
+
+```text
+queued u-3f2a9c1b7d4e5f60
+queued u-3f2a9c1b7d4e5f60 text-only
+```
+
+The ID is `u-` followed by 16 lowercase hex digits. The same ID appears on the
+item's clips (`speak` events carry `utterance`) and in the renderer's playback
+acknowledgements, so a submission, its synthesis and its playback can be
+matched. Refused calls (`busy`, `no renderer`, `error: …`) have no ID. `ask`
+returns the user's reply rather than an ID, and its spoken question is not
+tracked.
+
+### States
+
+```text
+queued ─► synthesising ─► ready ─► playing ─► finished
+   │            │           │         │
+   └────────────┴───────────┴─────────┴─► cancelled | failed (stage)
+text-only (no speech worker: shown in the chat, no audio)
+```
+
+| State          | Meaning |
+| -------------- | ------- |
+| `queued`       | Accepted and waiting in the speech lane, behind a chat reply or earlier agent items |
+| `synthesising` | The bridge is writing the narration (report fallback) or synthesising its sentences |
+| `ready`        | At least one clip has been sent to the renderer; playback is not confirmed yet |
+| `playing`      | The renderer confirmed that the first clip started |
+| `finished`     | The renderer confirmed that every clip ended or was skipped, with at least one played |
+| `cancelled`    | A chat reply, a new chat or a stop in the page interrupted it |
+| `failed`       | It cannot finish; `stage` and `message` say where and what to do |
+| `text-only`    | The bridge runs without `--speech`, so the text was shown in the chat only |
+
+States only move forward, and the last four are final. `finished` comes only
+from the renderer: the bridge never infers it from a timer or from synthesis
+completing. A renderer disconnect is a `failed` result with stage `renderer`,
+never success.
+
+Failure stages:
+
+| `stage`     | Cause |
+| ----------- | ----- |
+| `synthesis` | Synthesis raised an error, or no sentence produced a clip |
+| `playback`  | The renderer could not play any clip (audio failed to load or decode) |
+| `renderer`  | The page disconnected first, or sent no confirmation within 15 minutes |
+
+Messages are fixed text written by the bridge. They never repeat exception
+text, the spoken words or anything else from the renderer, so they hold no
+secrets or paths.
+
+### Reading status
+
+`get_utterance_status` with an `id` returns one record:
+
+```json
+{"id": "u-3f2a9c1b7d4e5f60", "tool": "say", "state": "playing", "clips": 2, "age_seconds": 1.4}
+```
+
+`clips` appears once synthesis has finished. `skipped` counts sentences that
+failed to synthesise, and appears only when one did. A `failed` record adds
+`stage` and `message`. An ID that this session never received, or that has
+expired, returns `{"id": …, "state": "unknown", "message": …}`, never a guess.
+
+The tool **polls**. It sends no MCP notifications, because agent hosts handle
+notifications unevenly and polling keeps the protocol to one request and one
+reply. To avoid busy loops, pass `wait` (seconds, at most 30). The call then
+returns as soon as the utterance reaches a final state, or with the current
+state when the time runs out. Most agents never need to poll: the call exists
+for when it matters whether the user heard a line.
+
+Without an `id`, the tool returns the diagnostics view:
+
+```json
+{"renderer": "connected", "speech": "on",
+ "current": {"id": "u-…", "tool": "say", "state": "playing", "age_seconds": 0.8},
+ "queue_depth": 1, "recent_failures": []}
+```
+
+| Field             | Meaning |
+| ----------------- | ------- |
+| `renderer`        | `connected` or `disconnected` (no avatar page) |
+| `speech`          | `on`, `text-only`, or `unknown` while no page is connected |
+| `current`         | This session's utterance that is playing, else synthesising, else ready, else queued; `null` when idle |
+| `queue_depth`     | Agent items queued or synthesising in the newest page's speech lane, from every session |
+| `recent_failures` | This session's last five failures, oldest first: `id`, `stage`, `message`, `age_seconds` |
+
+### Sessions and retention
+
+Each `mcp_server.py` process makes one random session token at start and sends
+it with `say`, `report` and `get_utterance_status`. Status is scoped to that
+token, so one agent session cannot read another's utterances. Calls without a
+token, such as hooks, share a `default` session. The bridge keeps state in
+memory only and bounds it:
+
+- 64 records per session, with the oldest dropped first;
+- 16 sessions, with the least recently used dropped first;
+- final records kept for 10 minutes;
+- records that are not final for 15 minutes become `failed` (stage `renderer`).
+
+### Renderer acknowledgements
+
+The bridge tags each clip of a tracked item with `utterance`. When synthesis
+ends, it sends `{"type": "utterance", "id": …, "clips": n}`. The page replies
+with `{"type": "playback", "id": …, "state": "playing" | "finished" |
+"cancelled" | "failed"}`. It sends `playing` at the first clip. It sends
+`finished` once all `n` clips ended or were skipped and at least one played,
+and `failed` if none played. A stop in the page sends `cancelled` for every
+open utterance. The bridge accepts a frame only for an ID that the same page
+was given, and only as a forward step, so a stale or forged frame cannot mark
+another page's utterance as finished.
 
 ## Asking you a question
 

@@ -23,7 +23,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from controller.actions import resolve_action
+from controller.actions import POSE_PREFIX, pose_name, resolve_action
 from controller.bridge import THINKING, THINKING_WEIGHT, TagParser, resolve_mood, speak_segments
 from controller.replay_store import new_turn_id
 
@@ -62,6 +62,9 @@ MIN_INTERVAL = {
     "play_action": 0.5,
 }  # seconds between calls of one tool
 DEFAULT_SOURCE = "Agent"
+UNKNOWN = "unknown"  # a state field the bridge cannot vouch for (#322, #321 rule 5)
+STATE_FIELDS = ("mood", "weight", "settled", "action", "pose", "speaking", "visible", "window")
+STATE_WINDOWS = ("page", "pip", "popup")
 LOG = logging.getLogger(__name__)
 
 
@@ -208,6 +211,49 @@ def _mood(name, catalog):
     return canonical
 
 
+def clean_state(raw, catalog):
+    """The renderer's state snapshot (#322) as checked data; a bad field is unknown.
+
+    The page is untrusted: only known fields are kept, each against an allowlist
+    or a type, so no free text reaches the agent. utterance_id stays None until #57.
+    """
+    if not isinstance(raw, dict):
+        raise AgentError("state must be a JSON object")
+
+    def flag(key):
+        value = raw.get(key)
+        return value if isinstance(value, bool) else UNKNOWN
+
+    mood = raw.get("mood")
+    weight = raw.get("weight")
+    # null means none playing; a missing key is unknown.
+    action = raw.get("action", UNKNOWN)
+    if action is not None:
+        ref = resolve_action(action, speaking=False)
+        action = ref if ref is not None and not ref.startswith(POSE_PREFIX) else UNKNOWN
+    pose = raw.get("pose", UNKNOWN)
+    if pose is not None:
+        pose = pose_name(pose) or UNKNOWN
+    window = raw.get("window")
+    return {
+        "mood": mood if isinstance(mood, str) and mood in catalog else UNKNOWN,
+        "weight": (
+            round(max(0.0, min(1.0, float(weight))), 2)
+            if isinstance(weight, (int, float))
+            and not isinstance(weight, bool)
+            and math.isfinite(weight)
+            else UNKNOWN
+        ),
+        "settled": flag("settled"),
+        "action": action,
+        "pose": pose,
+        "speaking": flag("speaking"),
+        "visible": flag("visible"),
+        "window": window if window in STATE_WINDOWS else UNKNOWN,
+        "utterance_id": None,
+    }
+
+
 def _hook(request, call):
     """Mark calls sent by an agent-host hook (agent_notify.py) rather than the model."""
     hook = request.get("hook", False)
@@ -275,6 +321,8 @@ def validate(request, catalog):
             "name": _mood(request.get("name"), catalog),
             "weight": _weight(request),
         }
+    if tool == "get_avatar_state":
+        return {"tool": "get_avatar_state", "source": source}
     if tool == "play_action":
         # #269: any catalog action (she is not speaking) or pose:<name>.
         name = request.get("name")
@@ -453,6 +501,7 @@ class AgentRouter:
         self.stages = []
         self.last = {}
         self.last_report = -math.inf  # the model's own report, not a hook's
+        self.states = {}  # stage -> (its latest checked snapshot, when it arrived) (#322)
 
     def attach(self, stage):
         self.stages.append(stage)
@@ -460,6 +509,21 @@ class AgentRouter:
     def detach(self, stage):
         if stage in self.stages:
             self.stages.remove(stage)
+        self.states.pop(stage, None)
+
+    def set_state(self, stage, raw):
+        """Keep a connected renderer's latest state snapshot (#322); raise on a non-object."""
+        if stage in self.stages:
+            self.states[stage] = (clean_state(raw, self.catalog), self.clock())
+
+    def avatar_state(self):
+        """The newest renderer's snapshot with its age, or unknown fields (#322)."""
+        entry = self.states.get(self.stages[-1]) if self.stages else None
+        if entry is None:
+            snapshot, age = {**dict.fromkeys(STATE_FIELDS, UNKNOWN), "utterance_id": None}, None
+        else:
+            snapshot, age = entry[0], round(self.clock() - entry[1], 2)
+        return {"renderer_connected": bool(self.stages), **snapshot, "age_seconds": age}
 
     def _limited(self, tool):
         now = self.clock()
@@ -474,6 +538,8 @@ class AgentRouter:
             call = validate(request, self.catalog)
         except AgentError as error:
             return f"error: {error}"
+        if call["tool"] == "get_avatar_state":
+            return json.dumps(self.avatar_state())  # answers even with no renderer (#322)
         if not self.stages:
             return "no renderer"
         try:

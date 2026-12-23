@@ -63,6 +63,7 @@ import {
 import { createFrameUpdater } from "./goo-frame.js";
 import { installCollapsiblePanel } from "./collapsible-panel.js";
 import { FrameLoop, PopOut, popupWindow } from "./pop-out.js";
+import { StateReporter, avatarSnapshot } from "./avatar-state.js";
 import { IDLE_STATE_LABELS, IdleController, bindIdleSettings, idleBlocked } from "./idle-behaviour.js";
 import {
   ACTION_LABELS, ARM_CHANNELS, FACE_MORPHS, IDLE_ACTION_LABELS, IDLE_MOTION, IdleMotion, bindActionSettings, bindArmDriftSetting, manualPlayBlocked,
@@ -2371,6 +2372,7 @@ function onModelLoaded(loaded, data) {
     },
     onActivity: noteActivity,
     onAskChange: (open) => { askOpen = open; },
+    onConnected: () => { avatarState.reset(); reportAvatarState(); },
   });
 }
 
@@ -2819,6 +2821,7 @@ function animate() {
   auditionPanel?.refresh();
   if (gooShaders?.goo.enabled) gooShaders.goo.setFrame(gooShaders.frameValues(camera, gooLight));
   outline.render(scene, camera);
+  reportAvatarState();
 }
 
 const POP_OUT_PANEL_KEY = "yidhari.popOutPanel";
@@ -2910,6 +2913,7 @@ function labelPopOutButton() {
  */
 function onPopOut(view) {
   const shown = view ?? window;
+  view?.document.addEventListener("visibilitychange", reportAvatarState);
   frameLoop.use(shown);
   cameraGaze.useFrames(shown);
   renderer.setPixelRatio(Math.min(shown.devicePixelRatio, 2));
@@ -2930,6 +2934,7 @@ function onPopOut(view) {
   labelPopOutButton();
   panelResizer.refresh();
   resize();
+  reportAvatarState();
 }
 
 const popOut = new PopOut({
@@ -2961,6 +2966,23 @@ popOutPanelButton.addEventListener("click", () => {
 });
 document.querySelector("#pop-out-return").addEventListener("click", () => popOut.close());
 document.querySelector("#pop-out-home").addEventListener("click", () => popOut.close());
+
+// #322: her own state for the agent's get_avatar_state, sent only on change.
+const avatarState = new StateReporter({ send: (state) => bridgeControls?.sendState(state) ?? false });
+/** Offer the current snapshot; the reporter sends it if it changed. @returns {void} */
+function reportAvatarState() {
+  avatarState.update(avatarSnapshot({
+    shown: expressions?.shownMood() ?? null,
+    action: idleMotion.playing,
+    tentacle: tentacleWave.playing ? `tentacle-${tentacleWave.playing}` : null,
+    pose: heldPose?.playing ? heldPose.name : null,
+    speaking: !speechIdle(),
+    host: window,
+    popOut,
+  }));
+}
+// Hidden pages get no frames, so a visibility change is reported from its event.
+document.addEventListener("visibilitychange", reportAvatarState);
 
 const frameLoop = new FrameLoop(animate, window);
 resize();

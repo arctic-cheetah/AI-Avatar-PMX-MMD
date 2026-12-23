@@ -1,5 +1,8 @@
 import { Spring, TIMING } from "./smoothing.js";
 
+/** How far a morph may be from its target and still count as settled (#322). */
+const SETTLED_MORPH = 0.01;
+
 /**
  * Resolve semantic expressions against a loaded PMX and ease their morphs.
  * The controller owns only morphs listed in its catalog; blink and future
@@ -178,6 +181,29 @@ export class ExpressionController {
       }
     }
     this.activeExpression = name;
+  }
+
+  /**
+   * The mood as it shows now, after blending (#322). weight is the mean of the
+   * shown preset's morphs over their preset values; for neutral with no resting
+   * face it is the requested weight. settled is true once every owned morph has
+   * reached its target.
+   * @returns {{ mood: string, weight: number, settled: boolean }}
+   */
+  shownMood() {
+    let settled = true;
+    for (const [index, target] of this.targets) {
+      if (Math.abs((this.weights.get(index) ?? 0) - target) > SETTLED_MORPH) settled = false;
+    }
+    const mood = this.activeExpression;
+    const shown = mood === "neutral" ? this.restingFace : mood;
+    let weight = Math.max(0, Math.min(this.restWeight, 1));
+    const morphs = shown ? Object.entries(this.catalog[shown]?.morphs ?? {}).filter(([, value]) => value > 0) : [];
+    if (morphs.length > 0) {
+      const ratios = morphs.map(([morph, value]) => (this.weights.get(this.mesh.morphTargetDictionary[morph]) ?? 0) / value);
+      weight = Math.max(0, Math.min(ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length, 1));
+    }
+    return { mood, weight: Math.round(weight * 100) / 100, settled };
   }
 
   /**

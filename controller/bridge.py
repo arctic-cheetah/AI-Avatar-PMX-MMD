@@ -1027,8 +1027,14 @@ async def handle_connection(socket, args, catalog):
                     "answer",
                     "greet",
                     "settings",
+                    "state",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "state":
+                    # #322: the page's own state, kept for the agent's get_avatar_state.
+                    if stage is not None:
+                        router.set_state(stage, request.get("state"))
+                    continue
                 if request["type"] == "settings":
                     # Speech buffering (#278): a mode, null for the launch flag's mode,
                     # or no key to ask which mode is in use.

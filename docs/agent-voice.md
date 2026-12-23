@@ -641,7 +641,7 @@ newest connection, the same page that speaks agent calls. Example result:
 | `mood` | The active mood, from the expression catalog. |
 | `weight` | How strongly that mood is showing now, from 0 to 1, after blending: the mean of its morphs' shown values over their preset values, rounded to 0.01. While a new mood eases in it climbs towards the requested weight. For neutral with no preset under it, the requested weight. |
 | `settled` | `true` once every expression morph has reached its target, so `mood` and `weight` will not change on their own. `set_mood("calm", 0.5)` reads `calm`, `0.5`, `settled: true` once the blend is done. |
-| `action` | The built-in action playing (body first, then tentacle), such as `tilt-left`, or `null` for none. |
+| `action` | The built-in action started by a button, speech or the agent (body first, then tentacle), such as `tilt-left`, or `null` for none. Ambient idle motions are not listed. |
 | `pose` | The held Blender pose playing, or `null`. |
 | `speaking` | `true` while a clip is playing, loading or queued. |
 | `visible` | `false` when the window showing her is hidden or minimised. When she is popped out (#52) this is the pop-out window's `document.visibilityState`, otherwise the page's. |

@@ -82,6 +82,7 @@ test("playback frames name the utterance and one of four states", () => {
 const CATALOG = { neutral: {}, happy: {} };
 
 test("speak events carry their utterance; utterance events give the clip count", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] }); // Keep the reconnect timer from firing after the test.
   const page = installPage(t);
   const spoken = [], totals = [];
   let disconnected = 0;

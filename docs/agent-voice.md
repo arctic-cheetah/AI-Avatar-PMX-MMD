@@ -517,18 +517,27 @@ dies (#349). Each crash, failed start and restart is recorded, in memory only:
 
 ```json
 {"worker": "Kokoro", "event": "crashed", "code": 3, "age_seconds": 4.2,
- "last_log": "RuntimeError: a path not found"}
+ "error": "RuntimeError"}
 ```
 
 | Field      | Meaning |
 | ---------- | ------- |
 | `worker`   | `Kokoro` or `Applio` |
-| `event`    | `crashed` (it exited by itself), `start-failed` (it never became ready), `restarted` (it is running again), or `backing-off` (see below) |
+| `event`    | `crashed` (it exited by itself, or sent a reply the bridge could not read), `start-failed` (it could not be launched, or did not say it was ready in time), `restarted` (it is running again), or `backing-off` (see below) |
 | `code`     | The exit code, when there is one |
-| `last_log` | The last line of that worker's log, at most 200 characters, with secrets, links, paths and hashes replaced by the same redaction as speech |
+| `error`    | The Python exception type named on the last complete line of that worker's log, such as `FileNotFoundError`, or of the launch error. It is left out when there is none. |
+
+No other log text is kept. Log lines can hold API keys, model paths and user
+text that redaction cannot reliably recognise, so the bridge keeps only an
+allowlisted exception type and points to the bridge terminal log for details.
+A worker that does not say it is ready within 300 seconds (enough for a cold
+model load) counts as a failed start. A failed or cancelled start always stops
+the half-started process. Cancelling a start is not counted as a failure.
 
 After 3 crashes or failed starts within 60 seconds, the bridge stops
-restarting for 60 seconds instead of restart-looping on every sentence. During
+restarting for 60 seconds instead of restart-looping on every sentence. The
+request whose failure starts the backoff already reports speech as unavailable.
+A failure of the nested Kokoro worker is counted once, under Kokoro. During
 that time speech fails fast, diagnostics report `speech: unavailable`, and each
 reply posts one chat notice saying that speech is unavailable, so the text
 carries on and she never goes quiet without a word. An utterance lost to the

@@ -629,6 +629,9 @@ def clear_live_clips(directory: Path = LIVE_DIR) -> None:
             path.unlink()
 
 
+START_TIMEOUT = 300.0  # seconds for a worker to say it is ready; cold model loads are slow
+
+
 class ApplioWorker:
     """Bridge-side handle on applio_worker.py: started once, kept warm, restarted if it dies.
 
@@ -645,6 +648,7 @@ class ApplioWorker:
         cwd: Path | None = None,
         name: str = "Applio",
         health: WorkerHealth | None = None,
+        start_timeout: float = START_TIMEOUT,
     ):
         self.settings = settings
         self.name = name
@@ -652,6 +656,7 @@ class ApplioWorker:
         self.health = health if health is not None else WorkerHealth()
         self.closing = False
         self.started_once = False
+        self.start_timeout = start_timeout
         self.cwd = cwd or settings.applio_dir
         self.kokoro = None
         if command is None and settings.tts_provider == "kokoro":
@@ -707,37 +712,32 @@ class ApplioWorker:
         )
 
     async def start(self) -> dict:
-        """Start and warm the worker if it is not running; return its ready message."""
+        """Start and warm the worker if it is not running; return its ready message.
+
+        Every failed start is counted once (#350 review), and the one that starts
+        the backoff raises WorkerUnavailable. A failed or cancelled start stops
+        the half-started process; cancelling is not counted as a failure.
+        """
         async with self.starting:
             if self.alive():
                 return self.ready
             await self.close()
             self.health.check(self.name)  # #349: no restart loop while backing off
             if self.kokoro is not None:
-                await self.kokoro.start()
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.log_path, "wb") as log:
-                self.process = await asyncio.create_subprocess_exec(
-                    *self.command,
-                    cwd=self.cwd,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=log,
-                )
-            line = await self.process.stdout.readline()
+                await self.kokoro.start()  # counts its own failures, under its own name
             try:
-                message = json.loads(line)
-            except ValueError:
-                message = {}
-            if not isinstance(message, dict) or not message.get("ready"):
-                code = self.process.returncode
-                await self.close()
-                self.health.record(self.name, "start-failed", code=code, log_path=self.log_path)
-                reason = message.get("error") if isinstance(message, dict) else None
-                raise RuntimeError(
-                    f"{self.name} worker failed to start: {reason}; see {self.log_path}"
-                    if reason else f"{self.name} worker failed to start; see {self.log_path}"
-                )
+                message = await self._launch()
+            except asyncio.CancelledError:
+                await self._discard()
+                raise
+            except Exception as error:
+                code = self.process.returncode if self.process is not None else None
+                await self._discard()
+                self.health.record(self.name, "start-failed", code=code, log_path=self.log_path,
+                                   error=type(error).__name__ if isinstance(error, OSError) else None)
+                if self.health.unavailable:
+                    raise WorkerUnavailable(self.health.message(self.name)) from error
+                raise
             self.ready, self.pending = message, {}
             self.reader = asyncio.create_task(self._read(self.process, self.pending))
             if self.started_once:
@@ -745,30 +745,88 @@ class ApplioWorker:
             self.started_once = True
             return message
 
+    async def _launch(self) -> dict:
+        """Spawn the worker and read its ready line within the startup deadline."""
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.log_path, "wb") as log:
+            self.process = await asyncio.create_subprocess_exec(
+                *self.command,
+                cwd=self.cwd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log,
+            )
+        try:
+            line = await asyncio.wait_for(self.process.stdout.readline(), self.start_timeout)
+        except TimeoutError:
+            raise RuntimeError(
+                f"{self.name} worker did not become ready within {self.start_timeout:.0f} s; "
+                f"see {self.log_path}"
+            ) from None
+        except ValueError:
+            raise RuntimeError(
+                f"{self.name} worker sent an unreadable ready line; see {self.log_path}"
+            ) from None
+        try:
+            message = json.loads(line)
+        except ValueError:
+            message = {}
+        if not isinstance(message, dict) or not message.get("ready"):
+            reason = message.get("error") if isinstance(message, dict) else None
+            raise RuntimeError(
+                f"{self.name} worker failed to start: {reason}; see {self.log_path}"
+                if reason else f"{self.name} worker failed to start; see {self.log_path}"
+            )
+        return message
+
+    async def _discard(self) -> None:
+        """Stop a half-started process, so a failed or cancelled start leaves nothing running."""
+        process, self.process = self.process, None
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+
     async def _read(self, process: asyncio.subprocess.Process, pending: dict) -> None:
-        while line := await process.stdout.readline():
-            try:
-                message = json.loads(line)
-                future = pending.pop(message.get("id"), None)
-            except (ValueError, AttributeError):
-                LOG.warning("Dropped invalid %s worker line", self.name)
-                continue
-            if future is not None and not future.done():
-                future.set_result(message)
-        if not self.closing:
-            # It exited by itself (#349): record the crash with its exit code and last log line.
-            try:
-                code = await asyncio.wait_for(process.wait(), 2)
-            except TimeoutError:
-                code = process.returncode
-            self.health.record(self.name, "crashed", code=code, log_path=self.log_path)
-        for future in pending.values():
-            if not future.done():
-                future.set_exception(
-                    WorkerUnavailable(self.health.message(self.name)) if self.health.unavailable
-                    else RuntimeError(f"{self.name} worker exited; see {self.log_path}")
-                )
-        pending.clear()
+        """Match replies to requests. However the loop ends, every pending request is
+        settled, and an exit that was not a close is recorded as a crash (#350 review)."""
+        try:
+            while True:
+                try:
+                    line = await process.stdout.readline()
+                except (ValueError, OSError):
+                    LOG.warning("%s worker sent an unreadable line; stopping it", self.name)
+                    if process.returncode is None:
+                        process.kill()
+                    break
+                if not line:
+                    break
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    LOG.warning("Dropped invalid %s worker line", self.name)
+                    continue
+                request_id = message.get("id") if isinstance(message, dict) else None
+                if not isinstance(request_id, str):
+                    LOG.warning("Dropped %s worker reply without a valid id", self.name)
+                    continue
+                future = pending.pop(request_id, None)
+                if future is not None and not future.done():
+                    future.set_result(message)
+        finally:
+            if not self.closing:
+                # It exited by itself (#349): record the crash with its exit code.
+                try:
+                    code = await asyncio.wait_for(process.wait(), 2)
+                except TimeoutError:
+                    code = process.returncode
+                self.health.record(self.name, "crashed", code=code, log_path=self.log_path)
+            for future in pending.values():
+                if not future.done():
+                    future.set_exception(
+                        WorkerUnavailable(self.health.message(self.name)) if self.health.unavailable
+                        else RuntimeError(f"{self.name} worker exited; see {self.log_path}")
+                    )
+            pending.clear()
 
     def _kokoro_fields(
         self,

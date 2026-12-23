@@ -4,21 +4,21 @@ ApplioWorker restarts a dead Kokoro or Applio worker on the next sentence. This
 records each crash, failed start and restart, bounded and in memory only, and
 stops restarting for a while after repeated failures, so a broken worker
 reports a clear unavailable state instead of restart-looping. Log lines are
-redacted like speech before they are kept. See docs/agent-voice.md.
+reduced to an exception type before they are kept. See docs/agent-voice.md.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import time
-import unicodedata
 from collections import deque
 
 MAX_EVENTS = 10
 MAX_CRASHES = 3  # failures within CRASH_WINDOW that start a backoff
 CRASH_WINDOW = 60.0  # seconds
 BACKOFF = 60.0  # seconds without restarts
-MAX_LOG_LINE = 200  # characters kept from the log
+MAX_LOG_LINE = 80  # characters of an exception type name
 LOG_TAIL = 4096  # bytes read from the end of the log
 FAILURES = ("crashed", "start-failed")
 
@@ -27,8 +27,17 @@ class WorkerUnavailable(RuntimeError):
     """The worker kept failing, so the bridge is backing off instead of restarting it."""
 
 
-def last_log_line(path):
-    """The log's last non-empty line, redacted and capped; None if there is none."""
+# Only a Python exception type is kept from a log (#350 review): free text can hold
+# API keys, model paths or user words that redaction cannot reliably recognise.
+ERROR_TYPE = re.compile(r"(?:[A-Za-z_][\w]*\.)*([A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt))(?::|$)")
+
+
+def error_type(path):
+    """The exception type named on the log's last complete line, or None.
+
+    A tail that starts mid-file drops its first, partial line, so a type is never
+    taken from a truncated line.
+    """
     if path is None:
         return None
     try:
@@ -39,14 +48,14 @@ def last_log_line(path):
             tail = log.read().decode("utf-8", "replace")
     except OSError:
         return None
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    lines = tail.splitlines()
+    if size > LOG_TAIL and lines:
+        lines = lines[1:]
+    lines = [line.strip() for line in lines if line.strip()]
     if not lines:
         return None
-    from controller.agent import redact  # lazy: agent imports the bridge, which imports speech
-
-    line = "".join(" " if unicodedata.category(c).startswith("C") else c for c in lines[-1])
-    line = " ".join(redact(line).split())
-    return line[:MAX_LOG_LINE] or None
+    match = ERROR_TYPE.match(lines[-1])
+    return match.group(1)[:MAX_LOG_LINE] if match else None
 
 
 class WorkerHealth:
@@ -63,14 +72,15 @@ class WorkerHealth:
     def unavailable(self):
         return self.clock() < self.until
 
-    def record(self, worker, event, code=None, log_path=None):
+    def record(self, worker, event, code=None, log_path=None, error=None):
+        """error is an exception type name; without one, it is read from the log."""
         now = self.clock()
         entry = {"worker": worker, "event": event, "at": now}
         if code is not None:
             entry["code"] = code
-        line = last_log_line(log_path)
-        if line:
-            entry["last_log"] = line
+        name = error if error is not None and ERROR_TYPE.fullmatch(error) else error_type(log_path)
+        if name:
+            entry["error"] = name
         self.events.append(entry)
         if event not in FAILURES:
             return

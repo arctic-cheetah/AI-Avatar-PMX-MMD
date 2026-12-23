@@ -33,6 +33,7 @@ from controller.agent import (
 from controller.bridge import ORIGIN, handle_connection, load_catalog
 
 CATALOG = load_catalog()
+QUEUED = r"^queued u-[0-9a-f]{16}( text-only)?$"  # #57: acceptance names the utterance
 
 
 class Clock:
@@ -445,7 +446,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.router.attach(self.stage)
         result = await self.router.handle(
             {"tool": "say", "source": "Claude Code", "text": "On it."})
-        self.assertEqual(result, "queued")
+        self.assertRegex(result, QUEUED)
         turn = self.sent[0].pop("turn")
         self.assertEqual(self.sent[0], {"type": "agent", "kind": "say",
                                         "source": "Claude Code", "text": "On it."})
@@ -500,10 +501,10 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rate_limit(self):
         self.router.attach(self.stage)
-        self.assertEqual(await self.router.handle({"tool": "say", "text": "One."}), "queued")
+        self.assertRegex(await self.router.handle({"tool": "say", "text": "One."}), QUEUED)
         self.assertEqual(await self.router.handle({"tool": "say", "text": "Two."}), "busy")
         self.clock.now += 1.0
-        self.assertEqual(await self.router.handle({"tool": "say", "text": "Three."}), "queued")
+        self.assertRegex(await self.router.handle({"tool": "say", "text": "Three."}), QUEUED)
 
     async def test_queue_cap(self):
         self.router.attach(self.stage)
@@ -512,7 +513,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         for n in range(MAX_QUEUED + 1):
             self.clock.now += 1.0
             results.append(await self.router.handle({"tool": "say", "text": f"Line {n}."}))
-        self.assertEqual(results.count("queued"), MAX_QUEUED)
+        self.assertEqual(sum(result.startswith("queued u-") for result in results), MAX_QUEUED)
         self.assertEqual(results[-1], "busy")
 
     async def test_report_logs_full_text(self):
@@ -520,7 +521,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         text = "Fixed `bridge.py`.\nAll 33 tests pass."
         result = await self.router.handle(
             {"tool": "report", "source": "Claude Code", "text": text, "kind": "done"})
-        self.assertEqual(result, "queued")
+        self.assertRegex(result, QUEUED)
         self.assertRegex(self.sent[0].pop("turn"), r"^[0-9a-f]{16}$")  # #152
         self.assertEqual(self.sent[0], {"type": "agent", "kind": "report", "source": "Claude Code",
                                         "status": "done", "text": text})
@@ -611,16 +612,16 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         clock = Clock()
         router = AgentRouter(CATALOG, clock=clock)
         router.attach(self.stage)
-        self.assertEqual(await router.handle({"tool": "report", "text": "Done.", "hook": True}),
-                         "queued")
+        self.assertRegex(await router.handle({"tool": "report", "text": "Done.", "hook": True}),
+                         QUEUED)
         clock.now += 2
-        self.assertEqual(await router.handle({"tool": "report", "text": "Done."}), "queued")
+        self.assertRegex(await router.handle({"tool": "report", "text": "Done."}), QUEUED)
         clock.now += 2
         self.assertEqual(await router.handle({"tool": "report", "text": "Done.", "hook": True}),
                          "skipped")
         clock.now += HOOK_QUIET
-        self.assertEqual(await router.handle({"tool": "report", "text": "Done.", "hook": True}),
-                         "queued")
+        self.assertRegex(await router.handle({"tool": "report", "text": "Done.", "hook": True}),
+                         QUEUED)
 
 
 class AgentNotifyTests(unittest.IsolatedAsyncioTestCase):
@@ -732,7 +733,7 @@ class BridgeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.01)
                 result = await router.handle(
                     {"tool": "say", "source": "Claude Code", "text": "Hello.", "mood": "happy"})
-                self.assertEqual(result, "queued")
+                self.assertRegex(result, QUEUED)
                 events = [json.loads(await asyncio.wait_for(ws.recv(), 3)) for _ in range(2)]
                 self.assertEqual(events[0]["type"], "agent")
                 self.assertEqual(events[1], {"type": "expression", "name": "happy", "weight": 1.0})
@@ -784,12 +785,15 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
 
         server = mcp_server.build_server(Path("/tmp/x.sock"), "Claude Code")
         tools = {tool.name for tool in await server.list_tools()}
-        self.assertEqual(tools, {"say", "report", "ask", "set_mood", "play_action"})  # #269
+        self.assertEqual(tools, {"say", "report", "ask", "set_mood", "play_action",  # #269
+                                 "get_utterance_status"})  # #57
         with patch("controller.mcp_server.call_bridge", fake_call):
             await server.call_tool("say", {"text": "Hi", "mood": "happy"})
             await server.call_tool("set_mood", {"name": "thinking"})
             await server.call_tool("report", {"text": "All done.", "kind": "done"})
             await server.call_tool("ask", {"question": "Commit?", "timeout": 30})
+        for index in (0, 2):  # #57: spoken calls name this server's session
+            self.assertRegex(calls[index][1].pop("session"), r"^[0-9a-f]{16,32}$")
         self.assertEqual(calls[0], (Path("/tmp/x.sock"),
                                     {"tool": "say", "source": "Claude Code", "text": "Hi",
                                      "mood": "happy", "weight": 1.0}))

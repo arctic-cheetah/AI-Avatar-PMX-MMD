@@ -17,7 +17,12 @@ if not __package__:
     # Support `python controller/mcp_server.py` as well as `python -m controller.mcp_server`.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from controller.agent import REPORT_SPEECH_RULES, call_bridge, default_socket_path
+from controller.agent import (
+    CONFIDENCE_LEVELS,
+    REPORT_SPEECH_RULES,
+    call_bridge,
+    default_socket_path,
+)
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 
@@ -88,6 +93,14 @@ Blender poses (a pose added later works too, as pose:<file name>):
 {poses}"""
 
 
+# #327: unset is left out of the request, so the bridge sees what older clients send.
+Confidence = Literal[CONFIDENCE_LEVELS]
+
+
+def _confidence(level):
+    return {} if level is None else {"confidence": level}
+
+
 def _pose_line(pose):
     # Sidecar text is quoted as data from the file, never written as instructions (#271 review).
     about = " - ".join(filter(None, (pose.get("label"), pose.get("description"))))
@@ -119,7 +132,12 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
     )
 
     @server.tool(description=SAY.format(max_actions=MAX_ACTIONS))
-    async def say(text: str, mood: Mood | None = None, weight: float = 1.0) -> str:
+    async def say(
+        text: str,
+        mood: Mood | None = None,
+        weight: float = 1.0,
+        confidence: Confidence | None = None,
+    ) -> str:
         return await call_bridge(
             socket_path,
             {
@@ -128,15 +146,22 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
                 "text": text,
                 "mood": mood,
                 "weight": weight,
+                **_confidence(confidence),
             },
         )
 
     @server.tool(description=REPORT)
-    async def report(text: str, kind: str = "done", spoken_text: str | None = None) -> str:
+    async def report(
+        text: str,
+        kind: str = "done",
+        spoken_text: str | None = None,
+        confidence: Confidence | None = None,
+    ) -> str:
         return await call_bridge(
             socket_path,
             {"tool": "report", "source": source, "text": text, "kind": kind,
-             **({"spoken_text": spoken_text} if spoken_text is not None else {})},
+             **({"spoken_text": spoken_text} if spoken_text is not None else {}),
+             **_confidence(confidence)},
         )
 
     @server.tool()

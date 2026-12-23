@@ -354,7 +354,9 @@ mood.
   sync and never replaces them. When the line's speech ends, or the next
   line that is not `low` starts, the tell is stopped if it is still playing,
   and the springs ease her back. A gesture already playing is not replaced,
-  and an inline tag at the first word replaces the tell. A pause in a
+  and an inline tag at the first word replaces the tell. The tell goes
+  through the same gate as speech actions, so with **Gestures while
+  speaking** off it does not play, but the chat mark stays. A pause in a
   streamed line that empties the speech queue also ends it, and it does not
   repeat within the same line.
 - **Chat log.** A `low` bubble starts with 🧭 and has the `chat-unsure`

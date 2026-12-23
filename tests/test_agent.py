@@ -820,9 +820,11 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
 
         server = mcp_server.build_server(Path("/tmp/x.sock"), "Claude Code")
         tools = {tool.name: tool for tool in await server.list_tools()}
-        for name in ("say", "set_mood"):
+        # The mood fields only: say also has a confidence enum (#327).
+        for name, field in (("say", "mood"), ("set_mood", "name")):
             with self.subTest(tool=name):
-                self.assertEqual(sorted(enums(tools[name].inputSchema)), sorted(CATALOG))
+                schema = tools[name].inputSchema["properties"][field]
+                self.assertEqual(sorted(enums(schema)), sorted(CATALOG))
         listing = tools["set_mood"].description
         for mood, entry in CATALOG.items():
             self.assertIn(f"{mood}: {entry['description']}", listing)

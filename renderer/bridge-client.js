@@ -2,6 +2,7 @@
 import { VoiceInput, voiceSupported } from './voice-input.js';
 import { renderMarkdown, plainText } from './markdown.js';
 import { ChatHistory } from './chat-history.js';
+import { confidenceOf, unsureMark } from './certainty-tell.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
 
@@ -39,6 +40,12 @@ export function resetFrame(turns = []) {
   return JSON.stringify(valid.length ? { type: 'reset', turns: valid } : { type: 'reset' });
 }
 
+/** The line's certainty level (#327), if the event names a valid one. */
+function confidenceField(event) {
+  const confidence = confidenceOf(event.confidence);
+  return confidence ? { confidence } : {};
+}
+
 /** The bubble's spoken turn (#152), if the event names a valid one. */
 function turnOf(event) {
   return typeof event.turn === 'string' && TURN_ID.test(event.turn) ? { turn: event.turn } : {};
@@ -70,7 +77,7 @@ export function agentEvent(event, catalog) {
   const source = event.source.slice(0, MAX_SOURCE);
   if (event.kind === 'say') {
     if (typeof event.text !== 'string') throw new Error('Invalid agent text');
-    return { kind: 'say', source, text: event.text.slice(0, MAX_REPLY), ...turnOf(event) };
+    return { kind: 'say', source, text: event.text.slice(0, MAX_REPLY), ...turnOf(event), ...confidenceField(event) };
   }
   if (event.kind === 'ask' || event.kind === 'ask-closed') {
     if (typeof event.id !== 'string' || !ASK_ID.test(event.id)) throw new Error('Invalid ask id');
@@ -80,7 +87,8 @@ export function agentEvent(event, catalog) {
   }
   if (event.kind === 'report') {
     if (typeof event.text !== 'string' || !REPORT_STATUS.has(event.status)) throw new Error('Invalid agent report');
-    return { kind: 'report', source, status: event.status, text: event.text.slice(0, MAX_REPLY), ...turnOf(event) };
+    return { kind: 'report', source, status: event.status, text: event.text.slice(0, MAX_REPLY), ...turnOf(event),
+      ...confidenceField(event) };
   }
   if (event.kind === 'mood') {
     if (!Object.hasOwn(catalog, event.name) || typeof event.weight !== 'number' || !Number.isFinite(event.weight)) {
@@ -235,13 +243,13 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   }
 
   /** A report bubble: status and plain first line as the summary, the full Markdown when opened. */
-  function addReport({ source, status, text }) {
+  function addReport({ source, status, text, confidence }) {
     const body = addLine('agent', source);
     body.parentElement.classList.add(`chat-report-${status}`);
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     const first = plainText(text.trimStart().split('\n', 1)[0]);
-    summary.textContent = `Report · ${status}: ${first.length > SUMMARY_LENGTH ? `${first.slice(0, SUMMARY_LENGTH)}…` : first}`;
+    summary.textContent = `${unsureMark(confidence)}Report · ${status}: ${first.length > SUMMARY_LENGTH ? `${first.slice(0, SUMMARY_LENGTH)}…` : first}`;
     const full = document.createElement('div');
     full.className = 'chat-report-body chat-md';
     renderMarkdown(full, text);
@@ -266,12 +274,15 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       body = addLine('yidhari');
       renderMarkdown(body, entry.text);
     } else if (entry.kind === 'report') {
-      return addReport(entry).parentElement;
+      const line = addReport(entry).parentElement;
+      if (entry.confidence === 'low') line.classList.add('chat-unsure');
+      return line;
     } else {
       body = addLine('agent', entry.source);
-      renderMarkdown(body, entry.kind === 'ask' ? `❓ ${entry.text}` : entry.text);
+      renderMarkdown(body, entry.kind === 'ask' ? `❓ ${entry.text}` : `${unsureMark(entry.confidence)}${entry.text}`);
       if (entry.kind === 'ask' && restored) body.parentElement.classList.add('chat-ask-closed');
     }
+    if (entry.confidence === 'low') body.parentElement.classList.add('chat-unsure');
     if (entry.interrupted) markInterrupted(body);
     return body.parentElement;
   }
@@ -483,14 +494,16 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
               bindTurn(event.id, greetingLine);
               greetingLine = null;
             }
-            onTurn?.(); break;
+            // #327: the line's certainty level; unset or unknown is none.
+            onTurn?.({ confidence: confidenceOf(event.confidence) }); break;
           case 'agent': {
             const agent = agentEvent(event, catalog);
             if (agent.kind === 'say') {
-              show({ who: 'agent', kind: 'say', source: agent.source, text: agent.text }, agent.turn);
+              show({ who: 'agent', kind: 'say', source: agent.source, text: agent.text, ...confidenceField(agent) }, agent.turn);
               onAgentSay?.(busy);
             } else if (agent.kind === 'report') {
-              show({ who: 'agent', kind: 'report', source: agent.source, status: agent.status, text: agent.text }, agent.turn);
+              show({ who: 'agent', kind: 'report', source: agent.source, status: agent.status, text: agent.text,
+                ...confidenceField(agent) }, agent.turn);
               onAgentSay?.(busy);
             } else if (agent.kind === 'ask') {
               show({ who: 'agent', kind: 'ask', source: agent.source, text: agent.text }, agent.turn);

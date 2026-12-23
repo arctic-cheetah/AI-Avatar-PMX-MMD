@@ -9,6 +9,8 @@
  * so a spoken turn can be attached to the right one later (#152).
  */
 
+import { confidenceOf } from './certainty-tell.js';
+
 export const CHAT_LOG_KEY = 'yidhari.chat-log.v1';
 export const MAX_ENTRIES = 200;
 export const MAX_CHARS = 1_000_000;
@@ -36,7 +38,7 @@ function storageOf(name) {
 /**
  * @typedef {{ who: 'you'|'yidhari'|'agent'|'tool', text: string, source?: string,
  *   kind?: 'say'|'ask'|'report', status?: 'progress'|'done'|'error', interrupted?: true,
- *   turn?: string, id?: string }} ChatEntry turn names the spoken turn kept on disk for
+ *   turn?: string, id?: string, confidence?: 'low'|'medium'|'high' }} ChatEntry turn names the spoken turn kept on disk for
  *   replay (#152); id is internal, for attaching that turn, and is not returned by load().
  */
 
@@ -51,6 +53,8 @@ function clean(entry) {
     out.kind = entry.kind;
     out.source = entry.source;
     if (entry.kind === 'report') out.status = entry.status;
+    // #327: only a known level is kept; an unset one stays unset.
+    if ((entry.kind === 'say' || entry.kind === 'report') && confidenceOf(entry.confidence)) out.confidence = entry.confidence;
   }
   if (entry.interrupted === true) out.interrupted = true;
   if ((entry.who === 'yidhari' || entry.who === 'agent') && typeof entry.turn === 'string' && TURN_ID.test(entry.turn)) {

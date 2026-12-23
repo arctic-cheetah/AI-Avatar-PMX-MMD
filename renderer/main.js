@@ -76,6 +76,7 @@ import { addMorphTargets, modelFingerprint, validateMorphFile } from "./extra-mo
 import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose, stopsWhileSpeaking } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
+import { CertaintyTell, UNSURE_TELL } from "./certainty-tell.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
 import {
   HAIR_FOLLOW, RIGID_STRANDS, blendWeights, pinTargets, pinnedBones, sameMotionAs, stiffStrands,
@@ -253,6 +254,8 @@ let liveRun = 0;
 /** Counts clips started, so a delayed action (#269) plays only during its own clip. */
 let clipSerial = 0;
 let speechTurn = 0;
+// #327: the certainty level of the turn now being queued, kept with each clip.
+let speechConfidence = null;
 let playingReplay = false;
 let speechStarting = false;
 let sampleStarting = false;
@@ -425,6 +428,22 @@ function speechActionReason() {
     state: idle.state,
   });
 }
+
+/**
+ * The certainty tell (#327): one small head tilt while a low-confidence line
+ * is spoken. It goes through the speech-action gate, never replaces a gesture
+ * already playing, and is stopped only if it is still the one playing.
+ */
+const certaintyTell = new CertaintyTell({
+  play: () => {
+    if (speechActionReason()) return false;
+    if (idleMotion.playing && idleMotion.playing !== UNSURE_TELL) return false;
+    return idleMotion.play(UNSURE_TELL, "speech");
+  },
+  stop: () => {
+    if (idleMotion.playing === UNSURE_TELL && idleMotion.playingSource === "speech") idleMotion.stop();
+  },
+});
 
 /** Pose sidecar settings by pose name, read once per pose list (#269). */
 const poseSettingsCache = new Map();
@@ -1726,6 +1745,7 @@ function stopSpeech(message) {
   speechQueue.length = 0;
   fillerSpeech.reset();
   speech?.stop();
+  certaintyTell.speechEnded();
   speechButton.textContent = "▶ Play sample";
   speechStatus.textContent = message;
   syncReplayControls();
@@ -1774,7 +1794,8 @@ function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn:
     ? speech.load(turnFile(diskTurn, `${id}.wav`), turnFile(diskTurn, `${id}.visemes.json`))
     : speech.load(`${LIVE_CLIP_DIR}${id}.wav`, `${LIVE_CLIP_DIR}${id}.visemes.json`);
   clip.catch(() => {}); // Reported when its turn comes.
-  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, ...(action ? { action, actionWord } : {}) });
+  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, confidence: speechConfidence,
+    ...(action ? { action, actionWord } : {}) });
   if (interruptReplay) speech.stop();
   if (interruptReplay || (!speech.playing && !speechStarting)) playNextSpeech();
   syncReplayControls();
@@ -1806,6 +1827,8 @@ async function playNextSpeech() {
         continue;
       }
       if (!started) continue;
+      // #327: before the clip's own action, so a tag at the first word wins.
+      certaintyTell.clipStarted(next);
       // #269: the clip's action starts with its word, on replays too. A
       // mid-sentence word waits (review of #271), unless the clip ends first.
       clipSerial += 1;
@@ -2194,6 +2217,7 @@ function onModelLoaded(loaded, data) {
       playNextSpeech();
       return;
     }
+    certaintyTell.speechEnded();
     speechButton.textContent = "▶ Play sample";
     speechStatus.textContent = "Finished.";
     syncReplayControls();
@@ -2359,7 +2383,7 @@ function onModelLoaded(loaded, data) {
     onText: (text) => { transcript.textContent = (transcript.textContent + text).slice(-50000); },
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
-    onTurn: () => { speechTurn += 1; },
+    onTurn: ({ confidence = null } = {}) => { speechTurn += 1; speechConfidence = confidence; },
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.
       if (!chatBusy) liveSpeech.responseFinished();

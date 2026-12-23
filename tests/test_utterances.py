@@ -467,9 +467,10 @@ class ReviewTrackingBoundsTests(Base):
         self.assertLessEqual(len(self.stage.tracked), MAX_PER_SESSION)
         evicted = ids[0]
         self.assertNotIn(evicted, self.stage.tracked)
-        self.clock.now += MAX_PENDING_AGE + 100
-        await self.status()  # any registry read prunes
-        fresh = await self.say("Fresh.")
+        with patch("controller.agent.MAX_QUEUED", 1000):  # the unspoken queue stays long
+            self.clock.now += MAX_PENDING_AGE + 100
+            await self.status()  # any registry read prunes
+            fresh = await self.say("Fresh.")
         self.assertEqual(list(self.stage.tracked), [fresh], "only fresh work remains")
         self.stage.chat_finished()
 

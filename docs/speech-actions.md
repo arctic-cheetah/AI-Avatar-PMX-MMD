@@ -338,6 +338,38 @@ All five play while she speaks.
 - **Status.** The Animation actions status line names the last speech or
   agent action, or why it did not play.
 
+## Certainty tell (#327)
+
+`say` and `report` take an optional `confidence`: `low`, `medium` or `high`.
+It says how sure the agent is of the line, not how it feels, so it is not a
+mood.
+
+- **When to use `low`.** Guesses, claims that have not been verified, and
+  "I'm not sure" answers. It is never a decoration: a confident, checked line
+  sends `high`, `medium` or nothing at all.
+- **What she does.** While a `low` line is spoken, she gives one small
+  "unsure" head tilt (`tilt-right`, the same speech-safe action as the
+  `[@tilt-right]` tag) at the start of its first clip. It goes through
+  `IdleMotion` like any speech action, so it layers over the mood and lip
+  sync and never replaces them. When the line's speech ends, or the next
+  line that is not `low` starts, the tell is stopped if it is still playing,
+  and the springs ease her back. A gesture already playing is not replaced,
+  and an inline tag at the first word replaces the tell. A pause in a
+  streamed line that empties the speech queue also ends it, and it does not
+  repeat within the same line.
+- **Chat log.** A `low` bubble starts with 🧭 and has the `chat-unsure`
+  class. For a report, the mark is on its summary line. The level is saved
+  with the entry, so the mark survives a refresh and an export.
+- **Nothing else changes.** `medium`, `high` and an unset value play no tell
+  and add no mark. An unset value is not sent on the agent socket or to the
+  renderer, so older clients behave exactly as before. An unknown value is
+  refused by the MCP schema and by the bridge.
+- **Path.** `validate()` keeps the level on the call. `AgentRouter` puts it
+  on the chat bubble, and `Stage` puts it on that line's `turn` event. The
+  renderer keeps it with each clip queued after that turn, and
+  `CertaintyTell` (`renderer/certainty-tell.js`) plays and clears the tell
+  as those clips start and speech ends. Replays do not repeat the tell.
+
 ## Agent tool
 
 `play_action(name)` plays one action without speech. `name` is a catalog
@@ -361,6 +393,8 @@ but any `[@…]` tag it writes is still parsed, and never spoken.
   and the tentacle actions, action references, the gate, the toggle and the
   bridge-client checks.
 - `tests/renderer/held-pose.test.mjs`: `quietMouth`.
+- `tests/test_confidence.py` and `tests/renderer/certainty-tell.test.mjs`:
+  the certainty tell, its chat mark and the unset default (#327).
 - `tests/renderer/pose-handover.test.mjs`: the pose → thinking handover for
   short and long headlines (#287).
 - Replays: `tests/test_replay_store.py` (the action in `turn.json`),

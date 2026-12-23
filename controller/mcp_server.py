@@ -50,13 +50,21 @@ INSTRUCTIONS = (
     "[@pose:<name>]. play_action plays one gesture without speech; its "
     "description lists every action and pose."
 )
+CONFIDENCE = (
+    "confidence (#327) is optional: low, medium or high, for how sure you are of "
+    "this line, not how you feel. Use low for a guess, an unverified claim or an "
+    "\"I'm not sure\" answer: she gives a small unsure head tilt while it is "
+    "spoken and marks it with a compass in the chat log. Never use it as a "
+    "decoration. medium, high or leaving it out changes nothing."
+)
 REPORT = (
     "Show your full report in text (at most 16384 characters, Markdown is fine). "
     "Supply optional spoken_text for direct narration without a summariser call. "
     + REPORT_SPEECH_RULES
     + "Omitting spoken_text (or passing null) uses the bridge's configured fallback: "
     "an LLM summary or a fixed acknowledgement. Empty or invalid narration is an error. "
-    "kind is progress, done or error. Returns queued at once; it does not wait for audio."
+    "kind is progress, done or error. Returns queued at once; it does not wait for audio. "
+    + CONFIDENCE
 )
 SAY = """Speak text aloud as Yidhari, exactly as written (at most 500 characters).
 
@@ -65,7 +73,9 @@ expression for the start (any mood listed under set_mood); weight is its
 intensity from 0 to 1. Inline tags such as [relieved] change mood mid-text.
 Inline action tags such as [@tilt-left] or [@pose:<name>] start a gesture with
 the words after them (at most {max_actions} per reply; only gestures marked
-(speech) under play_action play while she speaks). Tags are never spoken."""
+(speech) under play_action play while she speaks). Tags are never spoken.
+
+""" + CONFIDENCE
 SET_MOOD = """Change Yidhari's resting expression without speaking, for example thinking
 while you work. weight is the intensity from 0 to 1. Her moods:
 {moods}"""

@@ -76,7 +76,7 @@ import { addMorphTargets, modelFingerprint, validateMorphFile } from "./extra-mo
 import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose, stopsWhileSpeaking } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
-import { CertaintyTell, UNSURE_TELL } from "./certainty-tell.js";
+import { CertaintyTell, UNSURE_TELL, confidenceOf } from "./certainty-tell.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
 import {
   HAIR_FOLLOW, RIGID_STRANDS, blendWeights, pinTargets, pinnedBones, sameMotionAs, stiffStrands,
@@ -427,6 +427,12 @@ function speechActionReason() {
     previewing: Boolean(audition?.sweeping || globalThis.__yidhariHold),
     state: idle.state,
   });
+}
+
+/** A turn opens (the bridge's turn event): later clips belong to it and carry its certainty level (#327). */
+function bridgeTurn({ confidence = null } = {}) {
+  speechTurn += 1;
+  speechConfidence = confidence;
 }
 
 /**
@@ -2233,6 +2239,8 @@ function onModelLoaded(loaded, data) {
     audition,
     speech,
     speak: enqueueSpeech,
+    /** Open a turn as the bridge's turn event does, e.g. { confidence: "low" } (#327). */
+    turn: (info) => bridgeTurn({ confidence: confidenceOf(info?.confidence) }),
     physics,
     tentacleWave,
     /** Simulate the bridge ending a response (end, error or disconnect). */
@@ -2383,7 +2391,7 @@ function onModelLoaded(loaded, data) {
     onText: (text) => { transcript.textContent = (transcript.textContent + text).slice(-50000); },
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
-    onTurn: ({ confidence = null } = {}) => { speechTurn += 1; speechConfidence = confidence; },
+    onTurn: bridgeTurn,
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.
       if (!chatBusy) liveSpeech.responseFinished();

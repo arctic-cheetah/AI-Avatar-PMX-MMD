@@ -371,6 +371,10 @@ mood.
   renderer keeps it with each clip queued after that turn, and
   `CertaintyTell` (`renderer/certainty-tell.js`) plays and clears the tell
   as those clips start and speech ends. Replays do not repeat the tell.
+- **Preview.** On a `?bridge=off` test page, `__yidhariPreview.turn({
+  confidence: "low" })` opens a turn as the bridge's `turn` event does, and
+  `__yidhariPreview.speak(...)` then queues clips into it, for comparison
+  grids of the tell.
 
 ## Agent tool
 

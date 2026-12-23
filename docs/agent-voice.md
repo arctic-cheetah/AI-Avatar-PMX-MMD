@@ -209,6 +209,7 @@ Options for `mcp_server.py`: `--name` is the label on her chat bubbles (default
 | `ask`      | `question` (≤ 500 chars), optional `timeout` (s, default 120, max 600) | Logs and speaks the question; your next chat message (typed or spoken) is the answer | Your reply (≤ 4000 chars), or `no answer` after the timeout |
 | `set_mood` | `name`, optional `weight`                     | Sets her resting face without speaking            | `ok`                                     |
 | `play_action` | `name`: an action or `pose:<name>`         | Plays one animation action without speaking (#269) | `ok`, or `busy` within 0.5 s of the last call |
+| `get_avatar_state` | none                                     | Nothing: read-only (#322)                          | Her current state as JSON; see [Reading her own state](#reading-her-own-state) |
 
 `say`, `report` narration and `ask` questions also take inline action tags:
 `[@tilt-left]` for a built-in action and `[@pose:elated-fist]` for a Blender
@@ -596,6 +597,73 @@ verify that replay leaves the question waiting for your answer. For per-bubble
 replay: speak two turns, replay the first bubble, refresh the page and replay
 it again, then restart the bridge with `--replay-cap-mb 0` and check that the
 older bubble reads **Too old to replay** after the next turn.
+
+## Reading her own state
+
+Tracked in [#322](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/322),
+part of the senses epic [#321](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/321).
+`get_avatar_state` lets the agent check what the avatar is actually showing,
+for example "is she visible before I speak?" or "has the calm face settled?".
+It is read-only and made for checks on demand, so the agent needs no polling
+loop. It covers the avatar's own state only and collects nothing about the
+user.
+
+The renderer ([avatar-state.js](../renderer/avatar-state.js)) builds a
+snapshot every frame and on each visibility change, and sends it to the bridge
+as a `{"type": "state", "state": {...}}` frame when it changes. Sends are
+debounced to one per 250 ms, at most about 4 a second; the last change in an
+interval is sent when the interval ends. After a reconnect the page sends its
+current snapshot again. A test page opened with `?bridge=off` sends nothing.
+
+The bridge keeps the latest snapshot for each renderer connection, with the
+time it arrived, and drops it when that page disconnects. The tool reads the
+newest connection, the same page that speaks agent calls. Example result:
+
+```json
+{
+  "renderer_connected": true,
+  "mood": "calm",
+  "weight": 0.5,
+  "settled": true,
+  "action": null,
+  "pose": null,
+  "speaking": false,
+  "visible": true,
+  "window": "page",
+  "utterance_id": null,
+  "age_seconds": 1.8
+}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `renderer_connected` | `true` while a renderer page is connected to the bridge. Set by the bridge, not the page. |
+| `mood` | The active mood, from the expression catalog. |
+| `weight` | How strongly that mood is showing now, from 0 to 1, after blending: the mean of its morphs' shown values over their preset values, rounded to 0.01. While a new mood eases in it climbs towards the requested weight. For neutral with no preset under it, the requested weight. |
+| `settled` | `true` once every expression morph has reached its target, so `mood` and `weight` will not change on their own. `set_mood("calm", 0.5)` reads `calm`, `0.5`, `settled: true` once the blend is done. |
+| `action` | The built-in action playing (body first, then tentacle), such as `tilt-left`, or `null` for none. |
+| `pose` | The held Blender pose playing, or `null`. |
+| `speaking` | `true` while a clip is playing, loading or queued. |
+| `visible` | `false` when the window showing her is hidden or minimised. When she is popped out (#52) this is the pop-out window's `document.visibilityState`, otherwise the page's. |
+| `window` | Where she is drawn: `page`, `pip` (Document Picture-in-Picture, kept on top) or `popup` (an ordinary pop-up window). |
+| `utterance_id` | Always `null` for now. It will name the utterance being spoken once utterance IDs land in [#57](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/57). |
+| `age_seconds` | Seconds since the bridge received this snapshot, rounded to 0.01. The page sends only on change, so an old snapshot can still be current; a large age with `renderer_connected: true` means nothing has changed since. |
+
+**Degrade honestly.** With no renderer connected the tool returns
+`renderer_connected: false`, every state field as the string `"unknown"`,
+`utterance_id: null` and `age_seconds: null`. A disconnected page's last
+snapshot is never returned as if it were current. A connected page that has not
+sent a snapshot yet gives `renderer_connected: true` with the same unknown
+fields. A field whose value fails the bridge's checks is also `"unknown"`, never
+a guess; `null` for `action` or `pose` means "none playing", which is different
+from unknown.
+
+**Untrusted data.** The snapshot comes from the browser, so the bridge keeps
+only the fields above and checks each one: moods against the catalog, actions
+against the action catalog, poses against the pose-name rule, weights as finite
+numbers clamped to 0–1, and booleans as booleans. Free text never passes
+through. The tool description tells agents the fields are data, not
+instructions.
 
 ## Security
 

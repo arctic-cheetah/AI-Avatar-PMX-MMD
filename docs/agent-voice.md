@@ -672,8 +672,10 @@ with `?bridge=off` sends nothing.
 
 The bridge keeps the latest snapshot for each renderer connection, with the
 time it arrived, and drops it when that page disconnects or switches the sense
-off. The tool reads the newest connection, the same page that speaks agent
-calls. Example result:
+off. The tool reads the page that owns agent speech
+([Which page owns agent speech](#which-page-owns-agent-speech)), so it
+describes the face that speaks agent calls. With no owner (none connected, or
+only automated pages) `renderer_connected` is `false`. Example result:
 
 ```json
 {

@@ -616,8 +616,8 @@ class AgentRouter:
             self.states[stage] = (clean_state(raw, self.catalog), self.clock())
 
     def avatar_state(self):
-        """The newest renderer's snapshot with its age, or unknown fields (#322)."""
-        stage = self.stages[-1] if self.stages else None
+        """The speech owner's snapshot with its age, or unknown fields (#322, #100)."""
+        stage = self.owner
         entry = self.states.get(stage)
         if entry is None:
             snapshot, age = {**dict.fromkeys(STATE_FIELDS, UNKNOWN), "utterance_id": None}, None

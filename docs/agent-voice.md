@@ -301,6 +301,8 @@ and direct-narration trials in an isolated speech lane, leaving the live
 avatar socket alone. It warms the worker once, alternates trial order, checks
 that direct narration makes zero LLM calls, and saves JSON results and clips
 under the gitignored `assets/private/speech/56/latency/` directory.
+A trial starts only on a receipt that will speak: `queued`, or `queued u-<id>`
+(#57). `text-only`, `busy` and anything else stop the run with that result.
 
 ```bash
 # Full TTS + RVC + alignment, using your configured summary LLM and speech flags:
@@ -427,8 +429,8 @@ text-only (no speech worker: shown in the chat, no audio)
 | `synthesising` | The bridge is writing the narration (report fallback) or synthesising its sentences |
 | `ready`        | At least one clip has been sent to the renderer; playback is not confirmed yet |
 | `playing`      | The renderer confirmed that the first clip started |
-| `finished`     | The renderer confirmed that every clip ended or was skipped, with at least one played |
-| `cancelled`    | A chat reply, a new chat or a stop in the page interrupted it |
+| `finished`     | The renderer confirmed that every clip ended or was skipped, with at least one played; `delivery` says whether all of it played |
+| `cancelled`    | A chat reply, a new chat or a stop in the page interrupted it; no later clip of it is sent or played |
 | `failed`       | It cannot finish; `stage` and `message` say where and what to do |
 | `text-only`    | The bridge runs without `--speech`, so the text was shown in the chat only |
 
@@ -441,13 +443,35 @@ Failure stages:
 
 | `stage`     | Cause |
 | ----------- | ----- |
-| `synthesis` | Synthesis raised an error, or no sentence produced a clip |
+| `synthesis` | Synthesis raised an error, no sentence produced a clip, or the item stayed `queued` or `synthesising` for 15 minutes (a chat reply or the speech worker stalled) |
 | `playback`  | The renderer could not play any clip (audio failed to load or decode) |
-| `renderer`  | The page disconnected first, or sent no confirmation within 15 minutes |
+| `renderer`  | The page disconnected first (including a send to it failing), or sent no confirmation within 15 minutes of a clip reaching it |
+| `bridge`    | The session already holds 64 unfinished utterances, or 16 sessions are active, so the bridge dropped this one, the oldest |
 
 Messages are fixed text written by the bridge. They never repeat exception
 text, the spoken words or anything else from the renderer, so they hold no
-secrets or paths.
+secrets or paths. The bridge terminal log names the utterance ID with each clip
+ID it sends and with each failure, so a status can be matched to its log lines.
+
+### Delivery
+
+`finished` means that the page reached the end of the utterance, not that every
+word was heard. A final `finished` or a `failed` with stage `playback` adds:
+
+| Field              | Meaning |
+| ------------------ | ------- |
+| `played`           | Clips that played to their end in the page |
+| `playback_skipped` | Clips that the page could not load or play |
+| `delivery`         | `complete` when every sentence was synthesised and every clip played; `partial` when a sentence failed synthesis (`skipped`) or a clip was skipped in the page; `none` when nothing played; `unknown` when the page sent no counts (an older page) or counts that do not add up to `clips` |
+
+```json
+{"state": "finished", "delivery": "complete", "clips": 2, "played": 2, "playback_skipped": 0}
+{"state": "finished", "delivery": "partial", "clips": 2, "played": 1, "playback_skipped": 1}
+{"state": "failed", "stage": "playback", "delivery": "none", "clips": 2, "played": 0, "playback_skipped": 2}
+```
+
+`cancelled` carries no delivery fields. A playback acknowledgement shows that
+the page played the audio, not that a person heard it.
 
 ### Reading status
 
@@ -493,10 +517,19 @@ token, so one agent session cannot read another's utterances. Calls without a
 token, such as hooks, share a `default` session. The bridge keeps state in
 memory only and bounds it:
 
-- 64 records per session, with the oldest dropped first;
-- 16 sessions, with the least recently used dropped first;
+- 64 records per session: final records are dropped first, oldest first; when
+  all 64 are unfinished, the oldest becomes `failed` (stage `bridge`) and is
+  dropped;
+- 16 sessions, with the least recently used dropped first, its unfinished
+  records failing the same way;
 - final records kept for 10 minutes;
-- records that are not final for 15 minutes become `failed` (stage `renderer`).
+- records that are not final for 15 minutes become `failed`: stage `synthesis`
+  if they were still `queued` or `synthesising`, else `renderer`.
+
+A record that fails or is dropped also leaves the speech lane's list of
+utterances awaiting acknowledgement, and wakes any `wait`, so nothing is held
+after its record is gone. A `wait` that was running when its record was dropped
+returns that final state rather than `unknown`.
 
 ### Renderer acknowledgements
 
@@ -505,10 +538,20 @@ ends, it sends `{"type": "utterance", "id": …, "clips": n}`. The page replies
 with `{"type": "playback", "id": …, "state": "playing" | "finished" |
 "cancelled" | "failed"}`. It sends `playing` at the first clip. It sends
 `finished` once all `n` clips ended or were skipped and at least one played,
-and `failed` if none played. A stop in the page sends `cancelled` for every
-open utterance. The bridge accepts a frame only for an ID that the same page
-was given, and only as a forward step, so a stale or forged frame cannot mark
-another page's utterance as finished.
+and `failed` if none played. Both final frames add `"played": p, "skipped": k`;
+the bridge uses them only when they are non-negative integers that add up to
+`n`, and otherwise reports `delivery: unknown`. A stop in the page sends
+`cancelled` for every open utterance.
+
+A stop can race with synthesis: clips of the stopped utterance may still be in
+flight. Both sides drop them. The bridge sends no further clip or `utterance`
+frame for a cancelled ID and ends its synthesis, so the lane moves on. The page
+keeps the last 64 stopped IDs and refuses their clips before loading them,
+while clips of any other utterance play as usual.
+
+The bridge accepts a frame only for an ID that the same page was given, and
+only as a forward step, so a stale or forged frame cannot mark another page's
+utterance as finished.
 
 ## Asking you a question
 
@@ -799,7 +842,7 @@ calls. Example result:
 | `speaking` | `true` only while `speech` is `playing`. The bridge derives it from `speech`. |
 | `visible` | `false` when the window showing her is hidden or minimised. When she is popped out (#52) this is the pop-out window's `document.visibilityState`, otherwise the page's. |
 | `window` | Where she is drawn: `page`, `pip` (Document Picture-in-Picture, kept on top) or `popup` (an ordinary pop-up window). |
-| `utterance_id` | Always `null` for now. Once [#340](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/340) (part of #57) adds utterance IDs, it will name the utterance whose clip is playing, and stay `null` while `speech` is `queued` or `loading`. |
+| `utterance_id` | The [utterance ID](#playback-status-and-utterance-ids) (#57) whose clip is audible now, or `null`. It is `null` unless `speech` is `playing`, so it clears when speech stops, a clip ends with none following, or the page disconnects. The bridge also shows it only for an unfinished utterance that it sent to this page; any other value is `null`. Chat replies and greetings have no utterance ID. |
 | `age_seconds` | Seconds since the bridge received this snapshot, rounded to 0.01. The page sends only on change, so an old snapshot can still be current; a large age with `sense_enabled: true` means nothing has changed since. |
 
 **Degrade honestly.** With no renderer connected the tool returns

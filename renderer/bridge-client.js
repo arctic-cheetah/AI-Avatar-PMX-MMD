@@ -5,6 +5,7 @@ import { ChatHistory } from './chat-history.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
 import { UTTERANCE_ID } from './utterance-tracker.js';
+import { sensesFrame, stateFrame } from './avatar-state.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -115,7 +116,7 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
-  onActivity, onAskChange, onReplayTurn, onSettings, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
+  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
   const button = document.querySelector('#bridge-start');
   const status = document.querySelector('#bridge-status');
   const chatBar = document.querySelector('#chat-bar');
@@ -419,6 +420,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
+      // #322: a new connection starts with the self-state sense off; say where it is.
+      onConnected?.();
       // Page-open greeting (#72): once here, and the gate in main.js keeps it
       // to once per page load, so reconnects below never greet again.
       if (greeting && !greeted) {
@@ -652,6 +655,20 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     /** Confirm an agent utterance's playback to the bridge (#57). */
     sendPlayback(id, state) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state));
+    },
+    /** @returns {boolean} Whether the bridge socket is open. */
+    isConnected: () => socket?.readyState === WebSocket.OPEN,
+    /** Tell the bridge whether the self-state sense is on (#321 rule 4); false while not connected. */
+    sendSenses(enabled) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(sensesFrame(enabled));
+      return true;
+    },
+    /** Send the avatar's state snapshot (#322); false while not connected. */
+    sendState(state) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(stateFrame(state));
+      return true;
     },
     /** Send a new speech buffering choice (#278); it applies from the next reply. */
     setSpeechBuffering(mode) {

@@ -54,6 +54,9 @@
         Saved in this browser; applies to chat, samples and agent speech. Lower the boost if the voice sounds compressed.</p>
       <label class="check"><input id="greeting-toggle" type="checkbox" checked>Time-of-day greeting on page open · 挨拶</label>
       <p class="note">She greets you aloud whenever you open the page, for the local time of day. No LLM, nothing leaves this machine. Untick to switch it off.</p>
+      <label class="check"><input id="senses-toggle" type="checkbox">Senses · 感覚</label>
+      <label class="check"><input id="self-state-toggle" type="checkbox">Share my own state with the agent</label>
+      <p class="note">Off by default. With both ticked, a coding agent can read her mood, action, speech and whether her window is visible (get_avatar_state). Nothing about you is collected, and it stays on this machine. Senses switches every sense off.</p>
       <div class="slider-row" title="When she starts speaking. On a slower CPU, waiting stops her pausing between sentences.">
         <label for="speech-buffering">Speech buffering · 準備</label>
         <select id="speech-buffering" aria-describedby="speech-buffering-status">

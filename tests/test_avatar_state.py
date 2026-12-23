@@ -232,7 +232,9 @@ class GetAvatarStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["mood"], "unknown")
         self.assertIsNone(state["age_seconds"])
 
-    async def test_newest_renderer_is_read_and_each_keeps_its_own(self):
+    async def test_speech_owner_is_read_and_each_keeps_its_own(self):
+        # #100: the state describes the page that speaks for the agent, not
+        # whichever page connected last.
         async def send(event):
             pass
 
@@ -241,9 +243,9 @@ class GetAvatarStateTests(unittest.IsolatedAsyncioTestCase):
         self.attach_on()
         self.attach_on(newer)
         self.router.set_state(self.stage, {**SHOWN, "mood": "happy"})
-        state = await self.read()
-        self.assertEqual(state["mood"], "unknown")  # the newest page has sent nothing yet
         self.router.set_state(newer, SHOWN)
+        self.assertEqual((await self.read())["mood"], "happy")  # the newer page is a standby
+        self.router.claim(newer)
         self.assertEqual((await self.read())["mood"], "calm")
         self.router.detach(newer)
         self.assertEqual((await self.read())["mood"], "happy")

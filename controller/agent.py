@@ -580,7 +580,9 @@ class Stage:
             if record is not None and not record.final:
                 if not spoken:
                     LOG.warning("Utterance %s: no sentence produced a clip", record.id)
-                    record.fail("synthesis", "synthesis-empty")
+                    health = getattr(self.worker, "health", None)
+                    unavailable = health is not None and health.unavailable  # #349
+                    record.fail("synthesis", "worker-unavailable" if unavailable else "synthesis-empty")
                 else:
                     record.synthesised(spoken, len(segments))
                     # The page reports finished once this many clips ended (#57).
@@ -733,16 +735,20 @@ class AgentRouter:
         """Connectivity, the current utterance, queue depth and recent failures (#57)."""
         stage = self.stages[-1] if self.stages else None
         current = self.utterances.current(session)
+        health = getattr(getattr(stage, "worker", None), "health", None)
         if stage is None:
             speech = "unknown"
+        elif getattr(stage, "worker", None) is None:
+            speech = "text-only"
         else:
-            speech = "text-only" if getattr(stage, "worker", None) is None else "on"
+            speech = "unavailable" if health is not None and health.unavailable else "on"  # #349
         return {
             "renderer": "connected" if stage is not None else "disconnected",
             "speech": speech,
             "current": current.as_dict() if current is not None else None,
             "queue_depth": stage.pending if stage is not None else 0,
             "recent_failures": self.utterances.recent_failures(session),
+            "worker_events": health.recent() if health is not None else [],
         }
 
     async def _dispatch(self, stage, call, session=DEFAULT_SESSION):

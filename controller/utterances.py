@@ -41,6 +41,8 @@ MESSAGES = {
     "Reload the avatar page.",
     "stalled": "It waited too long before any clip was ready: a chat reply or the speech "
     "worker stalled. Check the bridge terminal log.",
+    "worker-unavailable": "The speech worker kept crashing, so the bridge is backing off "
+    "and spoke nothing. The text is in the chat. Check the bridge terminal log.",
     "evicted": "Too many utterances were unfinished at once, so the bridge dropped this one, "
     "the oldest. Send fewer lines, or check that the avatar page is playing them.",
 }

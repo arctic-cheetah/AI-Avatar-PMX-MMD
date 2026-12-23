@@ -27,6 +27,7 @@ from controller.kokoro_worker import AWW_WORD, MAX_EMPHASIS, MAX_SPANS, WORD_EDG
 from controller.prosody import PhrasePlan, Prosody, combine, phrase_plan, prosody_for, punctuation_prosody
 from controller.speech_align import align
 from controller.speech_buffer import BUFFERING_MODES, DEFAULT_MAX_HOLD, SynthesisRate
+from controller.worker_health import WorkerHealth, WorkerUnavailable
 from controller.speech_trim import FRAGMENT_TAIL_KEEP, MAX_TAIL_KEEP, apply_gain, ending, trim_clip
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -643,9 +644,14 @@ class ApplioWorker:
         log_path: Path = WORKER_LOG,
         cwd: Path | None = None,
         name: str = "Applio",
+        health: WorkerHealth | None = None,
     ):
         self.settings = settings
         self.name = name
+        # #349: crashes, restarts and the backoff, shared with the nested Kokoro worker.
+        self.health = health if health is not None else WorkerHealth()
+        self.closing = False
+        self.started_once = False
         self.cwd = cwd or settings.applio_dir
         self.kokoro = None
         if command is None and settings.tts_provider == "kokoro":
@@ -671,6 +677,7 @@ class ApplioWorker:
                 name="Kokoro",
                 log_path=WORKER_LOG.with_name("kokoro-worker.log"),
                 cwd=ROOT,
+                health=self.health,
             )
         self.command = command or self.applio_command(settings)
         self.log_path = log_path
@@ -705,6 +712,7 @@ class ApplioWorker:
             if self.alive():
                 return self.ready
             await self.close()
+            self.health.check(self.name)  # #349: no restart loop while backing off
             if self.kokoro is not None:
                 await self.kokoro.start()
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -722,7 +730,9 @@ class ApplioWorker:
             except ValueError:
                 message = {}
             if not isinstance(message, dict) or not message.get("ready"):
+                code = self.process.returncode
                 await self.close()
+                self.health.record(self.name, "start-failed", code=code, log_path=self.log_path)
                 reason = message.get("error") if isinstance(message, dict) else None
                 raise RuntimeError(
                     f"{self.name} worker failed to start: {reason}; see {self.log_path}"
@@ -730,6 +740,9 @@ class ApplioWorker:
                 )
             self.ready, self.pending = message, {}
             self.reader = asyncio.create_task(self._read(self.process, self.pending))
+            if self.started_once:
+                self.health.record(self.name, "restarted")
+            self.started_once = True
             return message
 
     async def _read(self, process: asyncio.subprocess.Process, pending: dict) -> None:
@@ -742,10 +755,18 @@ class ApplioWorker:
                 continue
             if future is not None and not future.done():
                 future.set_result(message)
+        if not self.closing:
+            # It exited by itself (#349): record the crash with its exit code and last log line.
+            try:
+                code = await asyncio.wait_for(process.wait(), 2)
+            except TimeoutError:
+                code = process.returncode
+            self.health.record(self.name, "crashed", code=code, log_path=self.log_path)
         for future in pending.values():
             if not future.done():
                 future.set_exception(
-                    RuntimeError(f"{self.name} worker exited; see {self.log_path}")
+                    WorkerUnavailable(self.health.message(self.name)) if self.health.unavailable
+                    else RuntimeError(f"{self.name} worker exited; see {self.log_path}")
                 )
         pending.clear()
 
@@ -980,16 +1001,21 @@ class ApplioWorker:
         if self.kokoro is not None:
             await self.kokoro.close()
         process, self.process = self.process, None
-        if process is not None and process.returncode is None:
-            process.stdin.close()
-            try:
-                await asyncio.wait_for(process.wait(), 5)
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-        if self.reader is not None:
-            await asyncio.gather(self.reader, return_exceptions=True)
-            self.reader = None
+        # A worker that already died was a crash; only a live one is closed on purpose.
+        self.closing = process is not None and process.returncode is None
+        try:
+            if self.closing:
+                process.stdin.close()
+                try:
+                    await asyncio.wait_for(process.wait(), 5)
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+            if self.reader is not None:
+                await asyncio.gather(self.reader, return_exceptions=True)
+                self.reader = None
+        finally:
+            self.closing = False
 
 
 async def synthesise(

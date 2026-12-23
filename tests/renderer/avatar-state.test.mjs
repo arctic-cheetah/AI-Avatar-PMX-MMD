@@ -319,3 +319,11 @@ test("nothing is built while the bridge is not connected", () => {
   offer();
   assert.equal(builds(), 0);
 });
+
+test("#57: the snapshot names the playing utterance only while speech plays", () => {
+  const id = "u-00000000000000aa";
+  assert.equal(avatarSnapshot(parts({ speech: "playing", utterance: id })).utterance_id, id);
+  assert.equal(avatarSnapshot(parts({ speech: "idle", utterance: id })).utterance_id, null);
+  assert.equal(avatarSnapshot(parts({ speech: "playing", utterance: null })).utterance_id, null);
+  assert.equal(avatarSnapshot(parts({ speech: "playing", utterance: "nope" })).utterance_id, null);
+});

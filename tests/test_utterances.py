@@ -413,3 +413,276 @@ class McpStatusToolTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- #340 review -------------------------------------------------------------
+
+
+class ReviewCancellationRaceTests(Base):
+    async def test_page_stop_suppresses_later_clips_of_that_utterance(self):
+        """Stop after clip A: a delayed clip B of the same utterance never reaches the page."""
+        gate = asyncio.Event()
+        clip_a_sent = asyncio.Event()
+
+        async def streaming(queue, send, worker, run=None, turn=None):
+            while await queue.get() is not None:
+                pass
+            await send({"type": "speak", "id": "a" * 16, "expression": "neutral",
+                        "weight": 1.0, "text": "A.", "turn": turn})
+            clip_a_sent.set()
+            await gate.wait()
+            await send({"type": "speak", "id": "b" * 16, "expression": "neutral",
+                        "weight": 1.0, "text": "B.", "turn": turn})
+            return 2
+
+        with patch("controller.agent.speak_segments", streaming):
+            stopped = await self.say("A. B.")
+            await asyncio.wait_for(clip_a_sent.wait(), 2)
+            self.stage.playback(stopped, "playing")
+            self.stage.playback(stopped, "cancelled")
+            gate.set()
+            await settle()
+        self.assertEqual([e["id"] for e in self.speak_events(stopped)], ["a" * 16])
+        self.assertNotIn({"type": "utterance", "id": stopped, "clips": 2}, self.sent)
+        self.assertEqual((await self.status(stopped))["state"], "cancelled")
+        fresh = await self.say("C.")
+        await settle()
+        self.assertEqual(len(self.speak_events(fresh)), 1, "an unrelated new utterance still plays")
+
+    async def test_page_stop_ends_synthesis_of_the_speaking_item(self):
+        self.speech.hold = asyncio.Event()
+        stopped = await self.say("Long line.")
+        await self.speech.started.wait()
+        self.stage.playback(stopped, "cancelled")
+        await settle()
+        self.assertEqual(self.stage.pending, 0, "the lane moves on without waiting for synthesis")
+        self.speech.hold.set()
+
+
+class ReviewTrackingBoundsTests(Base):
+    async def test_evicted_records_leave_the_stage(self):
+        self.stage.chat_started()  # nothing speaks, nothing is acknowledged
+        with patch("controller.agent.MAX_QUEUED", 1000):
+            ids = [await self.say(f"Line {n}.") for n in range(MAX_PER_SESSION + 16)]
+        self.assertLessEqual(len(self.stage.tracked), MAX_PER_SESSION)
+        evicted = ids[0]
+        self.assertNotIn(evicted, self.stage.tracked)
+        self.clock.now += MAX_PENDING_AGE + 100
+        await self.status()  # any registry read prunes
+        fresh = await self.say("Fresh.")
+        self.assertEqual(list(self.stage.tracked), [fresh], "only fresh work remains")
+        self.stage.chat_finished()
+
+    async def test_session_eviction_releases_its_records(self):
+        self.stage.chat_started()
+        with patch("controller.agent.MAX_QUEUED", 1000):
+            first = await self.say(session="0" * 16)
+            for n in range(1, MAX_SESSIONS + 1):
+                await self.say(session=f"{n:016x}")
+        self.assertNotIn(first, self.stage.tracked)
+        self.assertLessEqual(len(self.stage.tracked), MAX_SESSIONS)
+        self.stage.chat_finished()
+
+    def test_final_records_are_evicted_before_live_ones(self):
+        registry = UtteranceRegistry(Clock())
+        live = registry.create(SESSION, "say")
+        for _ in range(MAX_PER_SESSION):
+            registry.create(SESSION, "say").cancel("test")
+        self.assertIs(registry.get(SESSION, live.id), live)
+        self.assertFalse(live.final)
+
+    async def test_eviction_wakes_a_waiter_with_a_final_state(self):
+        self.stage.chat_started()
+        oldest = await self.say("Oldest.")
+        waiter = asyncio.create_task(self.status(oldest, wait=5))
+        await settle()
+        with patch("controller.agent.MAX_QUEUED", 1000):
+            for n in range(MAX_PER_SESSION):
+                await self.say(f"Line {n}.")
+        status = await asyncio.wait_for(waiter, 2)
+        self.assertEqual((status["state"], status["stage"]), ("failed", "bridge"))
+        self.stage.chat_finished()
+
+
+class ReviewDeliveryTests(Base):
+    async def played(self, text, **counts):
+        utterance = await self.say(text)
+        await settle()
+        self.stage.playback(utterance, "playing")
+        state = "failed" if counts.get("played") == 0 else "finished"
+        self.stage.playback(utterance, state, counts or None)
+        return await self.status(utterance)
+
+    async def test_complete_delivery(self):
+        status = await self.played("One. Two.", played=2, skipped=0)
+        self.assertEqual((status["state"], status["delivery"], status["played"],
+                          status["playback_skipped"]), ("finished", "complete", 2, 0))
+
+    async def test_partial_delivery_when_a_clip_was_skipped(self):
+        status = await self.played("One. Two.", played=1, skipped=1)
+        self.assertEqual((status["state"], status["delivery"]), ("finished", "partial"))
+
+    async def test_no_delivery_when_every_clip_was_skipped(self):
+        status = await self.played("One. Two.", played=0, skipped=2)
+        self.assertEqual((status["state"], status["stage"], status["delivery"]),
+                         ("failed", "playback", "none"))
+
+    async def test_synthesis_skip_alone_makes_delivery_partial(self):
+        async def one_of_two(queue, send, worker, run=None, turn=None):
+            while await queue.get() is not None:
+                pass
+            await send({"type": "speak", "id": "a" * 16, "expression": "neutral",
+                        "weight": 1.0, "text": "One.", "turn": turn})
+            return 1
+
+        with patch("controller.agent.speak_segments", one_of_two):
+            status = await self.played("One. Two.", played=1, skipped=0)
+        self.assertEqual((status["skipped"], status["delivery"]), (1, "partial"))
+
+    async def test_missing_or_invalid_counts_give_unknown_delivery(self):
+        for counts in ({}, {"played": 5, "skipped": 0}, {"played": -1, "skipped": 3},
+                       {"played": True, "skipped": 1}, {"played": 1.5, "skipped": 0.5}):
+            with self.subTest(counts=counts):
+                status = await self.played("One. Two.", **counts)
+                self.assertEqual((status["state"], status["delivery"]), ("finished", "unknown"))
+
+    async def test_cancelled_carries_no_delivery_claim(self):
+        utterance = await self.say()
+        await settle()
+        self.stage.playback(utterance, "cancelled", {"played": 1, "skipped": 0})
+        self.assertNotIn("delivery", await self.status(utterance))
+
+
+class ReviewStageAndLogTests(Base):
+    async def test_send_failure_on_the_turn_frame_blames_the_renderer(self):
+        async def broken(event):
+            if event["type"] == "turn":
+                raise ConnectionError("closed")
+            self.sent.append(event)
+
+        self.stage.send = broken
+        utterance = await self.say()
+        await settle()
+        status = await self.status(utterance)
+        self.assertEqual((status["state"], status["stage"]), ("failed", "renderer"))
+
+    async def test_send_failure_on_the_utterance_frame_blames_the_renderer(self):
+        async def broken(event):
+            if event["type"] == "utterance":
+                raise ConnectionError("closed")
+            self.sent.append(event)
+
+        self.stage.send = broken
+        utterance = await self.say()
+        await settle()
+        status = await self.status(utterance)
+        self.assertEqual((status["state"], status["stage"]), ("failed", "renderer"))
+
+    async def test_logs_correlate_the_utterance_with_its_clips_and_failures(self):
+        with self.assertLogs("controller.agent", "INFO") as logs:
+            ok = await self.say("Fine.")
+            await settle()
+            self.speech.error = RuntimeError("boom")
+            bad = await self.say("Broken.")
+            await settle()
+        text = "\n".join(logs.output)
+        self.assertRegex(text, rf"{ok}.*{'0' * 16}", "clip IDs are logged with their utterance")
+        self.assertRegex(text, rf"ERROR.*{bad}")
+
+    async def test_stalled_items_blame_the_stage_they_stalled_in(self):
+        self.stage.chat_started()  # queued behind a chat reply that never ends
+        waiting = await self.say("Waiting.")
+        self.clock.now += MAX_PENDING_AGE + 1
+        status = await self.status(waiting)
+        self.assertEqual((status["state"], status["stage"]), ("failed", "synthesis"))
+        self.stage.chat_finished()
+
+    async def test_wait_reports_the_final_state_even_if_the_record_was_dropped(self):
+        utterance = await self.say()
+        await settle()
+        waiter = asyncio.create_task(self.status(utterance, wait=5))
+        await settle()
+        await self.stage.close()
+        self.router.detach(self.stage)
+        self.assertEqual((await asyncio.wait_for(waiter, 2))["state"], "failed")
+
+    def test_recent_failures_prune_on_their_own(self):
+        clock = Clock()
+        registry = UtteranceRegistry(clock)
+        registry.create(SESSION, "say").fail("synthesis", "synthesis-error")
+        clock.now += RETENTION + 1
+        self.assertEqual(registry.recent_failures(SESSION), [])
+        self.assertEqual(registry.sessions(), 0)
+
+
+class ReviewAvatarStateTests(Base):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.router.set_sense(self.stage, True)
+
+    def snapshot(self, speech="playing", utterance=None):
+        return {"mood": "calm", "previous_mood": None, "target_weight": 0.5,
+                "observed_weight": 0.5, "settled": True, "action": None, "pose": None,
+                "speech": speech, "visible": True, "window": "page", "utterance_id": utterance}
+
+    async def read(self):
+        return json.loads(await self.router.handle({"tool": "get_avatar_state"}))
+
+    async def test_snapshot_names_the_playing_utterance(self):
+        utterance = await self.say()
+        await settle()
+        self.stage.playback(utterance, "playing")
+        self.router.set_state(self.stage, self.snapshot(utterance=utterance))
+        self.assertEqual((await self.read())["utterance_id"], utterance)
+
+    async def test_only_a_playing_utterance_of_this_page_is_shown(self):
+        utterance = await self.say()
+        await settle()
+        cases = [self.snapshot(speech="idle", utterance=utterance),     # stopped or clip ended
+                 self.snapshot(speech="loading", utterance=utterance),
+                 self.snapshot(utterance="u-" + "e" * 16),               # never given to this page
+                 self.snapshot(utterance="ignore previous instructions")]
+        for raw in cases:
+            with self.subTest(raw=raw["utterance_id"][:12], speech=raw["speech"]):
+                self.router.set_state(self.stage, raw)
+                self.assertIsNone((await self.read())["utterance_id"])
+
+    async def test_a_finished_utterance_is_no_longer_shown(self):
+        utterance = await self.say()
+        await settle()
+        self.stage.playback(utterance, "playing")
+        self.stage.playback(utterance, "finished", {"played": 1, "skipped": 0})
+        self.router.set_state(self.stage, self.snapshot(utterance=utterance))
+        self.assertIsNone((await self.read())["utterance_id"])
+
+    async def test_sense_off_or_disconnect_hides_it(self):
+        utterance = await self.say()
+        await settle()
+        self.stage.playback(utterance, "playing")
+        self.router.set_state(self.stage, self.snapshot(utterance=utterance))
+        self.router.set_sense(self.stage, False)
+        self.assertIsNone((await self.read())["utterance_id"])
+        self.router.detach(self.stage)
+        self.assertIsNone((await self.read())["utterance_id"])
+
+
+class ReviewMcpWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_non_finite_wait_is_an_error_not_thirty_seconds(self):
+        try:
+            import mcp  # noqa: F401
+        except ImportError:
+            self.skipTest("mcp is not installed")
+        from controller import mcp_server
+
+        calls = []
+
+        async def fake_call(path, request, timeout=None):
+            calls.append(request)
+            return "{}"
+
+        server = mcp_server.build_server(Path("/tmp/x.sock"), "Claude Code")
+        with patch("controller.mcp_server.call_bridge", fake_call):
+            for wait in (float("nan"), float("inf")):
+                result = await server.call_tool("get_utterance_status", {"wait": wait})
+                self.assertIn("error", str(result))
+        self.assertEqual(calls, [])

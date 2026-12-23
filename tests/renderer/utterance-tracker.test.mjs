@@ -103,3 +103,55 @@ test("speak events carry their utterance; utterance events give the clip count",
   page.socket.onclose();
   assert.equal(disconnected, 1);
 });
+
+// --- #340 review ---------------------------------------------------------------
+
+function counting() {
+  const frames = [];
+  return { frames, tracker: new UtteranceTracker((id, state, counts) => frames.push([id, state, counts])) };
+}
+
+test("final frames carry played and skipped counts, in either order", () => {
+  const a = counting();
+  a.tracker.clipQueued(A); a.tracker.clipQueued(A); a.tracker.announced(A, 2);
+  a.tracker.clipStarted(A); a.tracker.clipEnded(A); a.tracker.clipSkipped(A);
+  assert.deepEqual(a.frames.at(-1), [A, "finished", { played: 1, skipped: 1 }]);
+  const b = counting();
+  b.tracker.clipQueued(B); b.tracker.clipQueued(B); b.tracker.announced(B, 2);
+  b.tracker.clipSkipped(B); b.tracker.clipStarted(B); b.tracker.clipEnded(B);
+  assert.deepEqual(b.frames.at(-1), [B, "finished", { played: 1, skipped: 1 }]);
+  const none = counting();
+  none.tracker.clipQueued(A); none.tracker.clipSkipped(A); none.tracker.announced(A, 1);
+  assert.deepEqual(none.frames.at(-1), [A, "failed", { played: 0, skipped: 1 }], "late announcement");
+});
+
+test("a stopped utterance refuses its in-flight clips; a new one is accepted", () => {
+  const { frames, tracker: t } = counting();
+  assert.equal(t.clipQueued(A), true);
+  t.clipStarted(A);
+  t.cancelAll();
+  assert.equal(t.clipQueued(A), false, "clip B of the stopped utterance is refused before loading");
+  t.clipStarted(A); t.announced(A, 2);
+  assert.deepEqual(frames.map(([, state]) => state), ["playing", "cancelled"]);
+  assert.equal(t.clipQueued(B), true, "an unrelated utterance C still plays");
+  assert.equal(t.accepts(A), false);
+  assert.equal(t.accepts(B), true);
+  assert.equal(t.accepts(undefined), true, "chat clips have no utterance");
+});
+
+test("the stopped list is bounded", () => {
+  const t = new UtteranceTracker(() => {});
+  for (let n = 0; n < MAX_TRACKED * 3; n += 1) {
+    t.clipQueued(`u-${n.toString(16).padStart(16, "0")}`);
+    t.cancelAll();
+  }
+  assert.ok(t.stoppedSize <= MAX_TRACKED);
+});
+
+test("playback frames carry valid counts only", () => {
+  assert.deepEqual(JSON.parse(playbackFrame(A, "finished", { played: 1, skipped: 1 })),
+    { type: "playback", id: A, state: "finished", played: 1, skipped: 1 });
+  assert.deepEqual(JSON.parse(playbackFrame(A, "finished", { played: -1, skipped: 1 })),
+    { type: "playback", id: A, state: "finished" });
+  assert.deepEqual(JSON.parse(playbackFrame(A, "playing")), { type: "playback", id: A, state: "playing" });
+});

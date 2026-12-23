@@ -1,5 +1,9 @@
 import { Spring, TIMING } from "./smoothing.js";
 
+/** How far a morph may be from its target, and how fast it may move per second, and still count as settled (#322). */
+const SETTLED_MORPH = 0.01;
+const SETTLED_VELOCITY = 0.05;
+
 /**
  * Resolve semantic expressions against a loaded PMX and ease their morphs.
  * The controller owns only morphs listed in its catalog; blink and future
@@ -16,6 +20,12 @@ export class ExpressionController {
     this.mesh = mesh;
     this.catalog = catalog;
     this.activeExpression = "neutral";
+    /** The mood shown before the active one, still fading until settled (#322). */
+    this.previousExpression = null;
+    /** The active mood's requested weight, clamped to 0–1 (#322). */
+    this.targetWeight = 1;
+    /** @type {Map<string, [number, number][]>} Each available preset's [morph index, preset value > 0] pairs (#322). */
+    this.presetMorphs = new Map();
     /** Preset neutral settles into instead of the bare mesh (#99), or null. */
     this.restingFace = null;
     this.restWeight = 1;
@@ -41,6 +51,9 @@ export class ExpressionController {
         this.missingMorphs.set(name, missing);
         continue;
       }
+      this.presetMorphs.set(name, Object.entries(definition.morphs)
+        .filter(([, value]) => value > 0)
+        .map(([morph, value]) => [mesh.morphTargetDictionary[morph], value]));
       for (const morph of Object.keys(definition.morphs)) {
         const index = mesh.morphTargetDictionary[morph];
         if (!this.weights.has(index)) {
@@ -112,7 +125,7 @@ export class ExpressionController {
    * Cycle through every available expression, holding each for a fixed time.
    * Includes each available catalog entry. Non-positive intervals are rejected.
    * @param {number} [intervalSeconds=3] Seconds each expression is held.
-   * @param {number} [weight=1] Intensity for every loop step.
+   * @param {number} [weight=1] Mood intensity from 0 to 1 for every loop step.
    * @returns {boolean} Whether the loop was started.
    */
   startLoop(intervalSeconds = 3, weight = 1) {
@@ -132,18 +145,22 @@ export class ExpressionController {
     return true;
   }
 
-  /** Rescale the active mood and loop without stopping either.
-   * @param {number} weight Intensity from 0 to 1.
-   * @returns {boolean} Whether the value was accepted.
+  /**
+   * Rescale the active mood, and any running loop, without changing either.
+   * @param {number} weight Mood intensity from 0 to 1.
+   * @returns {boolean} Whether the weight was accepted.
    */
   setIntensity(weight) {
-    if (!Number.isFinite(weight)) return false;
+    if (!Number.isFinite(weight)) {
+      return false;
+    }
     this.loopWeight = weight;
     this.applyExpression(this.activeExpression, weight);
     return true;
   }
 
-  /** Stop cycling while retaining the current expression.
+  /**
+   * Stop the expression loop. The currently shown expression stays active.
    * @returns {void}
    */
   stopLoop() {
@@ -161,7 +178,13 @@ export class ExpressionController {
       this.targets.set(index, 0);
     }
     const shown = name === "neutral" ? this.restingFace : name;
+    // A preset may ease at its own rate (#71: sleepy drifts in like a yawn);
+    // the next preset uses its own, so leaving a slow face is not slow.
+    const ease = name === "neutral" ? undefined : this.catalog[name]?.ease;
+    this.rate = Number.isFinite(ease) && ease > 0 ? ease : TIMING.expression;
     if (name === "neutral") this.restWeight = weight;
+    if (name !== this.activeExpression) this.previousExpression = this.activeExpression;
+    this.targetWeight = Math.max(0, Math.min(weight, 1));
     if (shown) {
       const intensity = Math.max(0, Math.min(weight, 1));
       for (const [morph, morphWeight] of Object.entries(this.catalog[shown].morphs)) {
@@ -170,6 +193,43 @@ export class ExpressionController {
       }
     }
     this.activeExpression = name;
+  }
+
+  /**
+   * The mood requested and how much of it shows now (#322). target is the active
+   * mood and targetWeight its requested weight. observedWeight is the mean of the
+   * shown preset's morphs over their preset values, an estimate until settled
+   * (moods sharing morphs blend unevenly); a preset without morphs, or neutral
+   * with no resting face, reports targetWeight. previous is the mood still
+   * fading, or null once settled. settled is true once every owned morph is at
+   * its target and has stopped moving. Allocates only the returned object.
+   * @returns {{ target: string, previous: string | null, targetWeight: number, observedWeight: number, settled: boolean }}
+   */
+  shownMood() {
+    let settled = true;
+    for (const [index, target] of this.targets) {
+      if (Math.abs((this.weights.get(index) ?? 0) - target) > SETTLED_MORPH
+        || Math.abs(this.springs.get(index)?.velocity ?? 0) > SETTLED_VELOCITY) {
+        settled = false;
+        break;
+      }
+    }
+    const target = this.activeExpression;
+    const shown = target === "neutral" ? this.restingFace : target;
+    const morphs = shown ? this.presetMorphs.get(shown) : undefined;
+    let observed = this.targetWeight;
+    if (morphs?.length) {
+      let sum = 0;
+      for (const [index, value] of morphs) sum += (this.weights.get(index) ?? 0) / value;
+      observed = Math.max(0, Math.min(sum / morphs.length, 1));
+    }
+    return {
+      target,
+      previous: settled ? null : this.previousExpression,
+      targetWeight: Math.round(this.targetWeight * 100) / 100,
+      observedWeight: Math.round(observed * 100) / 100,
+      settled,
+    };
   }
 
   /**

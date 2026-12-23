@@ -1,7 +1,7 @@
 # Running the text-expression bridge
 
 The recovered Python scaffold has been replaced with the streaming bridge.
-The project-local `.venv` and dependencies have been recreated. Python 3.10+ is
+The project-local `.venv` and dependencies have been recreated. Python 3.11+ is
 required. For a fresh environment:
 
 ```bash
@@ -33,6 +33,13 @@ Preview controls become inert during a response; authoring overrides are cleared
 No speech is generated yet.
 
 ## Local LLM
+
+For an MCP host that authors its own replies and narration, use
+`--mode agent` instead of an LLM mode. It enables the owner-only agent socket
+without chat/summarisation model configuration. Add `--speech --tts kokoro`
+for voice. Missing narration uses a fixed acknowledgement; browser chat is
+unavailable. See [agent voice](agent-voice.md#report-summaries) for report calls
+and the compatibility fallback policy.
 
 Stop demo mode with Ctrl+C before starting LLM mode. Keep llama-server running:
 
@@ -110,6 +117,12 @@ conversion on the Radeon 8060S, point it at the separate ROCm workspace:
 ```
 
 ROCm RVC ignores `--rvc-threads` (a CPU-only torch setting), so omit it there.
+`--rvc-device auto|gpu|cpu` (default `auto`) pins the device: `gpu` stops at
+startup if Applio's PyTorch sees no GPU, and `cpu` hides the GPU from the
+worker. The ready line names what was used, e.g. `Applio worker ready on GPU
+(rocm 7.2.26015, Radeon 8060S Graphics, gfx1151): load …`. To compare devices
+on a new machine, run `python -m controller.rvc_check` (see
+[setup A6](./setup.md#a6-check-the-gpu-path-with-the-rvc-check-)).
 On 23 October 2026 this passed an isolated demo-mode check on port 8766:
 worker ready in 2.17 s (load) + 4.89 s (warm-up); the two demo sentences
 spoke in 1.64 s / 3.59 s with `rvcSeconds` 0.84 / 0.62. `--rvc-threads` was
@@ -135,9 +148,15 @@ supporting the lowered elbow, alongside a thought bubble. The hands are held
 slightly forward for face/outfit clearance; head/neck tracking, eye tracking and
 torso sway remain available during the pose. To preview the gesture
 without the bridge, pause the mood loop and select **[thinking]**; select it again
-or set intensity to zero to release both arms. Clips are written to
-`assets/private/speech/live/` and replaced on the next run. The renderer plays
-them in order and applies each mood when its clip starts.
+or set intensity to zero to release both arms. Each spoken turn's clips are
+written to their own folder under `assets/private/speech/turns/` and kept so
+any chat bubble can be replayed. `--replay-cap-mb` (default 500) caps that
+folder; the oldest whole turns are deleted first (see
+[Replay any spoken bubble](agent-voice.md#replay-any-spoken-bubble)). The
+renderer plays clips in order and applies each mood when its clip starts.
+On a slower CPU, `--speech-buffering full` or `adaptive` (or the **Speech
+buffering** menu in the Chat panel) holds clips so she does not pause
+between sentences; see [Speech buffering](speech-buffering.md).
 
 ### Optional spoken thinking filler
 
@@ -208,7 +227,7 @@ clamping, prompt generation, real local WebSocket transport and Origin rejection
 repeat runs, simulated SSE, truncated streams, and upstream-error handling.
 Speech tests cover sentence splitting, the worker protocol, trimming, Edge/RVC
 pipelining and ordered sending; `tests/renderer/` checks when the face relaxes
-after speech (Node's built-in test runner, no packages needed).
+after speech (Node's built-in test runner, using Three.js from `package.json`).
 Live verification after repair passed against qwen3.8-27b on 127.0.0.1:8080:
 the real model streamed through the parser and WebSocket, producing soft-smile
 0.6, thinking 0.5, neutral, and tag-free greeting text. This verifies backend

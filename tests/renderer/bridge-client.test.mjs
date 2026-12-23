@@ -1,7 +1,7 @@
 // Run with: node --test tests/renderer/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { startFrame, resetFrame, agentEvent, answerFrame, presenceFrame, claimFrame, connectBridge } from "../../renderer/bridge-client.js";
+import { startFrame, resetFrame, agentEvent, answerFrame, presenceFrame, claimFrame, connectBridge, bridgeEnabled } from "../../renderer/bridge-client.js";
 import { installPage } from "./fake-dom.mjs";
 
 test("typed and spoken prompts share one start frame; history lives in the bridge", () => {
@@ -155,6 +155,106 @@ test("the user's own message is shown exactly as typed", (t) => {
   assert.equal(body.descendants().length, 0);
 });
 
+test("an open agent ask is reported so idle behaviours wait for the answer (#71)", (t) => {
+  const page = installPage(t);
+  const asks = [];
+  connect(page, { onAskChange: (open) => asks.push(open) });
+  page.receive({ type: "agent", kind: "ask", source: "Claude Code", id: "a1", text: "Commit?" });
+  page.receive({ type: "agent", kind: "ask-closed", source: "Claude Code", id: "a1" });
+  page.receive({ type: "agent", kind: "ask", source: "Claude Code", id: "a2", text: "Push?" });
+  page.nodes.get("#chat-input").value = "Yes";
+  page.nodes.get("#chat-bar").listeners.submit[0]({ preventDefault() {} });
+  page.receive({ type: "agent", kind: "ask", source: "Claude Code", id: "a3", text: "Merge?" });
+  page.receive({ type: "reset" });
+  assert.deepEqual(asks, [true, false, true, false, true, false], "open, closed, open, answered, open, reset");
+});
+
+test("every bridge event counts as activity for the idle timer (#71)", (t) => {
+  const page = installPage(t);
+  let activity = 0;
+  connect(page, { onActivity: () => { activity += 1; } });
+  page.receive({ type: "agent", kind: "mood", source: "Agent", name: "happy", weight: 1 });
+  page.receive({ type: "agent", kind: "say", source: "Agent", text: "Hi" });
+  page.receive({ type: "turn" });
+  assert.equal(activity, 3);
+});
+
+test("sending a chat message or answering an ask counts as activity before any reply (#71)", (t) => {
+  const page = installPage(t);
+  let activity = 0;
+  connect(page, { onActivity: () => { activity += 1; } });
+  page.nodes.get("#chat-input").value = "Hello";
+  page.nodes.get("#chat-bar").listeners.submit[0]({ preventDefault() {} });
+  assert.equal(activity, 1, "the sent chat");
+  page.receive({ type: "end" });
+  page.receive({ type: "agent", kind: "ask", source: "Claude Code", id: "a1", text: "Commit?" });
+  const before = activity;
+  page.nodes.get("#chat-input").value = "Yes";
+  page.nodes.get("#chat-bar").listeners.submit[0]({ preventDefault() {} });
+  assert.equal(activity - before, 1, "the answer");
+});
+
+test("the chat log evicts the oldest bubbles beyond the history cap (#24)", (t) => {
+  const page = installPage(t);
+  connect(page);
+  for (let index = 0; index < 205; index += 1) {
+    page.receive({ type: "agent", kind: "say", source: "Agent", text: `message ${index}` });
+  }
+  const lines = page.log().children;
+  assert.equal(lines.length, 200);
+  assert.match(bodyOf(lines[0]).textContent, /message 5/);
+  assert.match(bodyOf(lines[lines.length - 1]).textContent, /message 204/);
+});
+
+test("the in-flight reply bubble is never evicted mid-stream (#24)", (t) => {
+  const page = installPage(t);
+  connect(page);
+  page.receive({ type: "start" });
+  for (let index = 0; index < 250; index += 1) {
+    page.receive({ type: "notice", text: `notice ${index}` });
+  }
+  page.receive({ type: "say", text: "still here" });
+  page.receive({ type: "end" });
+  const texts = [...page.log().children].map((line) => bodyOf(line).textContent);
+  assert.ok(texts.some((text) => text.includes("still here")), "reply bubble survived the flood");
+});
+
+test("an empty chat submit is not activity (#71)", (t) => {
+  const page = installPage(t);
+  let activity = 0;
+  connect(page, { onActivity: () => { activity += 1; } });
+  page.nodes.get("#chat-input").value = "   ";
+  page.nodes.get("#chat-bar").listeners.submit[0]({ preventDefault() {} });
+  assert.equal(activity, 0);
+});
+
+// #215: a test page opened with ?bridge=off must never take the live avatar's voice.
+test("only ?bridge=off turns the bridge off", () => {
+  assert.equal(bridgeEnabled("?bridge=off"), false);
+  assert.equal(bridgeEnabled("?mmd=x&bridge=off"), false);
+  assert.equal(bridgeEnabled(""), true);
+  assert.equal(bridgeEnabled("?bridge=on"), true);
+  assert.equal(bridgeEnabled("?bridge=offline"), true);
+});
+
+test("with the bridge off no socket opens, the status says so and chat stays disabled", (t) => {
+  const page = installPage(t);
+  let constructed = 0;
+  globalThis.WebSocket = class { static OPEN = 1; constructor() { constructed += 1; } };
+  connect(page, { bridge: false });
+  assert.equal(constructed, 0);
+  assert.equal(page.nodes.get("#bridge-status").textContent, "Bridge off (test page)");
+  assert.equal(page.nodes.get("#bridge-start").disabled, true);
+  assert.equal(page.nodes.get("#chat-input").disabled, true);
+  assert.equal(page.nodes.get("#chat-send").disabled, true);
+});
+
+test("the bridge still connects by default", (t) => {
+  const page = installPage(t);
+  connect(page);
+  assert.ok(page.socket);
+});
+
 // Speech ownership (#100): the bridge speaks for agents in one page only.
 test("presence and claim frames tell the bridge which page may speak", () => {
   assert.deepEqual(JSON.parse(presenceFrame({ automated: true, visible: false })),
@@ -171,7 +271,9 @@ function connectForVoice(t, options = {}) {
     automated: options.automated ?? false,
   });
   page.socket.onopen();
-  page.frames = () => page.sent.map((frame) => JSON.parse(frame));
+  // Only the ownership frames; connect also sends a settings query (#278).
+  page.frames = () => page.sent.map((frame) => JSON.parse(frame))
+    .filter((frame) => frame.type === "presence" || frame.type === "claim");
   return page;
 }
 

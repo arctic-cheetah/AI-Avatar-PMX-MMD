@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import unittest
 from argparse import Namespace
 from unittest.mock import patch

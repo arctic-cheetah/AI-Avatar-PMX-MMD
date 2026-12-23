@@ -32,18 +32,24 @@ async def audition(args) -> None:
                              kokoro_speed=args.speed, kokoro_threads=args.threads,
                              kokoro_clause_pause=args.clause_pause,
                              sentence_tail=args.sentence_tail, fragment_tail=args.fragment_tail,
+                             voice_profiles=args.voice_profiles and not args.plain_voice,
                              mood_prosody=args.mood_prosody,
                              punctuation_cadence=args.punctuation_cadence,
                              ellipsis_tail=args.ellipsis_tail, exclaim_tail=args.exclaim_tail,
                              question_tail=args.question_tail, exclaim_gain=args.exclaim_gain,
                              emphasis=args.emphasis, emphasis_pause=args.emphasis_pause,
                              interjection_contours=args.interjection_contours,
+                             bend_ceiling_hz=args.bend_ceiling_hz,
                              interjection_bend=args.interjection_bend,
                              interjection_hold=args.interjection_hold,
                              word_lifts=args.word_lifts, word_lift_bend=args.word_lift_bend,
                              endearment_bend=args.endearment_bend, surprise_bend=args.surprise_bend,
+                             affection_bend=args.affection_bend, hesitation_bend=args.hesitation_bend,
+                             hesitation_question_bend=args.hesitation_question_bend,
+                             affection_intensifier_bend=args.affection_intensifier_bend,
                              question_rise_bend=args.question_rise_bend,
                              quote_voice=args.quote_voice, quote_bend=args.quote_bend,
+                             quote_pace=args.quote_pace,
                              dynamic_emphasis=args.dynamic_emphasis, drawl_bend=args.drawl_bend,
                              drawl_hold=args.drawl_hold, drawl_stretch=args.drawl_stretch,
                              rvc_threads=args.rvc_threads)
@@ -60,7 +66,8 @@ async def audition(args) -> None:
                          'clausePause': args.clause_pause, 'sentenceTail': args.sentence_tail,
                          'fragmentTail': args.fragment_tail, 'ellipsisTail': args.ellipsis_tail,
                          'exclaimTail': args.exclaim_tail, 'questionTail': args.question_tail,
-                         'moodProsody': args.mood_prosody,
+                         'voiceProfiles': settings.voice_profiles and settings.mood_prosody,
+                         'moodProsody': args.mood_prosody, 'bendCeilingHz': args.bend_ceiling_hz,
                          'punctuationCadence': args.punctuation_cadence,
                          'emphasis': args.emphasis,
                          'interjectionContours': args.interjection_contours}
@@ -130,23 +137,40 @@ def main() -> None:
     parser.add_argument('--emphasis-pause', type=float, default=0.12)
     parser.add_argument('--interjection-contours', action=argparse.BooleanOptionalAction, default=True,
                         help='Rise-then-fall pitch contour on "Aww"/"Ooh".')
+    parser.add_argument('--bend-ceiling-hz', type=float,
+                        help='Limit combined upward bends to one octave and this frequency in Hz. '
+                             'Preserves higher source pitches. Off by default.')
     parser.add_argument('--interjection-bend', type=float, default=8.0)
     parser.add_argument('--interjection-hold', type=float, default=0.0)
     parser.add_argument('--word-lifts', action=argparse.BooleanOptionalAction, default=True,
                         help='Lift endearments in address and the word before "!".')
     parser.add_argument('--word-lift-bend', type=float, default=4.0)
-    parser.add_argument('--endearment-bend', type=float, default=8.0)
+    parser.add_argument('--endearment-bend', type=float, default=9.0)
     parser.add_argument('--surprise-bend', type=float, default=5.0,
                         help='Semitones a surprised "what"/"really" rises (-12 to 12).')
+    parser.add_argument('--hesitation-bend', type=float, default=-1.0,
+                        help='Semitones of a thinking "hmmm"/"umm" dip (-12 to 12).')
+    parser.add_argument('--hesitation-question-bend', type=float, default=10.0,
+                        help='Semitones a questioning "Hmm?" rises to its end (-12 to 12).')
+    parser.add_argument('--affection-bend', type=float, default=5.0,
+                        help='Semitones of a fond word\'s warm rise-fall ("sooo cute", -12 to 12).')
+    parser.add_argument('--affection-intensifier-bend', type=float, default=7.0,
+                        help='Semitones of the fond "so"/"too" before a fond word (-12 to 12).')
     parser.add_argument('--question-rise-bend', type=float, default=9.0)
     parser.add_argument('--quote-voice', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--quote-bend', type=float, default=-2.0)
+    parser.add_argument('--quote-pace', type=float, default=0.8,
+                        help="A quotation's speed as a factor of the sentence's (0.5 to 1.5; 1 turns it off).")
     parser.add_argument('--dynamic-emphasis', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--drawl-bend', type=float, default=-2.0)
     parser.add_argument('--drawl-hold', type=float, default=0.0)
     parser.add_argument('--drawl-stretch', type=float, default=0.125)
     parser.add_argument('--plain-voice', action='store_true',
                         help='Turn every expressive voice part off.')
+    parser.add_argument(
+        "--voice-profiles", action="store_true",
+        help="Audition mood-specific Kokoro accents and pacing (requires mood prosody).",
+    )
     parser.add_argument('--mood-prosody', action=argparse.BooleanOptionalAction, default=True,
                         help='Apply mood-driven speed, pauses and RVC pitch.')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'assets/private/speech/kokoro-audition')

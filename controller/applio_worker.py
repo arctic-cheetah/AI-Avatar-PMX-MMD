@@ -8,7 +8,8 @@ Runs under Applio's own Python environment, never the avatar's:
 Only the standard library and Applio's own packages may be imported here.
 
 Protocol: one JSON object per line. After loading and a warm-up conversion it
-writes {"ready": true, ...}. Each request {"id", "run", "text", "source",
+writes {"ready": true, "device": {...}, ...}, or {"ready": false, "error"} when
+it cannot start (for example --rvc-device gpu without a GPU). Each request {"id", "run", "text", "source",
 "output"} gets one reply {"id", "ok", ...}. {"cancel": "<run>"} drops that run's
 requests that have not started RVC yet (reply: ok false, cancelled true).
 Applio's own prints go to stderr so stdout carries only protocol lines.
@@ -41,17 +42,56 @@ MAX_BEND = 12.0       # semitones at a bend's peak; beyond ~+15 st total RVC tur
 BEND_PEAK = 0.4       # a bend rises to its peak 40 % of the way through its span
 
 
+RVC_DEVICES = ('auto', 'gpu', 'cpu')
+
+
+def hide_gpus(environ, requested: str) -> None:
+    """For ``cpu``, hide every GPU from ROCm and CUDA PyTorch; call before importing torch."""
+    if requested == 'cpu':
+        environ['HIP_VISIBLE_DEVICES'] = ''
+        environ['CUDA_VISIBLE_DEVICES'] = ''
+
+
+def describe_device(torch) -> dict:
+    """What RVC runs on: Applio uses ``cuda:0`` whenever PyTorch sees a GPU (ROCm too)."""
+    hip, cuda = torch.version.hip, torch.version.cuda
+    build = f'rocm {hip}' if hip else f'cuda {cuda}' if cuda else 'cpu'
+    if not torch.cuda.is_available():
+        info = {'device': 'cpu', 'backend': 'cpu', 'torch': torch.__version__}
+        return {**info, 'build': build} if build != 'cpu' else info
+    props = torch.cuda.get_device_properties(0)
+    arch = getattr(props, 'gcnArchName', None)
+    if not arch:
+        major, minor = torch.cuda.get_device_capability(0)
+        arch = f'sm_{major}{minor}'
+    return {'device': 'gpu', 'backend': build, 'gpu': props.name, 'arch': arch,
+            'torch': torch.__version__}
+
+
+def require_device(requested: str, info: dict) -> None:
+    """Refuse to start when ``gpu`` was asked for but PyTorch sees none."""
+    if requested == 'gpu' and info['device'] != 'gpu':
+        raise RuntimeError(
+            f"--rvc-device gpu: no GPU visible to this Applio's PyTorch "
+            f"(torch {info.get('torch')}, {info.get('build', 'cpu')} build). Use an Applio install "
+            f"with GPU PyTorch, e.g. --applio-dir ../Applio-rocm, or --rvc-device auto")
+
+
 def validate_bends(bends) -> None:
-    """Check per-sentence pitch bends: up to MAX_BENDS [start, end, semitones(, peak)] in source seconds."""
+    """Check per-sentence pitch bends: up to MAX_BENDS [start, end, semitones(, peak, target Hz, peak seconds)] in source seconds."""
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     if not isinstance(bends, list) or len(bends) > MAX_BENDS:
         raise ValueError(f'bend must be a list of up to {MAX_BENDS} [start, end, semitones]')
     for bend in bends:
-        if not isinstance(bend, (list, tuple)) or len(bend) not in (3, 4) or not all(map(number, bend)):
-            raise ValueError('each bend must be [start, end, semitones] or [start, end, semitones, peak]')
+        if not isinstance(bend, (list, tuple)) or len(bend) not in (3, 4, 5, 6) or not all(map(number, bend)):
+            raise ValueError('expected start, end, semitones, optional peak, target Hz and peak seconds')
         start, end, semitones = bend[:3]
-        if len(bend) == 4 and not 0.05 <= bend[3] <= 1.0:
+        if len(bend) >= 5 and not (50 <= bend[4] <= 1100 and semitones > 0):
+            raise ValueError('targeted bends need positive lift and a target between 50 and 1100 Hz')
+        if len(bend) == 6 and not 0 < bend[5] <= 1:
+            raise ValueError('peak time must be positive and at most one second')
+        if len(bend) >= 4 and not 0.05 <= bend[3] <= 1.0:
             raise ValueError('a bend peak must be between 0.05 and 1 of its span')
         if not 0 <= start < end <= 60 or abs(semitones) > MAX_BEND:
             raise ValueError(f'bend needs 0 <= start < end <= 60 s and at most ±{MAX_BEND} semitones')
@@ -80,6 +120,36 @@ def bend_factors(frames: int, frame_seconds: float, offset_seconds: float, bends
     return factors
 
 
+def fit_word_peak(f0, factors, frame_seconds, offset_seconds, bend):
+    """Scale a whole contour together so it reaches its target without a flat top."""
+    start, end, amount, peak, target = bend[:5]
+    # The corrected exclamations added a second rise about 95 ms into the
+    # word. Put questions on the early vowel too, before the weak ending.
+    peak_seconds = bend[5] if len(bend) == 6 else .095
+    early = min(.4, peak_seconds / (end - start))
+    if peak == BEND_PEAK:
+        stages = [(peak, amount), (early, MAX_BEND - amount)]
+    else:
+        stages = [(min(peak, early) if peak < 1 else peak, MAX_BEND)]
+    voiced = [(i, i * frame_seconds - offset_seconds) for i, hz in enumerate(f0)
+              if hz > 0 and start < i * frame_seconds - offset_seconds < end]
+    for position, budget in stages:
+        # One gain for the whole shape. Stop when any voiced frame reaches
+        # the target, or when the combined lift would exceed one octave.
+        shapes = [(i, bend_shape(t, start, end, position)) for i, t in voiced]
+        lift = budget
+        for i, shape in shapes:
+            if shape > 0:
+                room = min(2., target / float(f0[i])) / factors[i]
+                lift = min(lift, 12 * math.log2(room) / shape)
+        if lift <= 0:
+            break
+        for i, shape in shapes:
+            factors[i] *= 2 ** (lift * shape / 12)
+        if lift < budget:
+            break
+
+
 def coarse_pitch(f0, mel_min: float, mel_max: float) -> list[int]:
     """Applio's 255-bucket coarse pitch for an F0 curve (same formula as Pipeline.get_f0)."""
     coarse = []
@@ -91,7 +161,15 @@ def coarse_pitch(f0, mel_min: float, mel_max: float) -> list[int]:
     return coarse
 
 
-def install_f0_bend(pipeline_class, current_bends) -> bool:
+def limit_bend(hz: float, factor: float, ceiling_hz: float) -> float:
+    """Limit added lift to one octave and remaining Hz headroom after RVC's pitch shift.
+
+    Preserve natural highs, unvoiced frames, and downward bends.
+    """
+    return min(hz * min(factor, 2.0), max(hz, ceiling_hz))
+
+
+def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None = None) -> bool:
     """Wrap ``pipeline_class.get_f0`` so the F0 curve is bent by ``current_bends()``.
 
     Applio builds the F0 curve and its coarse version in ``get_f0``; the wrapper
@@ -115,9 +193,15 @@ def install_f0_bend(pipeline_class, current_bends) -> bool:
         bends = current_bends()
         if not bends:
             return coarse, f0
-        factors = bend_factors(len(f0), pipe.window / pipe.sample_rate,
-                               pipe.t_pad / pipe.sample_rate, bends)
-        bent = [float(value) * factor for value, factor in zip(f0, factors)]
+        step, offset = pipe.window / pipe.sample_rate, pipe.t_pad / pipe.sample_rate
+        factors = bend_factors(len(f0), step, offset, [b for b in bends if len(b) < 5])
+        for bend in bends:
+            if len(bend) >= 5:
+                fit_word_peak(f0, factors, step, offset, bend)
+        if ceiling_hz is None:
+            bent = [float(value) * factor for value, factor in zip(f0, factors)]
+        else:
+            bent = [limit_bend(float(value), factor, ceiling_hz) for value, factor in zip(f0, factors)]
         new_coarse = coarse_pitch(bent, pipe.f0_mel_min, pipe.f0_mel_max)
         if hasattr(f0, 'dtype'):  # Applio's numpy arrays; keep their types
             import numpy
@@ -241,8 +325,14 @@ def write_tone(path: str, seconds: float = 1.0, rate: int = 16000) -> None:
 class Worker:
     def __init__(self, settings: dict):
         sys.path.insert(0, os.getcwd())
+        requested = settings.get('rvc_device', 'auto')
+        if requested not in RVC_DEVICES:
+            raise ValueError(f'rvc_device must be one of {RVC_DEVICES}')
+        hide_gpus(os.environ, requested)
+        import torch
+        self.device = describe_device(torch)
+        require_device(requested, self.device)
         if settings.get('rvc_threads'):
-            import torch
             torch.set_num_threads(int(settings['rvc_threads']))
         from rvc.infer.infer import VoiceConverter
         if settings.get('tts_provider', 'edge') == 'edge':
@@ -254,7 +344,8 @@ class Worker:
         self.converter = VoiceConverter()
         self.current_bends = ()
         from rvc.infer.pipeline import Pipeline as RvcPipeline
-        if not install_f0_bend(RvcPipeline, lambda: self.current_bends):
+        if not install_f0_bend(RvcPipeline, lambda: self.current_bends,
+                               ceiling_hz=settings.get('bend_ceiling_hz')):
             print('Applio get_f0 changed; pitch bends are disabled.', file=sys.stderr)
 
     def convert(self, source: str, output: str, pitch: int = 0, bends=()) -> None:
@@ -311,10 +402,14 @@ def main() -> None:
     def reply(message: dict) -> None:
         replies.write(json.dumps(message) + '\n')
     started = time.perf_counter()
-    worker = Worker(json.loads(sys.argv[1]))
+    try:
+        worker = Worker(json.loads(sys.argv[1]))
+    except Exception as error:
+        reply({'ready': False, 'error': f'{type(error).__name__}: {error}'[:800]})
+        raise SystemExit(1)
     load_seconds = time.perf_counter() - started
     reply({'ready': True, 'loadSeconds': round(load_seconds, 2),
-           'warmSeconds': round(worker.warm_up(), 2)})
+           'warmSeconds': round(worker.warm_up(), 2), 'device': worker.device})
     async def run() -> None:
         lines: asyncio.Queue = asyncio.Queue()
         threading.Thread(target=read_stdin, args=(asyncio.get_running_loop(), lines), daemon=True).start()

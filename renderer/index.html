@@ -54,12 +54,28 @@
         Saved in this browser; applies to chat, samples and agent speech. Lower the boost if the voice sounds compressed.</p>
       <label class="check"><input id="greeting-toggle" type="checkbox" checked>Time-of-day greeting on page open · 挨拶</label>
       <p class="note">She greets you aloud whenever you open the page, for the local time of day. No LLM, nothing leaves this machine. Untick to switch it off.</p>
+      <label class="check"><input id="senses-toggle" type="checkbox">Senses · 感覚</label>
+      <label class="check"><input id="self-state-toggle" type="checkbox">Share my own state with the agent</label>
+      <p class="note">Off by default. With both ticked, a coding agent can read her mood, action, speech and whether her window is visible (get_avatar_state). Nothing about you is collected, and it stays on this machine. Senses switches every sense off.</p>
+      <div class="slider-row" title="When she starts speaking. On a slower CPU, waiting stops her pausing between sentences.">
+        <label for="speech-buffering">Speech buffering · 準備</label>
+        <select id="speech-buffering" aria-describedby="speech-buffering-status">
+          <option value="">Bridge default</option>
+          <option value="stream">Stream</option>
+          <option value="full">Wait for full reply</option>
+          <option value="adaptive">Adaptive</option>
+        </select>
+      </div>
+      <p id="speech-buffering-status" class="note" role="status">Stream speaks each sentence when it is ready. Wait for full reply holds them until all are ready. Adaptive waits just long enough to avoid pauses.</p>
       <button id="speech-replay" type="button" aria-describedby="speech-replay-status" disabled>↻ Replay last speech</button>
       <p id="speech-replay-status" class="note" role="status">No speech to replay yet.</p>
       <div id="chat-box">
         <div id="chat-box-bar">
           <button id="chat-drag" type="button" aria-label="Drag chat box" hidden>Chat</button>
           <button id="chat-new" type="button" disabled title="Clear the chat and Yidhari's memory of it">New chat</button>
+          <button id="chat-save" type="button" title="Download the current chat as a JSON file (plaintext — store it like a transcript)">Save chat</button>
+          <button id="chat-import" type="button" title="Restore a chat saved as JSON (display only; Yidhari won't remember it)">Import chat</button>
+          <input id="chat-import-file" type="file" accept=".json,application/json" hidden>
           <button id="chat-float" type="button" aria-pressed="false" title="Float the chat over the portrait">Float</button>
         </div>
         <div id="chat-log" role="log" aria-label="Conversation" aria-live="polite"></div>
@@ -91,20 +107,127 @@
         <button id="edit-preset-button" type="button" disabled>Edit in sliders</button>
       </div>
     </section>
+    <section aria-labelledby="graphics-heading">
+      <h2 id="graphics-heading">Graphics · グラフィック</h2>
+      <label class="check" title="Use the game's textures and Goo shader look, baked from Yidhari_V1.3_PMX.blend into assets/goo (see docs/goo-bake.md). Off by default."><input id="goo-shaders-toggle" type="checkbox" disabled>Game shaders · ゲーム風</label>
+      <p id="goo-shaders-status" class="note" role="status"></p>
+      <div class="goo-controls" title="Live switches for each part of the game shader (#254). They change instantly and are remembered.">
+        <label class="check sub-check"><input type="checkbox" data-goo-part="cel" checked>Cel lighting</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="faceShadow" checked>Face shadow</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="matcaps" checked>Matcaps</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="highlights" checked>Highlights</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="rim" checked>Rim light</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="edgeSss" checked>Edge + SSS</label>
+        <label class="check sub-check"><input type="checkbox" data-goo-part="outlines" checked>Outlines</label>
+        <div class="slider-row sub-check" title="How strongly the nose line shows. 0 matches Blender, which hides it when she faces the camera.">
+          <label for="goo-nose-line">Nose line</label>
+          <input id="goo-nose-line" type="range" min="0" max="1" step="0.05" value="1">
+        </div>
+        <div class="slider-row sub-check" title="Size and strength of the blue eye shine. 1 is the game's size, 0 hides it.">
+          <label for="goo-eye-shine">Eye shine</label>
+          <input id="goo-eye-shine" type="range" min="0" max="1" step="0.05" value="0.5">
+        </div>
+        <div class="slider-row sub-check">
+          <label for="goo-light-mode">Light</label>
+          <select id="goo-light-mode"><option value="fixed">Fixed (Blender)</option><option value="camera">Follow camera</option></select>
+        </div>
+        <div class="slider-row sub-check" title="Turns the fixed light round her, in degrees.">
+          <label for="goo-light-yaw">Light yaw</label>
+          <input id="goo-light-yaw" type="range" min="-180" max="180" step="5" value="0">
+        </div>
+        <div class="slider-row sub-check" title="Raises the fixed light, in degrees.">
+          <label for="goo-light-pitch">Light pitch</label>
+          <input id="goo-light-pitch" type="range" min="-60" max="80" step="5" value="0">
+        </div>
+      </div>
+    </section>
     <section aria-labelledby="channels-heading">
       <h2 id="channels-heading">Independent channels</h2>
       <label class="check"><input id="blink-toggle" type="checkbox" checked disabled>Auto-blink · まばたき</label>
       <label class="check"><input id="sway-toggle" type="checkbox" checked disabled>Slow sway · ゆらぎ</label>
+      <label class="check" title="Hair, hat, tails, bag and chains move with her. Switch off to save CPU."><input id="physics-toggle" type="checkbox" checked>Physics · 物理</label>
+      <label class="check sub-check"><input id="chest-physics-toggle" type="checkbox">Chest physics · 胸</label>
+      <div id="chest-tuning" class="sub-sliders" title="How her chest rebounds and jiggles (#290). Applied when you let go of a slider; needs Chest physics on.">
+        <button id="chest-tuning-reset" type="button">Reset chest tuning</button>
+      </div>
+      <label class="check sub-check"><input id="hip-physics-toggle" type="checkbox">Hip physics · 腰</label>
+      <div id="hips-tuning" class="sub-sliders" title="How her hips and thighs rebound and jiggle (#292). Applied when you let go of a slider; needs Hip physics on.">
+        <button id="hips-tuning-reset" type="button">Reset hip tuning</button>
+      </div>
+      <div class="slider-row" title="How many physics steps per second. 120 (two per 60 fps frame) is the smoothest; 65 is the model's default.">
+        <label for="physics-rate">Physics steps</label>
+        <input id="physics-rate" type="range" min="65" max="120" step="5" value="120">
+        <output id="physics-rate-value" for="physics-rate">120 /s</output>
+      </div>
+      <p id="physics-status" class="note" role="status"></p>
       <label class="check"><input id="cursor-gaze-toggle" type="checkbox" checked disabled>Cursor gaze tracking · 視線追従</label>
       <label class="check"><input id="camera-gaze-toggle" type="checkbox" disabled>Camera gaze tracking · カメラ追従</label>
+      <div class="camera-device-controls">
+        <label for="camera-device">Tracking camera</label>
+        <div class="camera-device-row">
+          <select id="camera-device" aria-describedby="camera-device-note gaze-status"><option value="">System default camera</option></select>
+          <button id="camera-device-refresh" type="button" title="Refresh the camera list without starting capture">Refresh</button>
+        </div>
+        <p id="camera-device-note" class="note">Choose a camera, then enable tracking. Names may appear after permission is granted.</p>
+        <p id="gaze-status" class="note" role="status"></p>
+      </div>
       <label class="check" title="When a mood clears, rest in the calm preset instead of the bare mesh's slight smile."><input id="resting-face-toggle" type="checkbox" checked disabled>Calm resting face · 落ち着き</label>
       <label class="check" title="Draw the brows faintly over the bangs so brow expressions show."><input id="see-through-brows-toggle" type="checkbox" checked disabled>See-through brows · 透け眉</label>
-      <p id="gaze-status" class="note" role="status"></p>
+      <label class="check" title="After a quiet while she idles, then turns sleepy; any activity wakes her."><input id="idle-toggle" type="checkbox" checked>Idle behaviours · 待機動作</label>
+      <label class="check sub-check" title="While she idles, a slow wave travels along her tails."><input id="tentacle-toggle" type="checkbox" checked>Tentacle wave · 触手</label>
+      <div class="slider-row sub-check" title="How far the wave curls her tails: 0 is still, 6 is a big bold sweep.">
+        <label for="tentacle-size">Wave size</label>
+        <input id="tentacle-size" type="range" min="0" max="6" step="0.05" value="0.4">
+        <output id="tentacle-size-value" for="tentacle-size">0.40</output>
+      </div>
+      <div class="slider-row sub-check" title="How high her tails rest, as a curl up along each tail: 0 hangs low, 3 curls them far up.">
+        <label for="tentacle-height">Tail height</label>
+        <input id="tentacle-height" type="range" min="0" max="3" step="0.05" value="1.7">
+        <output id="tentacle-height-value" for="tentacle-height">1.70</output>
+      </div>
+      <div class="slider-row idle-timing">
+        <label for="idle-after">Idle after (s)</label>
+        <input id="idle-after" type="number" min="5" max="3600" step="5" value="60" inputmode="decimal">
+        <label for="sleep-after">Sleepy after (min)</label>
+        <input id="sleep-after" type="number" min="0.08" max="1440" step="0.5" value="10" inputmode="decimal">
+        <label for="sleep-action-every" title="While asleep, do one of the ticked actions, at random, this often. 0 = none.">Sleep action every (min)</label>
+        <input id="sleep-action-every" type="number" min="0" max="60" step="0.5" value="2" inputmode="decimal">
+      </div>
+      <p id="idle-status" class="note" role="status"></p>
       <div id="wink-controls" class="toolbar" role="group" aria-label="Wink previews">
         <button id="sway-button" type="button" aria-pressed="true" disabled>⏸ sway</button>
         <button id="wink-left-button" data-wink="left" type="button" aria-pressed="false" disabled>[wink-left] · ウィンク</button>
         <button id="wink-right-button" data-wink="right" type="button" aria-pressed="false" disabled>[wink-right] · ウィンク右</button>
       </div>
+    </section>
+    <section aria-labelledby="actions-heading">
+      <h2 id="actions-heading">Actions · 仕草</h2>
+      <p class="note">Tick the actions she may do while idle and while asleep; each is picked at random by its chance.</p>
+      <fieldset id="actions" class="sleep-actions">
+        <legend>Idle and asleep</legend>
+      </fieldset>
+    </section>
+    <section aria-labelledby="action-play-heading">
+      <h2 id="action-play-heading">Animation actions · 仕草再生</h2>
+      <p class="note">Play one action now; click again to stop. Needs Idle behaviours on, and never wakes her.</p>
+      <div id="action-play-controls" class="button-grid" role="group" aria-label="Play an animation action"></div>
+      <p id="action-play-status" class="note" role="status">Waiting for the model</p>
+      <label class="check" title="Play [@action] gestures from her speech and the agent's play_action (#269). Saved in this browser."><input type="checkbox" id="speech-actions-toggle" checked> Gestures while speaking</label>
+      <p class="note"><strong id="held-pose-heading">Blender poses · ポーズ</strong>: one button per VPD in <code>assets/poses/</code>. A click plays the pose for a few seconds; click again to stop. Only the bones it names move.</p>
+      <div id="held-pose-controls" class="button-grid" role="group" aria-labelledby="held-pose-heading"></div>
+      <div class="slider-row" title="Seconds for Blender poses and the thinking pose to ease in or out. Saved in this browser.">
+        <label for="pose-ease">Pose ease (s)</label>
+        <input id="pose-ease" type="range" min="0.3" max="3" step="0.1" value="1">
+        <output id="pose-ease-value" for="pose-ease">1.0 s</output>
+      </div>
+      <div class="toolbar" role="group" aria-label="Upload a pose">
+        <input id="pose-upload-file" type="file" accept=".vpd" aria-label="VPD file">
+        <input id="pose-upload-name" type="text" maxlength="64" placeholder="pose name" aria-label="Pose name">
+        <button id="pose-upload-button" type="button" disabled>⬆️ Upload VPD</button>
+      </div>
+      <p id="held-pose-status" class="note" role="status">Waiting for the model</p>
+      <p class="note"><strong id="rest-pose-heading">Idle pose · 待機ポーズ</strong>: how she rests between actions. Idle motion plays on top; the choice is saved in this browser.</p>
+      <div id="rest-pose-controls" class="button-grid" role="group" aria-labelledby="rest-pose-heading"></div>
     </section>
     <section aria-labelledby="audition-heading">
       <h2 id="audition-heading">Morph audition</h2>

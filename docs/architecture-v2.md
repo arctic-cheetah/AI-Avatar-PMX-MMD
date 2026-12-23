@@ -11,7 +11,8 @@ see [Restoration status](./restoration-status.md) for current recovery limits.
 A quiet companion, not a dancer. The face combines blink, semantic moods, and
 accurate sound-by-sound lip sync. Small canned hand poses are planned. The body
 stays mostly stationary; no dance VMD or locomotion is required. Existing arm
-lowering is a local pose adjustment. Hair/coat/tail physics remain future work.
+lowering is a local pose adjustment. Hair, hat, tail and accessory physics run
+on the PMX rig through `MMDPhysics` (see [physics.md](./physics.md)).
 
 Speech uses timed phonemes mapped to calibrated visemes, including consonant
 closures and silence. Five vowel shapes or a loudness-driven mouth alone are not
@@ -146,14 +147,17 @@ order and blink combination rules are in
 [animation-transitions.md](./animation-transitions.md). Channel independence is not a
 guarantee of non-conflicting geometry.
 
-The thinking mood adds an eased chin-rest gesture: curled right fingers beneath
-the chin, elbow lowered, and the left arm crossing underneath to support it,
-plus a thought bubble and an upward eye offset (not a head tilt). The static
+The thinking mood adds an eased chin-rest gesture: a right fist tilted back
+under the bottom of the chin, the right elbow tucked in so the forearm bone
+stays out of her bust (only the sleeve and glove press in), and the left hand
+cupped under the right elbow, plus a thought bubble and an upward eye offset
+(not a head tilt). The targets and their clearance
+measurements are in [thinking-pose.md](./thinking-pose.md) (#217). The static
 pose is solved from shoulder/elbow/wrist positions with a two-segment arm solver,
 including intervening twist bones; finger curls are cached before restoring the
 exact rest rotations. Targets are tuned for Yidhari's PMX proportions, not a
 general-purpose retargeter. Both wrist targets and the raised elbow are spaced
-forward to keep fingers/gloves outside the face and outfit. Eye tracking keeps
+to keep the arm bones out of the bust and the fist under the chin, not over the face. Eye tracking keeps
 its normal limits throughout the gesture. Head/neck tracking follows at 35 % of
 its range while the pose is in, so the chin stays over the hand. The hand target
 remains fixed relative to the torso rather than following the head.
@@ -454,11 +458,12 @@ Verified on 2026-10-17: Applio's `core.py tts` CLI takes text, Edge voice, rate,
 sentences, each carrying the mood active at its start; a mood tag also closes the
 current fragment. A single worker synthesises sentences in order while the LLM is
 still streaming, then the bridge sends
-`{"type":"speak","id":"<16 hex>","expression":…,"weight":…,"text":…}`. In speech
+`{"type":"speak","id":"<16 hex>","turn":"<16 hex>","expression":…,"weight":…,"text":…}`. In speech
 mode, mood tags are not sent on arrival; each mood travels with its clip and is
 applied when that clip starts. `{"type":"notice"}` reports a failed sentence
-without ending the run. The renderer validates the ID, builds
-`/assets/private/speech/live/<id>.wav` and `.visemes.json`, starts loading each
+without ending the run. The renderer validates both IDs, builds
+`/assets/private/speech/turns/<turn>/<id>.wav` and `.visemes.json` (#152; it was
+`speech/live/` before), starts loading each
 clip on arrival, and plays the queue in order. Text-only mode is unchanged.
 
 First run (qwen3.8-27b, prompt asking for three sentences):
@@ -500,7 +505,7 @@ between them until the cold start is removed.
 - [x] **CPU-only RVC.** Resolved 2026-10-23 (#19): the original Applio's PyTorch is `2.11.0+cu128` (CUDA build, CPU fallback on this AMD laptop), but `--applio-dir ../Applio-rocm` now selects a ROCm PyTorch build (`2.11.0+rocm7.2`) running RVC on the Radeon 8060S. See "Kokoro source TTS and ROCm RVC — 2026-10-23" below.
 - [X] **Alignment latency.** Live speech uses `--recognizer phonetic` (0.45–0.72 s per sentence). PocketSphinx (~9 s per 10 s) stays for offline samples.
 - [X] **Sentence streaming.** Sentences are synthesised as soon as they are complete, while the LLM is still generating. Synthesis itself is still one sentence at a time.
-- [X] **Clip delivery.** Clips live under `assets/private/speech/live/`; only a 16-hex-character ID crosses the WebSocket, checked on both sides.
+- [X] **Clip delivery.** Clips live under `assets/private/speech/turns/<turn>/` (#152; `live/` before); only 16-hex-character IDs cross the WebSocket, checked on both sides.
 - [ ] **Clip cleanup.** Clips from the previous run are deleted when a new run starts; the last run's clips stay on disk. Consider deleting after playback.
 - [X] **Text for TTS.** Mood tags, Markdown symbols, emoji and control characters are stripped; fragments without letters or digits are skipped. Text goes to Applio through a file. Not done: merging very short fragments.
 - [ ] **Edge TTS dependency.** HTTP 429 is retried twice with backoff; any other failure skips that sentence with a `notice`. An offline fallback now exists (`--tts kokoro`, local CPU ONNX); whether Kokoro becomes the default is the open call in #18.

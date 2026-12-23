@@ -1,4 +1,4 @@
-"""Streaming text/expression bridge; demo and any OpenAI-compatible LLM."""
+"""Streaming text/expression bridge; agent-only, demo or OpenAI-compatible LLM."""
 
 from __future__ import annotations
 
@@ -21,6 +21,27 @@ if not __package__:
     # Support `python controller/bridge.py` as well as `python -m controller.bridge`.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from controller.actions import (
+    MAX_ACTIONS,
+    default_actions,
+    resolve_action,
+)  # noqa: E402
+from controller.speech_buffer import (
+    BUFFERING_MODES,
+    DEFAULT_MAX_HOLD,
+    SpeechHold,
+    SynthesisRate,
+)  # noqa: E402
+from controller.replay_store import (  # noqa: E402
+    DEFAULT_CAP_MB,
+    MB,
+    delete_turns,
+    new_turn_id,
+    open_turn,
+    prune_turns,
+    record_clip,
+)
+
 CATALOG = Path(__file__).resolve().parents[1] / "renderer" / "expressions.json"
 ORIGIN = "http://127.0.0.1:8770"
 DEMO = (
@@ -29,6 +50,7 @@ DEMO = (
 TAG = re.compile(r"([a-z][a-z0-9-]*)(?::([+-]?(?:\d+(?:\.\d*)?|\.\d+)))?")
 THINKING, THINKING_WEIGHT = "thinking", 0.6
 MAX_IN_FLIGHT = 3  # sentences being synthesised or aligned at once
+MAX_RESET_TURNS = 1000  # turn IDs New chat may ask to delete (#152)
 MAX_FRAME = 65536 * 2  # TODO: largest accepted browser message (bytes)
 MAX_PROMPT = 4000  # TODO: longest accepted chat prompt (characters)
 MAX_GREETING = 500  # longest accepted page-open greeting (characters)
@@ -102,10 +124,23 @@ class TagParser:
     their closing bracket. finish() discards an unfinished block.
     """
 
-    def __init__(self, catalog):
+    def __init__(self, catalog, actions=None):
         self.catalog = catalog
+        # Animation actions (#269): [@name] and [@pose:name], at most MAX_ACTIONS per reply.
+        self.actions = default_actions() if actions is None else actions
+        self.action_count = 0
         self.pending = None
         self.overflow = False
+
+    def _action(self, events):
+        ref = resolve_action(self.pending[1:], self.actions)
+        if ref is None:
+            LOG.warning("Dropped unknown or idle-only action tag")
+        elif self.action_count >= MAX_ACTIONS:
+            LOG.warning("Dropped an action tag past %d per reply", MAX_ACTIONS)
+        else:
+            self.action_count += 1
+            events.append({"type": "action", "name": ref})
 
     def feed(self, chunk):
         events, text = [], []
@@ -122,6 +157,9 @@ class TagParser:
                     self.pending = ""
                 else:
                     text.append(char)
+            elif char == "]" and not self.overflow and self.pending.startswith("@"):
+                self._action(events)
+                self.pending = None
             elif char == "]":
                 match = None if self.overflow else TAG.fullmatch(self.pending)
                 name = match and resolve_mood(self.catalog, match[1])
@@ -163,7 +201,22 @@ def prompts_emphasis(settings):
     return bool(settings and settings.emphasis and settings.tts_provider == "kokoro")
 
 
-def system_prompt(catalog, emphasis=False):
+def actions_prompt(actions):
+    """Teach the chat LLM the speech-safe actions (#269, --chat-actions)."""
+    return (
+        f"You may add up to {MAX_ACTIONS} gesture tags per reply, atleast one per sentence, "
+        "right before the words they go with, and only when they fit. "
+        "Use [@pose:name] for a Blender pose the user named. Allowed gestures:\n"
+        + "\n".join(
+            f"[@{name}]: {entry['description']}"
+            for name, entry in actions.items()
+            if entry["speech"]
+        )
+        + "\n"
+    )
+
+
+def system_prompt(catalog, emphasis=False, actions=None):
     return (
         "You are Yidhari, a warm, lovable, concise companion. Answer the user. Act like a waifu. "
         "Place optional emotion tags BEFORE the text they affect, one mood at a time. "
@@ -175,6 +228,7 @@ def system_prompt(catalog, emphasis=False):
         + "\n".join(
             f'[{name}]: {entry["description"]}' for name, entry in catalog.items()
         )
+        + ("\n" + actions_prompt(actions) if actions else "")
     )
 
 
@@ -554,40 +608,119 @@ async def demo_chunks():
         )
 
 
-async def speak_segments(queue, send, worker, run=None):
+async def speak_segments(queue, send, worker, run=None, turn=None):
     """Synthesise queued sentences with up to MAX_IN_FLIGHT in progress; announce in order.
 
     A failed sentence is skipped with a notice and never blocks later ones. On
     cancellation the remaining work is cancelled and the worker drops the run.
+    With a ``turn`` ID (#152), clips go into that turn's folder, each announced
+    clip is added to its manifest, and older turns are pruned to the replay cap.
+    The worker's ``speech_buffering`` setting, read when the reply starts,
+    decides when ready clips are announced (#278, docs/speech-buffering.md).
     Returns the number of clips announced.
     """
-    from controller.speech import synthesise
+    from controller import speech
+
+    settings = getattr(worker, "settings", None)
+    directory = None
+    if turn is not None:
+        cap_mb = getattr(settings, "replay_cap_mb", DEFAULT_CAP_MB)
+        directory = await asyncio.to_thread(open_turn, turn, cap_mb * MB)
+    rate = getattr(worker, "synthesis_rate", None)
+    if rate is None:
+        # Kept on the worker so later replies start with a measured rate (#279 review).
+        rate = SynthesisRate()
+        try:
+            worker.synthesis_rate = rate
+        except AttributeError:
+            pass
+    hold = SpeechHold(
+        getattr(settings, "speech_buffering", "stream"),
+        getattr(settings, "speech_max_hold", DEFAULT_MAX_HOLD),
+        rate=rate,
+    )
+
+    def synthesise(segment):
+        if directory is None:
+            return speech.synthesise(segment, worker, run)
+        return speech.synthesise(segment, worker, run, directory=directory)
 
     started = time.perf_counter()
     slots = asyncio.Semaphore(MAX_IN_FLIGHT)
+    waiting = (
+        asyncio.Queue()
+    )  # every sentence received so far, so the hold knows what is left
     ordered = asyncio.Queue()
+    known = {"chars": 0, "done": False}
+    finished = {}  # task -> when it finished, for the throughput samples
+
+    async def receive():
+        try:
+            while (segment := await queue.get()) is not None:
+                known["chars"] += len(segment.text)
+                waiting.put_nowait(segment)
+            known["done"] = True
+        finally:
+            waiting.put_nowait(None)
 
     async def submit():
         try:
-            while (segment := await queue.get()) is not None:
+            while (segment := await waiting.get()) is not None:
                 await slots.acquire()
-                ordered.put_nowait(
-                    (segment, asyncio.create_task(synthesise(segment, worker, run)))
+                submitted = time.monotonic()
+                task = asyncio.create_task(synthesise(segment))
+                task.add_done_callback(
+                    lambda done: finished.__setitem__(done, time.monotonic())
                 )
+                ordered.put_nowait((segment, task, submitted))
         finally:
             # Always end the ordered stream, so a submit failure surfaces instead of hanging.
             ordered.put_nowait(None)
 
+    spoken = 0
+
+    async def announce(event):
+        nonlocal spoken
+        if directory is not None:
+            await asyncio.to_thread(record_clip, directory, event)
+            event["turn"] = turn
+        await send(event)
+        spoken += 1
+
+    async def release():
+        for event in hold.take():
+            await announce(event)
+
+    receiver = asyncio.create_task(receive())
     submitter = asyncio.create_task(submit())
     first = True
-    spoken = 0
+    thinking = False
+    previous = None  # when the last good clip finished; None skips the next sample
     try:
-        while (item := await ordered.get()) is not None:
-            segment, task = item
+        while True:
+            if hold.held:
+                # Clips are held while more text may come: the maximum hold still applies.
+                try:
+                    item = await asyncio.wait_for(ordered.get(), hold.time_left())
+                except TimeoutError:
+                    await release()
+                    continue
+            else:
+                item = await ordered.get()
+            if item is None:
+                break
+            segment, task, submitted = item
+            if not hold.released:
+                # Wait for this clip, but release what is held when the maximum hold ends.
+                await asyncio.wait({task}, timeout=hold.time_left())
+                if not task.done():
+                    await release()
             try:
                 clip_id, timings = await task
             except Exception:
                 LOG.exception("Speech failed for: %s", segment.text)
+                hold.skip(len(segment.text))
+                previous = None
                 await send(
                     {
                         "type": "notice",
@@ -600,17 +733,39 @@ async def speak_segments(queue, send, worker, run=None):
             if first:
                 timings["firstClipSeconds"] = round(time.perf_counter() - started, 2)
                 first = False
+            done_at = finished.pop(task, time.monotonic())
+            if previous is not None and submitted <= previous:
+                # Queued before the clip ahead finished, so the gap is synthesis alone,
+                # not waiting for the LLM. The reply's first clip (warm-up) is never sampled.
+                rate.sample(done_at - previous, len(segment.text))
+            previous = done_at
             LOG.info("Speech %s %s: %s", clip_id, timings, segment.text)
-            await send(
-                {
-                    "type": "speak",
-                    "id": clip_id,
-                    "expression": segment.expression,
-                    "weight": segment.weight,
-                    "text": segment.text,
-                }
-            )
-            spoken += 1
+            event = {
+                "type": "speak",
+                "id": clip_id,
+                "expression": segment.expression,
+                "weight": segment.weight,
+                "text": segment.text,
+            }
+            if segment.action is not None:
+                # #269: the renderer plays it when this clip reaches the action's word.
+                event["action"] = segment.action
+                if segment.action_word:
+                    event["actionWord"] = segment.action_word
+            if hold.released:
+                hold.add(event, 0.0, len(segment.text))
+                await announce(event)
+                continue
+            hold.add(event, float(timings.get("audioSeconds", 0.0)), len(segment.text))
+            if hold.due(known["chars"] - hold.done_chars, known["done"]):
+                await release()
+            elif not thinking:
+                # The silence while clips are held should look intentional.
+                thinking = True
+                await send(
+                    {"type": "expression", "name": THINKING, "weight": THINKING_WEIGHT}
+                )
+        await release()
         await submitter
         return spoken
     except asyncio.CancelledError:
@@ -618,8 +773,9 @@ async def speak_segments(queue, send, worker, run=None):
             worker.cancel(run)
         raise
     finally:
+        receiver.cancel()
         submitter.cancel()
-        leftovers = [submitter]
+        leftovers = [receiver, submitter]
         while not ordered.empty():
             item = ordered.get_nowait()
             if item is not None:
@@ -657,7 +813,11 @@ async def handle_connection(socket, args, catalog):
 
     worker = getattr(args, "speech_worker", None)
     speech_settings = getattr(args, "speech_settings", None)
-    system = system_prompt(catalog, emphasis=prompts_emphasis(speech_settings))
+    system = system_prompt(
+        catalog,
+        emphasis=prompts_emphasis(speech_settings),
+        actions=default_actions() if getattr(args, "chat_actions", False) else None,
+    )
     tool_session = None
     if getattr(args, "tools", False):
         from controller.tools import ToolSession, TOOL_PROMPT
@@ -677,14 +837,22 @@ async def handle_connection(socket, args, catalog):
     async def send(event):
         await socket.send(json.dumps(event, ensure_ascii=False, allow_nan=False))
 
+    # Every connected page, so a speech buffering change reaches them all (#279 review).
+    pages = vars(args).setdefault("connected_pages", set())
+
     # Agent voice (#27): this renderer's speech lane, shared by chat and agent.
     router = getattr(args, "agent_router", None)
     stage = None
     if router is not None:
         from controller.agent import Stage
 
+        fallback = (
+            "fixed"
+            if args.mode == "agent"
+            else getattr(args, "report_fallback", None) or "summarise"
+        )
         llm = None
-        if args.mode == "llm":
+        if args.mode == "llm" and fallback == "summarise":
             # Report summaries use the same upstream as chat: local llama-server or a cloud LLM.
             def llm(messages, on_reasoning=None):
                 return llama_chunks(
@@ -695,7 +863,7 @@ async def handle_connection(socket, args, catalog):
                     headers=getattr(args, "llm_headers", None),
                 )
 
-        stage = Stage(send, worker, catalog, llm)
+        stage = Stage(send, worker, catalog, llm, report_fallback=fallback)
         router.attach(stage)
 
     async def chat_chunks(prompt, on_reasoning, reply):
@@ -766,8 +934,10 @@ async def handle_connection(socket, args, catalog):
 
         if stage is not None:
             stage.chat_started()
+        # #152: the reply bubble, its turn and its clips share one turn ID.
+        turn = new_turn_id() if worker is not None else None
         try:
-            await send({"type": "start"})
+            await send({"type": "start", **({"turn": turn} if turn else {})})
             await send({"type": "expression", "name": "neutral", "weight": 1})
             chunks = (
                 demo_chunks()
@@ -775,13 +945,14 @@ async def handle_connection(socket, args, catalog):
                 else chat_chunks(prompt, on_reasoning, reply)
             )
             if worker is not None:
-                from controller.speech import Segmenter, clear_live_clips
+                from controller.speech import Segmenter
 
-                clear_live_clips()
                 segmenter, queue = Segmenter(), asyncio.Queue()
                 run = secrets.token_hex(8)
-                await send({"type": "turn"})
-                speaker = asyncio.create_task(speak_segments(queue, send, worker, run))
+                await send({"type": "turn", "id": turn})
+                speaker = asyncio.create_task(
+                    speak_segments(queue, send, worker, run, turn=turn)
+                )
             async for chunk in chunks:
                 if thinking and worker is None:
                     # Text-only: the answer has started, so drop the thinking face.
@@ -827,16 +998,14 @@ async def handle_connection(socket, args, catalog):
                 stage.chat_finished()
 
     async def speak_greeting(segments):
-        from controller.speech import clear_live_clips
-
         try:
-            clear_live_clips()
             queue = asyncio.Queue()
             for segment in segments:
                 queue.put_nowait(segment)
             queue.put_nowait(None)
-            await send({"type": "turn"})
-            await speak_segments(queue, send, worker, secrets.token_hex(8))
+            turn = new_turn_id()
+            await send({"type": "turn", "id": turn, "greeting": True})
+            await speak_segments(queue, send, worker, secrets.token_hex(8), turn=turn)
         except (ConnectionClosed, asyncio.CancelledError):
             raise
         except Exception:
@@ -845,6 +1014,7 @@ async def handle_connection(socket, args, catalog):
     task = None
     greeting = None
     greeted = False
+    pages.add(send)
     try:
         async for raw in socket:
             try:
@@ -856,6 +1026,9 @@ async def handle_connection(socket, args, catalog):
                     "reset",
                     "answer",
                     "greet",
+                    "settings",
+                    "state",
+                    "senses",
                     "presence",
                     "claim",
                 ):
@@ -872,6 +1045,47 @@ async def handle_connection(socket, args, catalog):
                     if not isinstance(automated, bool) or not isinstance(visible, bool):
                         raise ValueError("Invalid presence")
                     router.presence(stage, automated, visible)
+                    continue
+                if request["type"] == "senses":
+                    # #321 rule 4: the page's own opt-in for the self-state sense (#322).
+                    enabled = request.get("self_state")
+                    if not isinstance(enabled, bool):
+                        raise ValueError("Invalid senses")
+                    if stage is not None:
+                        router.set_sense(stage, enabled)
+                    continue
+                if request["type"] == "state":
+                    # #322: the page's own state, kept for the agent's get_avatar_state.
+                    if stage is not None:
+                        router.set_state(stage, request.get("state"))
+                    continue
+                if request["type"] == "settings":
+                    # Speech buffering (#278): a mode, null for the launch flag's mode,
+                    # or no key to ask which mode is in use.
+                    if speech_settings is None:
+                        continue
+                    if "speechBuffering" not in request:
+                        await send(
+                            {
+                                "type": "settings",
+                                "speechBuffering": speech_settings.speech_buffering,
+                            }
+                        )
+                        continue
+                    mode = request["speechBuffering"]
+                    if mode is None:
+                        mode = getattr(args, "speech_buffering", "stream")
+                    if mode not in BUFFERING_MODES:
+                        raise ValueError("Invalid speech buffering")
+                    speech_settings.speech_buffering = mode
+                    LOG.info("Speech buffering: %s", mode)
+                    # One voice, one mode: every page hears the change (#279 review).
+                    reply = {"type": "settings", "speechBuffering": mode}
+                    for page in list(pages):
+                        try:
+                            await page(reply)
+                        except ConnectionClosed:
+                            pass
                     continue
                 if request["type"] == "greet":
                     # Page-open greeting (#129): a fixed phrase, spoken without the LLM.
@@ -912,6 +1126,15 @@ async def handle_connection(socket, args, catalog):
             except (ValueError, TypeError):
                 LOG.warning("Dropped invalid browser request")
                 continue
+            if request["type"] == "start" and args.mode == "agent":
+                await send(
+                    {
+                        "type": "error",
+                        "text": "Chat is unavailable in agent-only mode. "
+                        "Use your MCP host or restart with --mode llm.",
+                    }
+                )
+                continue
             if greeting is not None and not greeting.done():
                 # A chat reply or new chat takes the voice from the greeting.
                 greeting.cancel()
@@ -928,6 +1151,10 @@ async def handle_connection(socket, args, catalog):
                     conversation.clear()
                 if tool_session is not None:
                     tool_session.clear()
+                turns = request.get("turns")
+                if isinstance(turns, list):
+                    # #152: the cleared bubbles' audio can no longer be replayed.
+                    await asyncio.to_thread(delete_turns, turns[:MAX_RESET_TURNS])
                 await send({"type": "reset"})
                 continue
             if task is not None and not task.done():
@@ -937,6 +1164,7 @@ async def handle_connection(socket, args, catalog):
     except ConnectionClosed:
         pass
     finally:
+        pages.discard(send)
         for pending in (task, greeting):
             if pending is not None:
                 pending.cancel()
@@ -953,9 +1181,16 @@ async def run(args):
     args.speech_worker = None
     args.filler_id = None
     if args.speech_settings is not None:
-        from controller.speech import ApplioWorker
+        from controller.speech import ApplioWorker, ready_summary
 
         args.speech_settings.check()
+        from controller.speech import clear_live_clips
+
+        # #152: clips now live per turn; drop the old live folder, then fit the cap.
+        clear_live_clips()
+        pruned = prune_turns(None, args.speech_settings.replay_cap_mb * MB)
+        if pruned:
+            LOG.info("Replay cap: deleted %d old turn(s)", len(pruned))
         print("Starting Applio worker (loads the voice model once)…", flush=True)
         args.speech_worker = ApplioWorker(args.speech_settings)
         try:
@@ -963,10 +1198,18 @@ async def run(args):
         except BaseException:
             await args.speech_worker.close()
             raise
+        summary = ready_summary(ready)
         print(
-            f"Applio worker ready: load {ready['loadSeconds']}s, warm-up {ready['warmSeconds']}s",
+            "Applio worker ready"
+            + (" " if summary.startswith("on ") else ": ")
+            + summary,
             flush=True,
         )
+        kokoro = getattr(args.speech_worker, "kokoro", None)
+        if kokoro is not None and isinstance(kokoro.ready, dict):
+            from controller.kokoro_runtime import ready_summary as kokoro_summary
+
+            print("Kokoro worker ready " + kokoro_summary(kokoro.ready), flush=True)
         if args.thinking_filler:
             from controller.filler import prepare_filler
 
@@ -987,10 +1230,14 @@ async def run(args):
                 await args.speech_worker.close()
             raise SystemExit(f"bridge: error: {error}") from None
         print(f"Agent socket: {args.agent_socket}", flush=True)
-        if args.mode == "llm" and getattr(args, "llm_external", False):
+        if (
+            args.mode == "llm"
+            and getattr(args, "llm_external", False)
+            and getattr(args, "report_fallback", None) != "fixed"
+        ):
             print(
-                "Agent reports are summarised by the external LLM: report text "
-                "(obvious secrets redacted) leaves this machine.",
+                "Agent reports without spoken_text are summarised by the external LLM: "
+                "report text (obvious secrets redacted) leaves this machine.",
                 flush=True,
             )
 
@@ -1042,7 +1289,19 @@ async def run(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["demo", "llm"], default="demo")
+    parser.add_argument(
+        "--mode",
+        choices=["demo", "llm", "agent"],
+        default="demo",
+        help="agent: MCP voice/presentation only, with no chat or summary LLM.",
+    )
+    parser.add_argument(
+        "--report-fallback",
+        choices=("summarise", "fixed"),
+        default=None,
+        help="Missing report narration: summarise with the chat LLM, or speak a fixed line. "
+        "Default: fixed in agent mode, summarise otherwise (fixed if no LLM is available).",
+    )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--llama-url", default="http://127.0.0.1:8080")
     parser.add_argument("--model", default=None)
@@ -1050,6 +1309,11 @@ def build_parser():
         "--tools",
         action="store_true",
         help="Enable allowlisted companion tool calling.",
+    )
+    parser.add_argument(
+        "--chat-actions",
+        action="store_true",
+        help="Teach the chat LLM [@action] gesture tags (#269; docs/speech-actions.md).",
     )
     parser.add_argument(
         "--web-search",
@@ -1095,6 +1359,13 @@ def build_parser():
         help="Speak each sentence with the selected TTS source, Applio RVC and lip sync.",
     )
     parser.add_argument(
+        "--replay-cap-mb",
+        type=int,
+        default=DEFAULT_CAP_MB,
+        help="Keep at most this many MB of spoken turns on disk for bubble replay; "
+        "the oldest whole turns are deleted first (default: %(default)s, #152).",
+    )
+    parser.add_argument(
         "--thinking-filler",
         action="store_true",
         help="Cache a short 'Hmm…' clip at startup and play it once when reasoning starts (requires --speech).",
@@ -1125,6 +1396,15 @@ def build_parser():
         help="Seconds Kokoro pauses at commas and other clause breaks (0-0.5).",
     )
     parser.add_argument("--kokoro-threads", type=int, default=2)
+    parser.add_argument(
+        "--kokoro-device", choices=("cpu", "gpu", "auto"), default="cpu"
+    )
+    parser.add_argument(
+        "--kokoro-backend", choices=("auto", "onnx", "native"), default="auto"
+    )
+    parser.add_argument(
+        "--kokoro-python", type=Path, help="Override the Kokoro worker interpreter"
+    )
     parser.add_argument(
         "--sentence-tail",
         type=float,
@@ -1166,6 +1446,12 @@ def build_parser():
         help='Kokoro: give "Aww"/"Ooh" a rise-then-fall pitch contour (RVC F0 bend).',
     )
     parser.add_argument(
+        "--bend-ceiling-hz",
+        type=float,
+        help="Limit combined upward bends to one octave and this frequency in Hz. "
+        "Preserves higher source pitches. Off by default.",
+    )
+    parser.add_argument(
         "--interjection-bend",
         type=float,
         default=8.0,
@@ -1175,13 +1461,13 @@ def build_parser():
         "--word-lifts",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help='Kokoro: lift endearments in address ("sweetheart!") and the word before "!".',
+        help='Kokoro: lift endearments and target 340 Hz on the final word before ! or ?.',
     )
     parser.add_argument(
         "--word-lift-bend",
         type=float,
         default=4.0,
-        help="Semitones at a word lift's peak (-12 to 12).",
+        help="Word lift in semitones (-12 to 12). A non-default value overrides the 340 Hz exclamation target.",
     )
     parser.add_argument(
         "--surprise-bend",
@@ -1190,9 +1476,33 @@ def build_parser():
         help='Semitones a surprised "what"/"really" rises (-12 to 12).',
     )
     parser.add_argument(
+        "--hesitation-bend",
+        type=float,
+        default=-1.0,
+        help='Semitones of a thinking "hmmm"/"umm" dip (-12 to 12).',
+    )
+    parser.add_argument(
+        "--hesitation-question-bend",
+        type=float,
+        default=10.0,
+        help='Semitones a questioning "Hmm?" rises to its end (-12 to 12).',
+    )
+    parser.add_argument(
+        "--affection-bend",
+        type=float,
+        default=5.0,
+        help='Semitones of a fond word\'s warm rise-fall ("sooo cute", -12 to 12).',
+    )
+    parser.add_argument(
+        "--affection-intensifier-bend",
+        type=float,
+        default=7.0,
+        help='Semitones of the fond "so"/"too" before a fond word (-12 to 12).',
+    )
+    parser.add_argument(
         "--endearment-bend",
         type=float,
-        default=8.0,
+        default=9.0,
         help='Semitones at an endearment\'s lift ("sweetheart!", -12 to 12).',
     )
     parser.add_argument(
@@ -1232,10 +1542,16 @@ def build_parser():
         help="Semitones at a quotation's pitch dip (-12 to 12).",
     )
     parser.add_argument(
+        "--quote-pace",
+        type=float,
+        default=0.8,
+        help="A quotation's speed as a factor of the sentence's (0.5 to 1.5; 1 turns it off).",
+    )
+    parser.add_argument(
         "--question-rise-bend",
         type=float,
         default=9.0,
-        help="Semitones a question's last word rises with --word-lifts (-12 to 12).",
+        help="Question lift in semitones (-12 to 12). A non-default value overrides the 340 Hz target.",
     )
     parser.add_argument(
         "--interjection-hold",
@@ -1262,12 +1578,35 @@ def build_parser():
         help="dB louder for a clip ending in ! with --punctuation-cadence (0-6; peak-limited).",
     )
     parser.add_argument(
+        "--voice-profiles", action="store_true",
+        help="Audition mood-specific Kokoro accents and pacing (requires mood prosody).",
+    )
+    parser.add_argument(
         "--mood-prosody",
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Let mood tags nudge Kokoro speed/pauses and RVC pitch per sentence (clamped).",
     )
     parser.add_argument("--rvc-threads", type=int, default=0)
+    parser.add_argument(
+        "--rvc-device",
+        choices=("auto", "gpu", "cpu"),
+        default="auto",
+        help="RVC device: auto (GPU if Applio's PyTorch sees one), gpu (stop if none) or cpu (hide the GPU).",
+    )
+    parser.add_argument(
+        "--speech-buffering",
+        choices=BUFFERING_MODES,
+        default="stream",
+        help="When ready clips are spoken (#278): stream each one, wait for the full reply, "
+        "or adaptive (wait just long enough to avoid gaps). The Chat panel can change it.",
+    )
+    parser.add_argument(
+        "--speech-max-hold",
+        type=float,
+        default=DEFAULT_MAX_HOLD,
+        help="Longest a reply's clips are held before she starts speaking anyway (seconds).",
+    )
     parser.add_argument(
         "--agent",
         action="store_true",
@@ -1295,8 +1634,12 @@ def speech_settings(args):
         kokoro_speed=args.kokoro_speed,
         kokoro_clause_pause=args.kokoro_clause_pause,
         kokoro_threads=args.kokoro_threads,
+        kokoro_device=args.kokoro_device,
+        kokoro_backend=args.kokoro_backend,
+        kokoro_python=args.kokoro_python,
         sentence_tail=args.sentence_tail,
         fragment_tail=args.fragment_tail,
+        voice_profiles=args.voice_profiles and not plain,
         mood_prosody=args.mood_prosody and not plain,
         punctuation_cadence=args.punctuation_cadence and not plain,
         ellipsis_tail=args.ellipsis_tail,
@@ -1305,12 +1648,18 @@ def speech_settings(args):
         exclaim_gain=args.exclaim_gain,
         emphasis=args.emphasis and not plain,
         interjection_contours=args.interjection_contours and not plain,
+        bend_ceiling_hz=args.bend_ceiling_hz,
         interjection_bend=args.interjection_bend,
         interjection_hold=args.interjection_hold,
         word_lifts=args.word_lifts and not plain,
         word_lift_bend=args.word_lift_bend,
         endearment_bend=args.endearment_bend,
         surprise_bend=args.surprise_bend,
+        affection_bend=args.affection_bend,
+        hesitation_bend=args.hesitation_bend,
+        quote_pace=args.quote_pace,
+        hesitation_question_bend=args.hesitation_question_bend,
+        affection_intensifier_bend=args.affection_intensifier_bend,
         question_rise_bend=args.question_rise_bend,
         quote_voice=args.quote_voice and not plain,
         dynamic_emphasis=args.dynamic_emphasis and not plain,
@@ -1320,6 +1669,10 @@ def speech_settings(args):
         quote_bend=args.quote_bend,
         emphasis_pause=args.emphasis_pause,
         rvc_threads=args.rvc_threads,
+        rvc_device=args.rvc_device,
+        replay_cap_mb=getattr(args, "replay_cap_mb", DEFAULT_CAP_MB),
+        speech_buffering=getattr(args, "speech_buffering", "stream"),
+        speech_max_hold=getattr(args, "speech_max_hold", DEFAULT_MAX_HOLD),
         **({"pth": args.pth.expanduser().resolve()} if args.pth else {}),
         **({"index": args.index.expanduser().resolve()} if args.index else {}),
     )
@@ -1327,6 +1680,16 @@ def speech_settings(args):
 
 def main():
     args = build_parser().parse_args()
+    if args.mode == "agent":
+        if args.report_fallback == "summarise" or args.tools or args.web_search:
+            raise SystemExit(
+                "bridge: error: agent-only mode cannot use LLM summaries, "
+                "--tools or --web-search"
+            )
+        args.agent = True
+    args.report_fallback = args.report_fallback or (
+        "fixed" if args.mode == "agent" else "summarise"
+    )
     if args.agent and args.agent_socket is None:
         from controller.agent import default_socket_path
 

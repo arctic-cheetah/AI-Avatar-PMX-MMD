@@ -2,24 +2,88 @@
 
 A local virtual avatar for **Yidhari**: a PMX model in the browser that talks with a local LLM, shows moods on her face, and speaks in her own voice with lip sync. Built for Ubuntu 24.04 on an AMD Ryzen AI MAX+ 395 (Strix Halo).
 
-This is a companion project, kept outside `my_code_pc` so it does not compete for workspace space.
+![Yidhari in the renderer: winking with a V-sign (a Blender pose) beside the chat panel](docs/images/yidhari-demo.webp)
+
+*Yidhari demo: the renderer in VS Code's browser, holding the `wink-v-sign` pose authored in Blender, with the chat panel showing agent reports.*
 
 ## ✨ What she can do
 
 - 💬 **Chat:** type into the chat bar; replies stream from a local `llama-server`.
-- 🤖 **Agent voice:** start the bridge with `--agent` and a coding agent such as Claude Code, Claude Desktop or Codex can make her speak (`say`), summarise its results aloud (`report`), ask you questions you answer in the chat (`ask`) and change her face (`set_mood`) through a small MCP server — see [docs/agent-voice.md](docs/agent-voice.md).
+- 🤖 **Agent voice:** start with `--mode agent` for MCP voice/presentation without a chat or summarisation LLM, or add `--agent` to companion chat. Hosts such as Claude Code, Claude Desktop or Codex can speak (`say`), display full reports with host-authored `spoken_text` narration (`report`), ask questions (`ask`) and change expressions (`set_mood`). Legacy report summarisation remains optional — see [docs/agent-voice.md](docs/agent-voice.md).
 - 🕰️ **Time-of-day greeting:** whenever you open the page she greets you for your local time of day (morning, afternoon, evening or late night) with a matching mood, from a small fixed phrase list — no LLM, nothing leaves the machine. With speech on, the bridge says it aloud (once per connection, outside the chat history); a text-only bridge shows the bubble and mood only. Browsers may hold the audio until your first click on the page. Switch it off with the **Time-of-day greeting** tick box in the Chat panel.
 - ↻ **Replay last speech:** the Chat panel replays the latest spoken turn from the beginning, with each clip's mood and lip sync. Keeps one bounded turn in memory, without regenerating speech or changing the conversation — see [replay policy](docs/agent-voice.md#replay-last-speech).
+- ▶ **Replay any bubble:** every spoken chat bubble has its own replay button, even after a page refresh or bridge restart. Turns are kept on disk under a 500 MB cap (`--replay-cap-mb`), oldest first; deleted ones read *Too old to replay* — see [per-bubble replay](docs/agent-voice.md#replay-any-spoken-bubble).
+- 💾 **Chat log kept on close:** the on-screen chat comes back after a refresh or after closing the browser (`localStorage`, display only; her memory starts fresh). **New chat** clears it — see [chat log after a refresh or close](docs/conversation-history.md#chat-log-after-a-refresh-or-close).
 - 🎤 **Voice input:** click **🎤 Talk**, speak, click **■ Stop**. Local Whisper on the CPU turns it into a chat prompt; audio never leaves the machine ([docs/voice-input.md](docs/voice-input.md)).
 - 😊 **Moods:** the LLM adds tags such as `[soft-smile:0.6]`, which become facial expressions from a catalog of 50 presets.
 - 🤔 **Thinking face:** while the model reasons, she looks thoughtful, with an eyes-up gesture and a thought bubble.
 - 💭 **Optional spoken filler:** `--thinking-filler` prepares one “Hmm…” clip at startup and plays it once before the real answer.
 - 🎙️ **Voice:** each sentence is synthesised locally with Kokoro TTS (`--tts kokoro`), then converted to Yidhari's voice with an Applio RVC model. Edge TTS is still available with `--tts edge`.
+- ⏳ **Speech buffering:** on slower CPUs she can wait until her reply is ready (or until enough of it is ready) before speaking, so she does not pause between sentences. Choose *Stream*, *Wait for full reply* or *Adaptive* in the Chat panel, or start with `--speech-buffering` — see [docs/speech-buffering.md](docs/speech-buffering.md).
 - 👄 **Lip sync:** Rhubarb Lip Sync times mouth shapes from the final audio, and the renderer plays them on the audio clock.
 - 👀 **Idle life and tuning:** automatic blinking, plus wink controls and a morph test bench for tuning expressions.
 - 🌊 **Slow sway:** her upper body drifts on gentle sine waves with a breathing motion, and settles back to still when toggled off — see [docs/body-sway.md](docs/body-sway.md).
+- 🧘 **Relaxed arms:** her arms rest with softly bent elbows and gently curled fingers, hands hanging in line with her legs, instead of hanging straight from the T-pose — see [docs/rest-pose.md](docs/rest-pose.md).
+- 😴 **Idle behaviours:** when no chat or bridge message comes for a minute she idles with small actions (glances, head tilts, shrugs, sighs, a stretch and yawn, a dozing nod), and after ten she stretches and turns sleepy with slower blinks, still doing one every two minutes. Each action can be ticked on or off in the panel. The next chat, voice input or agent message wakes her with a brief surprised → happy; the mouse does not. Timings and an off switch are in the panel — see [docs/idle-behaviours.md](docs/idle-behaviours.md).
 - 👁️ **Gaze tracking:** her eyes (and gently, her head) follow your mouse cursor and/or your face on webcam — see [docs/gaze-tracking.md](docs/gaze-tracking.md). The webcam only starts when you toggle it on, and frames never leave the browser.
 - 📌 **Pop-out window:** click **📌 Pop out** to float her portrait in an always-on-top picture-in-picture window while you work in other apps (Chrome/Edge 116+; Firefox and VS Code's browser get a popup window; on Ubuntu Wayland pin either with **Super+T**). **💬** adds the chat and settings panel beside her; speech, moods and agent voice keep working — see [docs/pop-out-window.md](docs/pop-out-window.md).
+
+## 🗂️ Directory structure
+
+```text
+AI-Avatar-PMX-MMD/
+├── .github/                    # ⚙️ GitHub Actions CI workflows
+├── controller/                 # 🐍 Python bridge, MCP/agent interface and speech pipeline
+│   ├── bridge.py               # 💬 Chat/agent orchestration and renderer WebSocket bridge
+│   └── mcp_server.py           # 🔌 Avatar tools exposed to coding agents
+├── renderer/                   # 🖥️ Browser avatar, expressions, animation and chat UI
+│   ├── index.html              # 🏠 Browser entry page
+│   └── serve.py                # 🌐 Local web server and optional speech-to-text endpoint
+├── docs/                       # 📚 Setup guides, architecture and feature documentation
+│   └── research/               # 🔬 Research chronology, decisions and validation records
+├── prototypes/                 # 🧪 Standalone experiments outside the avatar application
+│   ├── yidhari-native-wording/  # 🌸 Native EasyCLIProxyAPI persona/name/style plugin
+│   └── yidhari-copilot-name/    # 🧩 Earlier experimental VS Code extension and proxy
+├── tests/                      # ✅ Python checks and renderer JavaScript tests
+├── tools/                      # 🛠️ Latency reports, model probes and morph comparison grids
+├── models/                     # 🧠 Local speech/model files (gitignored)
+├── assets/goo/                 # 🎨 Baked Goo shader textures and inputs (docs/goo-bake.md)
+├── assets/morphs/              # 😋 Extra vertex morphs added at load time (docs/extra-morphs.md)
+├── assets/poses/               # 🧍 Authored VPD poses and speech-action settings
+├── assets/private/             # 🔒 Private clips, comparison grids and other local artifacts
+├── yidhari-mmd/                # 👩 Private PMX model pack (gitignored)
+├── pyproject.toml              # 🧹 Ruff lint configuration
+├── requirements*.txt           # 📦 Python dependencies (runtime, dev lint, Kokoro, STT)
+├── jsconfig.json               # 🧭 JavaScript editor module resolution
+└── package.json                # 📦 JavaScript editor and test dependencies
+```
+
+The avatar runtime lives in `controller/` and `renderer/`; prototypes have their
+own build, test and installation instructions. Start with the
+[native plugin installation guide](prototypes/yidhari-native-wording/install.md)
+for persona persistence through EasyCLIProxyAPI, or the
+[avatar setup guide](docs/setup.md) for the avatar itself.
+
+Local model packs, `assets/private/`, generated plugin binaries/VSIX packages
+and Python virtual environments are not distributed with the tracked source.
+Follow the relevant setup guide to supply or generate them on another machine.
+
+## 🔬 Prototypes beyond the avatar
+
+The [prototypes folder](prototypes/) holds standalone experiments for features
+outside the avatar application.
+
+The [Yidhari Copilot Name prototype](prototypes/yidhari-copilot-name/README.md)
+is an experimental VS Code extension that replaces recognised Copilot identity
+instructions with `yidhari` and changes “short and impersonal” to “friendly and
+concise.” It preserves user/tool messages and other instructions, offers
+reversible proxy routing and replacement diagnostics, and can be packaged locally
+as a VSIX. It runs independently of the avatar.
+
+For models routed through EasyCLIProxyAPI, the preferred approach is the
+[native wording plugin](docs/easycliproxyapi-yidhari.md), which applies the edits
+inside the existing core without an additional proxy or certificate setup.
+The extension's proxy modes remain experimental alternatives.
 
 ## 🧭 How it works
 
@@ -79,7 +143,7 @@ sequenceDiagram
 
 | Needed for         | What                                                                                                                   | Notes                                                                                                                                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Everything         | Python 3.10+                                                                                                           | Bridge and renderer server                                                                                                                                                                          |
+| Everything         | Python 3.11+                                                                                                           | Bridge and renderer server                                                                                                                                                                          |
 | Everything         | Chrome or another modern browser                                                                                       | Loads Three.js from a CDN                                                                                                                                                                           |
 | Everything         | `yidhari-mmd/伊德海莉.pmx`                                                                                           | Local model pack, gitignored; its readme forbids redistribution                                                                                                                                     |
 | Chat               | `llama-server` (llama.cpp) on `127.0.0.1:8080`                                                                     | Any OpenAI-compatible server should work                                                                                                                                                            |
@@ -110,6 +174,16 @@ sequenceDiagram
    ```
 4. **Open [http://127.0.0.1:8770/renderer/](http://127.0.0.1:8770/renderer/).** Use `127.0.0.1`, not `localhost`, and do not open the HTML file directly. Wait for **Connected · ready**, then click **Start default response**. She smiles, thinks, and returns to neutral.
 
+### 🔇 Test pages that keep her voice
+
+The bridge sends agent speech to the renderer page that connected **most recently**, so an extra page, such as a feature branch on another port, takes her voice from the live avatar. Start a test server with `--no-bridge` on a free port:
+
+```bash
+python3 renderer/serve.py --port 8772 --no-bridge
+```
+
+It prints `http://127.0.0.1:8772/renderer/?bridge=off`. You can open that URL in any browser. With `?bridge=off`, the page never opens the bridge WebSocket. The status reads **Bridge off (test page)** and the chat bar stays disabled. The model, presets, idle motion, physics and panels all work as usual. The live server on 8770 and its page are left alone. If the port you pick is already in use, `serve.py` exits with a hint to choose another `--port`. You can add `?bridge=off` to any renderer URL by hand too.
+
 ## 🤖 Talk to the local LLM
 
 Start `llama-server` with your model on port 8080, for example:
@@ -125,6 +199,8 @@ Then restart the bridge in LLM mode (Ctrl+C the demo first):
 ```
 
 Type into the chat bar above her portrait and press **Send**. She remembers earlier turns of the current chat, trimmed to fit the model's context window. Press **New chat** to start over; a reconnect also starts fresh. Details are in [docs/conversation-history.md](docs/conversation-history.md).
+
+The **Chat** section stays permanently open so replies and the floating chat box remain visible. **Speech test**, **Mood presets**, **Independent channels**, **Actions**, **Animation actions**, **Morph audition**, and **Candidates** start collapsed. Click a secondary heading or focus it and press Enter/Space to expand it. Each choice is saved in this browser and restored after reloads and pop-out moves; if browser storage is unavailable, the choices last for the current page only.
 
 Any other OpenAI-compatible server works too — local Ollama / LM Studio, or a cloud or proxy endpoint (OpenAI, OpenRouter, EasyProxy / CLIProxyAPI) with `--llama-url <base>`, `--model <name>` and a key from an environment variable:
 
@@ -164,15 +240,59 @@ The transcript shows up as your chat bubble and goes down the same `{"type":"sta
 
    This creates `.venv-kokoro` and downloads the Kokoro model and voices into `models/kokoro/`. After setup, Kokoro synthesis runs locally and does not send speech text online.
 3. **Check Applio:** it should be installed next to this repository at `../Applio`, with `.venv/bin/python` and the voice model under `logs/Yidhari-zzz/`. For GPU conversion, follow [docs/setup.md](docs/setup.md): **AMD ROCm** uses the separate `../Applio-rocm` install (`--applio-dir ../Applio-rocm`), while **NVIDIA CUDA** uses the standard `../Applio` install.
-4. **Start the bridge with Kokoro speech (recommended default command):**
+4. **Choose the Applio RVC device and start the bridge with Kokoro speech:**
+
+   **AMD ROCm RVC GPU, Kokoro CPU:** use the ROCm Applio environment and require a usable RVC GPU:
 
    ```bash
    .venv/bin/python controller/bridge.py --mode llm --speech \
      --tts kokoro --kokoro-voice af_heart:0.7,af_bella:0.3 --kokoro-speed 1.0 --kokoro-threads 2 \
-     --applio-dir "../Applio-rocm"
+     --applio-dir "../Applio-rocm" --rvc-device gpu
    ```
 
-   If you do not have `../Applio-rocm`, omit `--applio-dir` to use the CPU Applio install at `../Applio` (and optionally add `--rvc-threads 4`). Wait for `Applio worker ready…`, then chat as usual. She speaks each sentence as soon as it is ready, with her mouth following the audio.
+   **CPU:** force CPU conversion using the same Applio environment and voice model:
+
+   ```bash
+   .venv/bin/python controller/bridge.py --mode llm --speech \
+     --tts kokoro --kokoro-voice af_heart:0.7,af_bella:0.3 --kokoro-speed 1.0 --kokoro-threads 2 \
+     --applio-dir "../Applio-rocm" --rvc-device cpu
+   ```
+
+   Add `--agent` to either command for MCP/agent speech. For the standard
+   `../Applio` install, omit `--applio-dir`; keep `--rvc-device cpu` to force CPU,
+   or use `--rvc-device gpu` with a working CUDA environment. Optionally add
+   `--rvc-threads 4` for CPU conversion.
+
+   `--rvc-device auto` is the default when the flag is omitted: use a visible
+   GPU, otherwise CPU. Explicit `gpu` stops at startup if no GPU is available.
+   These flags select **Applio RVC only**; Kokoro source TTS defaults to CPU.
+
+   **Optional Kokoro ROCm GPU source (#62, experimental):** on the tested Linux
+   Python 3.12 setup, install its separate runtime once:
+
+   ```bash
+   python3 -m controller.setup_kokoro_rocm
+   ```
+
+   **Both Kokoro and RVC on the GPU:**
+
+   ```bash
+   .venv/bin/python -m controller.bridge --mode llm --agent --speech --tts kokoro \
+     --kokoro-voice af_heart:0.7,af_bella:0.3 --kokoro-threads 2 \
+     --kokoro-device gpu --kokoro-backend native \
+     --applio-dir ../Applio-rocm --rvc-device gpu
+   ```
+
+   `--rvc-device gpu` alone leaves Kokoro on its CPU default. To require the
+   original CPU ONNX source, use `--kokoro-device cpu --kokoro-backend onnx`.
+   Choose `--kokoro-device auto --kokoro-backend auto` to try native GPU with a
+   visible ONNX CPU fallback. RVC's device remains independently selected.
+   For the both-GPU command, wait for **both** `Kokoro worker ready on GPU` and
+   `Applio worker ready on GPU`; these are separate warm-ups.
+   See [native worker setup, listening results and limits](docs/kokoro-native-worker.md).
+   Wait for `Applio worker ready on GPU (rocm …)` or `Applio worker ready on CPU`,
+   then chat as usual. She speaks each sentence as soon as it is ready, with her
+   mouth following the audio.
 5. **Edge fallback (optional):** to compare against the online Edge source instead, start with `--tts edge`:
 
    ```bash
@@ -201,11 +321,14 @@ for limits and listening checks.
 | `--kokoro-clause-pause` | `0.25`                         | Seconds of pause Kokoro inserts at commas and other clause breaks (0–0.5)     |
 | `--sentence-tail`  | `0.4`                               | Seconds of silence kept after a full sentence (0–0.8); sets the inter-sentence gap |
 | `--fragment-tail`  | `0.1`                               | Seconds kept after a fragment split by a mood tag (0–0.8)                      |
-| `--kokoro-threads` | `2`                                 | CPU ONNX threads for the Kokoro worker                                         |
+| `--kokoro-threads` | `2`                                 | CPU threads inside the selected Kokoro runtime                                |
+| `--kokoro-device` | `cpu`                                | `cpu`, required ROCm `gpu`, or `auto` with visible fallback                    |
+| `--kokoro-backend` | `auto`                              | `auto`, `onnx` (CPU), or `native` (PyTorch with matching CustomSTFT)            |
+| `--kokoro-python` | matching environment                 | Override worker Python; defaults to `.venv-kokoro` or `.venv-kokoro-rocm`       |
 | `--plain-voice`    | off                                 | Turn every expressive part off (each also has `--no-…`, e.g. `--no-word-lifts`) |
 | `--mood-prosody`   | on                                  | Let each sentence's mood tag nudge Kokoro speed/pauses and RVC pitch (clamped) |
 | `--interjection-contours` | on                           | Kokoro: "Aww"/"Ooh" rise then fall via an RVC pitch bend (`--interjection-bend` 8 st; optional `--interjection-hold`) |
-| `--word-lifts`     | on                                  | Kokoro: endearments in address ("sweetheart!") and the word before `!` get a rise-fall lift, the word before `?` a rise (`--endearment-bend` 8 st, `--word-lift-bend` 4 st, `--question-rise-bend` 9 st) |
+| `--word-lifts`     | on                                  | Kokoro: endearments in address ("sweetheart!") and the word before `!` get a rise-fall lift, the word before `?` a rise (`--endearment-bend` 9 st, `--word-lift-bend` 4 st, `--question-rise-bend` 9 st) |
 | `--dynamic-emphasis` | on                                | Kokoro: a deeper, drawn-out "buuut…" / skeptical "suuure" (`--drawl-bend` −2 st, `--drawl-stretch` 0.125 s per sound via per-token speed); brighter `*word*` |
 | `--quote-voice`    | on                                  | Kokoro: a pause before a `"quote"` and a slight pitch dip across it (`--quote-bend` −2 st) |
 | `--emphasis`       | on                                  | Kokoro: `*word*` from the LLM adds a short pause before the word (`--emphasis-pause` 0.12 s) |
@@ -214,6 +337,7 @@ for limits and listening checks.
 | `--pth`            | model under `--applio-dir`          | Applio voice model                                                             |
 | `--index`          | index under `--applio-dir`          | Applio voice index                                                             |
 | `--rvc-threads`    | `0` (PyTorch default)               | CPU RVC threads; mainly for the CPU Applio path                                |
+| `--rvc-device`     | `auto`                              | RVC on `gpu` (stop if none is visible), `cpu` (hide the GPU) or `auto`; the ready line names the backend |
 | `--llama-url`      | `http://127.0.0.1:8080`             | Any OpenAI-compatible base URL (or full `…/chat/completions` endpoint); cloud/proxy URLs send chat text off-machine |
 | `--model`          | none                                  | Model name/id; required for non-loopback URLs                                  |
 | `--api-key-env`    | `OPENAI_API_KEY`                    | Env var holding the upstream API key (bridge only, sent as Bearer)             |
@@ -240,6 +364,7 @@ for limits and listening checks.
 | `--mood-prosody`      | Mood tags also shape the voice per sentence: Kokoro speed and clause pause, RVC pitch (±2 semitones); see docs/testing-kokoro.md §2b.                                         |
 | `--kokoro-threads`    | CPU ONNX thread count for the Kokoro worker.                                                                                                                                           |
 | `--rvc-threads`       | PyTorch CPU thread count for RVC when using the CPU Applio path.                                                                                                                       |
+| `--rvc-device`        | `auto` (default), `gpu` or `cpu`. `gpu` fails at startup without a visible GPU; `cpu` hides it. Compare devices with `python -m controller.rvc_check` (docs/setup.md A6).          |
 | `--applio-dir`        | Applio installation to launch. Defaults to `../Applio`; use `../Applio-rocm` for ROCm GPU RVC.                                                                                     |
 | `--pth`               | Explicit Applio voice model path. If omitted, the default Yidhari model under `--applio-dir` is used.                                                                                |
 | `--index`             | Explicit Applio voice index path. If omitted, the default Yidhari index under `--applio-dir` is used.                                                                                |
@@ -272,10 +397,13 @@ DuckDuckGo remains available via `--search-provider duckduckgo`.
 Brave is optional via `--search-provider brave` and `BRAVE_SEARCH_API_KEY`.
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # bridge, speech pipeline, trimming, alignment
-npm ci --ignore-scripts                          # declared Three.js dependency for rig tests
-node --test tests/renderer/*.test.mjs             # renderer state, gaze, sway and thinking rig
+.venv/bin/python -m unittest discover -s tests -v   # bridge, speech pipeline, trimming, alignment (Python 3.11+, ffmpeg)
+pip install -r requirements-dev.txt && ruff check    # Python lint (E9, F rules in pyproject.toml; or `uvx ruff check`)
+npm ci --ignore-scripts                              # declared Three.js dependency for rig tests
+node --test tests/renderer/*.test.mjs                # renderer state, gaze, sway and thinking rig
 ```
+
+[GitHub Actions CI](.github/workflows/ci.yml) runs Ruff lint, Python unit tests (Python 3.11 and 3.12 with `ffmpeg` and a stub `../Applio` directory), Node renderer tests, and repo hygiene checks on pushes to `master` or `ci/**`, pull requests to `master`, and manual `workflow_dispatch` runs—no private model pack or GPU is required. CI caches the installed `.venv-ci`, `.venv-lint`, and `node_modules` directories keyed by runner OS, exact Python/Node version, and the `hashFiles` digest of `requirements.txt`, `requirements-dev.txt`, and `package-lock.json`, skipping reinstall steps on exact cache hits (and generating a new key whenever any dependency file changes). When optional runtimes or private assets are absent, Python tests automatically skip the Blender pose checks (`YIDHARI_BLENDER`), `onnx` / `kokoro-v1.0-pertoken.onnx` checks, `torch`/`numpy` native Kokoro checks, and `/usr/share/dict/words` spelling checks.
 
 Renderer tests use Node's built-in test runner; the thinking-rig tests also use
 the matching Three.js package declared in `package.json`. They build a synthetic
@@ -286,16 +414,21 @@ skeleton and do not require the private model pack.
 ```text
 avatar-yidhari/
   README.md
+  pyproject.toml
   requirements.txt
+  requirements-dev.txt
   requirements-kokoro.txt
+  requirements-kokoro-rocm.txt
   requirements-stt.txt
+  .github/workflows/ci.yml
   controller/          # 🐍 LLM bridge, speech pipeline, Kokoro/Applio/Whisper workers, trimming, alignment
   renderer/            # 🖥️ browser PMX viewer, chat, voice input, expressions, speech player
   tests/               # 🧪 Python tests, plus tests/renderer/ for Node
   docs/                # 📚 architecture notes and guides
   models/kokoro/       # 🔒 gitignored: downloaded Kokoro model and voices
   models/whisper/      # 🔒 gitignored: downloaded Whisper STT models
-  assets/private/      # 🔒 gitignored: speech samples and live clips
+  assets/goo/          # 🎨 baked Goo shader textures and inputs (private repo only)
+  assets/private/      # 🔒 gitignored: speech samples and replayable turns
   yidhari-mmd/         # 🔒 gitignored: local PMX model pack
 ```
 
@@ -315,6 +448,9 @@ avatar-yidhari/
 | [pmx-morph-catalog.md](docs/pmx-morph-catalog.md)                 | Every PMX facial morph                                  |
 | [gaze-tracking.md](docs/gaze-tracking.md)                         | Cursor + webcam gaze tracking design (issue #6)         |
 | [body-sway.md](docs/body-sway.md)                               | Slow sine-wave body sway design (issue #4)              |
+| [physics.md](docs/physics.md)                                   | Hair, tail and accessory physics; body groups (#37)     |
+| [idle-behaviours.md](docs/idle-behaviours.md)                   | Idle, sleepy and wake-up states and settings (#71)      |
+| [thinking-pose.md](docs/thinking-pose.md)                       | Thinking-pose arm targets and bust clearance (#217)     |
 | [animation-transitions.md](docs/animation-transitions.md)         | Smooth, interruptible transitions and layer rules (#54) |
 | [pop-out-window.md](docs/pop-out-window.md)                       | Floating window, Firefox popup, platform limits (#52)   |
 | [shared-expression-catalog.md](docs/shared-expression-catalog.md) | Mood presets used by the LLM                            |

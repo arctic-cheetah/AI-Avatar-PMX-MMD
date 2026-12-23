@@ -52,7 +52,9 @@ flowchart LR
 - Opening a second renderer tab instead would make a second bridge
   connection. It would compete for agent speech with the first (see
   [Which page owns agent speech](agent-voice.md#which-page-owns-agent-speech)) and load
-  the PMX twice, which is why that route was not taken.
+  the PMX twice, which is why that route was not taken. For a test page that
+  must not take part in her voice at all, open the renderer with `?bridge=off`
+  (or start `serve.py --no-bridge`, #215); see the README's test-page section.
 - The page's style rules are copied into the floating window inline (a
   `<link>` only for sheets whose rules cannot be read), so the very first
   resize measures a styled canvas. `resize()` never writes an inline CSS

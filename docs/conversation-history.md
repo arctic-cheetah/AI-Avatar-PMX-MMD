@@ -1,8 +1,12 @@
 # Conversation history
 
 Yidhari remembers earlier turns of the current chat, so a follow-up like
-"say another one" keeps the topic. Memory lasts for one browser connection only;
-there is no saving across restarts and no long-term memory.
+"say another one" keeps the topic. Her memory lasts for one browser connection
+only. The chat log on screen survives a page refresh and closing the tab (see
+[Chat log after a refresh or close](#chat-log-after-a-refresh-or-close)), but her
+memory does not.
+Nothing is saved across bridge restarts and there is no long-term memory. Full
+persistence is tracked in #141.
 
 ## How it works
 
@@ -69,15 +73,93 @@ retries once. If it fails again, she shows an error and nothing is stored.
   browser then clears the chat log and stops any speech still playing.
 - Each connection has its own history, so two tabs never share memory.
 - A reconnect (bridge restart, network blip, page reload) starts a fresh
-  conversation. Old bubbles may remain on screen after a blip, but the model no
-  longer sees them. Press **New chat** to clear them.
+  conversation. Old bubbles stay on screen after a blip or a reload, but the
+  model no longer sees them. Press **New chat** to clear them.
+
+## Chat log after a refresh or close
+
+The renderer saves the visible chat log in the browser's `localStorage`
+(`yidhari.chat-log.v1`) and rebuilds it when the page loads, before the bridge
+connects (#105, #154). It comes back after a refresh and after the tab or the
+browser is closed and reopened. This is **display only**:
+
+- Saved: your messages, her replies, agent say, ask and report bubbles (with the
+  full report text), and tool notices. The raw text is kept, so restored bubbles
+  go through the same Markdown rendering as live ones.
+- Not saved: the page-open greeting, so refreshing doesn't pile up greetings.
+- Restoring plays no speech, changes no mood, runs no tools and sends nothing to
+  the bridge. A restored agent question is shown as no longer waiting, and your
+  next message starts a normal chat reply.
+- Her memory starts fresh. A note under the restored bubbles says she won't
+  remember them in new replies.
+- Spoken bubbles keep their **▶ Replay** button (#152). It plays while that
+  turn's audio is still on disk, and reads **Too old to replay** once the
+  bridge's cap has removed it.
+- A reply that is still streaming when the page unloads, the bridge drops or an
+  error arrives is saved with its partial text and labelled **interrupted**.
+- **New chat** clears the saved log as well.
+- The saved log keeps the latest 200 entries and at most 1,000,000 characters.
+  The oldest entries go first.
+- On screen, the log keeps at most 200 bubbles (`MAX_LOG_LINES` in
+  `renderer/bridge-client.js`, #24). Within a long session the oldest bubbles
+  are removed from the page first, so the DOM — and scrolling — stays bounded
+  no matter how long she runs. The reply still streaming and the greeting
+  waiting for its spoken turn are never removed mid-flight, and a removed
+  bubble's replay record goes with it.
+- Every renderer tab on this browser profile shares one saved log. Before each
+  save, a tab reads the latest log, so two open tabs add to it instead of
+  overwriting each other. Each tab shows what it had at load plus its own new
+  bubbles. **New chat** in one tab clears the saved log for all of them.
+- A log saved in `sessionStorage` by an earlier version is moved over once, the
+  first time the page loads after the upgrade.
+- If storage is blocked or full, the chat works as before and just isn't saved.
+  Invalid saved entries are skipped with a notice when restoring. Before saving,
+  valid entries from other tabs are still kept even if the shared log contains
+  invalid entries. If the whole log cannot be parsed or its format is unsupported,
+  the tab keeps its own copy and the next save replaces the unreadable log.
+
+## Saving and importing the chat as JSON (#192)
+
+The chat box bar has **Save chat** and **Import chat** buttons, so a
+conversation can leave this browser profile as a file and come back later —
+on this machine or another one.
+
+- **Save chat** downloads `yidhari-chat-YYYY-MM-DD.json`, built locally from
+  the saved log. Nothing is uploaded. The file is the storage shape plus a
+  timestamp: `{"version": 1, "exportedAt": "…", "entries": […]}`. Internal
+  entry ids are not written; spoken-turn ids are, so replay can find audio
+  that is still on disk. The audio itself is never in the file.
+- **Import chat** asks for confirmation, then replaces the current log with
+  the file's entries and saves that as the log. It refuses while a reply is
+  still streaming. Importing is **display only**, exactly like restoring
+  after a refresh: nothing is sent to the bridge or the model, no speech or
+  moods play, and the note under the bubbles still applies — she won't
+  remember imported text in new replies. Restored agent questions are no
+  longer waiting. Imported bubbles keep **▶ Replay** only where that turn's
+  audio is on this machine; otherwise they read **Too old to replay**.
+- Files are untrusted input. Only entries that pass the same cleaning rules
+  as saved data are kept (known roles, agent kinds and report states, hex
+  turn ids); the rest are dropped and the damaged-log note shows. Files
+  larger than 2,000,000 characters are rejected before parsing, files that
+  are not JSON or not `version: 1` are rejected outright, and the usual
+  200-entry / 1,000,000-character caps apply oldest-first after import.
+  Imported Markdown goes through the same safe renderer as live bubbles —
+  never raw HTML.
+- The file is plaintext chat, including full agent reports. Store it like
+  any other transcript.
 
 ## Security note 🛡️
 
 With memory, a successful prompt injection or jailbreak persists for the rest of
 the conversation instead of ending with the turn. Only your own messages and
 her completed replies are ever stored. **New chat** or a reconnect wipes the
-slate. History stays in bridge memory only and is never written to disk.
+slate. Her history stays in bridge memory only and is never written to disk.
+The on-screen log in `localStorage` is never sent back to the model. It stays
+in the browser profile, on disk, until **New chat** clears it or you clear the
+site's data. Treat the chat log, including full agent reports, like any other
+saved page data in that profile. Restoring the model's memory as well, with
+bridge-owned storage, is
+[#141](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/141).
 
 ## Example llama-server setup
 

@@ -4,6 +4,8 @@ This inventory comes from the local `yidhari-mmd/伊德海莉.pmx` file, parsed 
 
 The restored renderer previews the 50 presets in `renderer/expressions.json`, loaded through `renderer/expression-catalog.js`. Older current-use labels in the inventory below reflect the initial preset set. `[neutral]` clears the active mood, and the face then settles into the resting face (`calm` by default; see [Calm presets and the resting face](./shared-expression-catalog.md#calm-presets-and-the-resting-face-99-step-3)). It is **not** a PMX morph. Automatic blinking uses `まばたき` separately. These local previews are not yet driven by `controller/bridge.py` or the LLM.
 
+The renderer adds three tongue morphs after the PMX's own: `舌上げ` (shita-age), `舌ちょい` (shita-choi) and `舌出し` (shita-dashi). They are not in the PMX file; see [Extra morphs: the tongue](./extra-morphs.md).
+
 To audition anything below, use the renderer's test bench panel (see [Testing morphs in the renderer](#testing-morphs-in-the-renderer)). It reads the morph list straight from the PMX, so it always matches the model even if this table drifts.
 
 | Current control | PMX morphs                      | Pronunciation (Romaji) | State                          |
@@ -44,11 +46,11 @@ To audition anything below, use the renderer's test bench panel (see [Testing mo
 
 | PMX morph    | Pronunciation (Romaji) | English label in PMX | Current use                      |
 | ------------ | ---------------------- | -------------------- | -------------------------------- |
-| `あ`       | a                      | `Fac_Mth_Uu`       | Unmapped; candidate speech shape |
+| `あ`       | a                      | `Fac_Mth_Uu`       | Speech shape D; idle yawn (#71) |
 | `い`       | i                      | `Fac_Mth_Ii`       | Unmapped; candidate speech shape |
 | `う`       | u                      | `Fac_Mth_Uu`       | Unmapped; candidate speech shape |
 | `え`       | e                      | `Fac_Mth_Uu`       | Unmapped; candidate speech shape |
-| `お`       | o                      | `Fac_Mth_Uu`       | Unmapped; candidate speech shape |
+| `お`       | o                      | `Fac_Mth_Uu`       | Speech shape E; idle yawn (#71) |
 | `□`       | shikaku                | `Fac_Mth_AaShout`  | Unmapped                         |
 | `ワ`       | wa                     | `Fac_Mth_AaTalk`   | Unmapped                         |
 | `え２`     | e 2                    | `Fac_Mth_Ee`       | Unmapped                         |
@@ -163,7 +165,10 @@ parameter) while `python3 renderer/serve.py` is serving the renderer:
    Playwright pages no longer take agent speech (#100), but an unmocked page
    would still add a bridge connection and could be handed speech by a
    **Take voice** click, so the mock keeps the live avatar's voice untouched. It also
-   turns off sway and cursor gaze so every cell is framed the same.
+   turns off sway and cursor gaze so every cell is framed the same. Outside
+   Playwright, open the renderer with `?bridge=off` instead. Running
+   `python3 renderer/serve.py --port 8772 --no-bridge` prints that URL (see
+   [Testing morphs in the renderer](#testing-morphs-in-the-renderer)).
 2. **Set the spec with `browser_evaluate`:**
 
    ```js
@@ -200,7 +205,7 @@ range.
 
 ## Testing morphs in the renderer
 
-Run `python3 renderer/serve.py` and open `http://127.0.0.1:8770/renderer/`. The right-hand panel has four sections:
+Run `python3 renderer/serve.py` and open `http://127.0.0.1:8770/renderer/`. While the live avatar is running, use a test page instead so she keeps her voice. `python3 renderer/serve.py --port 8772 --no-bridge` prints `http://127.0.0.1:8772/renderer/?bridge=off`, a page that never connects to the bridge and shows **Bridge off (test page)**. The right-hand panel has four sections:
 
 1. **Mood presets**: one button per `EXPRESSION_CATALOG` entry, generated automatically, with an intensity slider and the 3-second loop. **Edit in sliders** copies the active preset, at the current intensity, into the morph sliders and clears the mood, ready for tuning.
 2. **Independent channels**: toggle auto-blink (`まばたき`) and the two winks, to check overlaps such as `笑い` + `まばたき`.

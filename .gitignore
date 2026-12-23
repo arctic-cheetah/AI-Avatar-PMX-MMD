@@ -7,6 +7,8 @@ assets/private/
 yidhari-mmd/
 node_modules/
 .*
+!.github/
+!.github/**
 .xgrok/
 .grok/
 AGENTS.md

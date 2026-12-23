@@ -100,7 +100,7 @@ sense_enabled; mood (the target) with previous_mood still fading, target_weight,
 and observed_weight (an estimate until settled is true); action and pose playing
 (null for none); speech (idle, queued, loading or playing) and speaking (true
 only while playing); visible (false when her window is hidden or minimised);
-window (page, pip or popup); utterance_id (null for now); and age_seconds since
+window (page, pip or popup); utterance_id (the say or report ID playing now, else null); and age_seconds since
 the page last sent a change. With no renderer connected, renderer_connected is
 false, sense_enabled is null, every state field is "unknown", and
 utterance_id and age_seconds are null. With the sense off, or a field that

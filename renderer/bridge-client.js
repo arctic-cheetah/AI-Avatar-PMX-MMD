@@ -4,7 +4,7 @@ import { renderMarkdown, plainText } from './markdown.js';
 import { ChatHistory } from './chat-history.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
-import { stateFrame } from './avatar-state.js';
+import { sensesFrame, stateFrame } from './avatar-state.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -411,7 +411,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
-      // #322: a new connection has no state snapshot yet.
+      // #322: a new connection starts with the self-state sense off; say where it is.
       onConnected?.();
       // Page-open greeting (#72): once here, and the gate in main.js keeps it
       // to once per page load, so reconnects below never greet again.
@@ -635,6 +635,14 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     status.textContent = 'Bridge off (test page)';
   }
   return {
+    /** @returns {boolean} Whether the bridge socket is open. */
+    isConnected: () => socket?.readyState === WebSocket.OPEN,
+    /** Tell the bridge whether the self-state sense is on (#321 rule 4); false while not connected. */
+    sendSenses(enabled) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(sensesFrame(enabled));
+      return true;
+    },
     /** Send the avatar's state snapshot (#322); false while not connected. */
     sendState(state) {
       if (socket?.readyState !== WebSocket.OPEN) return false;

@@ -1028,8 +1028,17 @@ async def handle_connection(socket, args, catalog):
                     "greet",
                     "settings",
                     "state",
+                    "senses",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "senses":
+                    # #321 rule 4: the page's own opt-in for the self-state sense (#322).
+                    enabled = request.get("self_state")
+                    if not isinstance(enabled, bool):
+                        raise ValueError("Invalid senses")
+                    if stage is not None:
+                        router.set_sense(stage, enabled)
+                    continue
                 if request["type"] == "state":
                     # #322: the page's own state, kept for the agent's get_avatar_state.
                     if stage is not None:

@@ -63,7 +63,7 @@ import {
 import { createFrameUpdater } from "./goo-frame.js";
 import { installCollapsiblePanel } from "./collapsible-panel.js";
 import { FrameLoop, PopOut, popupWindow } from "./pop-out.js";
-import { StateReporter, avatarSnapshot } from "./avatar-state.js";
+import { SelfStateSense, StateReporter, avatarSnapshot, speechPhase } from "./avatar-state.js";
 import { IDLE_STATE_LABELS, IdleController, bindIdleSettings, idleBlocked } from "./idle-behaviour.js";
 import {
   ACTION_LABELS, ARM_CHANNELS, FACE_MORPHS, IDLE_ACTION_LABELS, IDLE_MOTION, IdleMotion, bindActionSettings, bindArmDriftSetting, manualPlayBlocked,
@@ -2372,7 +2372,7 @@ function onModelLoaded(loaded, data) {
     },
     onActivity: noteActivity,
     onAskChange: (open) => { askOpen = open; },
-    onConnected: () => { avatarState.reset(); reportAvatarState(); },
+    onConnected: () => { selfSense.connected(); reportAvatarState(); },
   });
 }
 
@@ -2913,7 +2913,7 @@ function labelPopOutButton() {
  */
 function onPopOut(view) {
   const shown = view ?? window;
-  view?.document.addEventListener("visibilitychange", reportAvatarState);
+  view?.document.addEventListener("visibilitychange", reportVisibility);
   frameLoop.use(shown);
   cameraGaze.useFrames(shown);
   renderer.setPixelRatio(Math.min(shown.devicePixelRatio, 2));
@@ -2967,22 +2967,49 @@ popOutPanelButton.addEventListener("click", () => {
 document.querySelector("#pop-out-return").addEventListener("click", () => popOut.close());
 document.querySelector("#pop-out-home").addEventListener("click", () => popOut.close());
 
-// #322: her own state for the agent's get_avatar_state, sent only on change.
-const avatarState = new StateReporter({ send: (state) => bridgeControls?.sendState(state) ?? false });
-/** Offer the current snapshot; the reporter sends it if it changed. @returns {void} */
-function reportAvatarState() {
-  avatarState.update(avatarSnapshot({
+// #322: her own state for the agent's get_avatar_state, sent only on change,
+// and only while the user has switched the self-state sense on (#321 rule 4).
+const selfSense = new SelfStateSense({
+  reporter: new StateReporter({ send: (state) => bridgeControls?.sendState(state) ?? false }),
+  sendSenses: (enabled) => bridgeControls?.sendSenses(enabled) ?? false,
+  isConnected: () => bridgeControls?.isConnected() ?? false,
+});
+const senseSwitches = { master: false, selfState: false };
+/** @param {Partial<typeof senseSwitches>} change @returns {void} */
+function setSenseSwitch(change) {
+  Object.assign(senseSwitches, change);
+  selfSense.set(senseSwitches);
+  reportAvatarState();
+}
+bindStoredToggle(document.querySelector("#senses-toggle"), "yidhari.senses", (on) => setSenseSwitch({ master: on }),
+  { defaultOn: false });
+bindStoredToggle(document.querySelector("#self-state-toggle"), "yidhari.senses.selfState",
+  (on) => setSenseSwitch({ selfState: on }), { defaultOn: false });
+/** @returns {object} The current snapshot. */
+function buildAvatarSnapshot() {
+  return avatarSnapshot({
     shown: expressions?.shownMood() ?? null,
     action: idleMotion.playing,
     tentacle: tentacleWave.playing ? `tentacle-${tentacleWave.playing}` : null,
     pose: heldPose?.playing ? heldPose.name : null,
-    speaking: !speechIdle(),
+    speech: speechPhase({
+      playing: Boolean(speech?.playing),
+      loading: speechStarting || sampleStarting || replayStarting,
+      queued: speechQueue.length,
+    }),
     host: window,
     popOut,
-  }));
+  });
 }
-// Hidden pages get no frames, so a visibility change is reported from its event.
-document.addEventListener("visibilitychange", reportAvatarState);
+/** Offer the current snapshot; it is built and sent only if the sense is on and it changed. @returns {void} */
+function reportAvatarState() {
+  selfSense.offer(buildAvatarSnapshot);
+}
+/** Hidden pages get no frames and throttled timers, so visibility goes at once. @returns {void} */
+function reportVisibility() {
+  selfSense.offer(buildAvatarSnapshot, { immediate: true });
+}
+document.addEventListener("visibilitychange", reportVisibility);
 
 const frameLoop = new FrameLoop(animate, window);
 resize();

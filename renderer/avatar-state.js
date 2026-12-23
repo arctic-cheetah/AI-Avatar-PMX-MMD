@@ -15,31 +15,64 @@ export function stateFrame(state) {
 }
 
 /**
+ * The self-state sense is on only with the master Senses switch and its own
+ * switch both on, and do-not-disturb (#70, once it lands) off (#321 rule 4).
+ * @param {{ master: boolean, selfState: boolean, dnd?: boolean }} switches
+ * @returns {boolean}
+ */
+export function sensesEnabled({ master, selfState, dnd = false }) {
+  return Boolean(master && selfState && !dnd);
+}
+
+/**
+ * The frame that tells the bridge whether the self-state sense is on.
+ * @param {boolean} enabled
+ * @returns {string}
+ */
+export function sensesFrame(enabled) {
+  return JSON.stringify({ type: "senses", self_state: Boolean(enabled) });
+}
+
+/**
+ * Where speech is: a clip playing beats one loading, which beats one queued.
+ * @param {{ playing: boolean, loading: boolean, queued: number }} parts
+ * @returns {"idle" | "queued" | "loading" | "playing"}
+ */
+export function speechPhase({ playing, loading, queued }) {
+  if (playing) return "playing";
+  if (loading) return "loading";
+  return queued > 0 ? "queued" : "idle";
+}
+
+/**
  * Build the snapshot from the page's parts. The bridge checks every field and
  * adds renderer_connected, since only it knows whether a page is connected.
  * @param {object} parts
- * @param {{ mood: string, weight: number, settled: boolean } | null} parts.shown ExpressionController.shownMood(), or null before the model loads.
+ * @param {ReturnType<import("./expression-controller.js").ExpressionController["shownMood"]> | null} parts.shown ExpressionController.shownMood(), or null before the model loads.
  * @param {string | null} parts.action The body action playing, such as "tilt-left".
  * @param {string | null} parts.tentacle The tentacle action playing, such as "tentacle-perk".
  * @param {string | null} parts.pose The held pose playing.
- * @param {boolean} parts.speaking Whether a clip is playing, loading or queued.
+ * @param {"idle" | "queued" | "loading" | "playing"} parts.speech From speechPhase().
  * @param {{ document: { visibilityState: string } }} parts.host The main page's window.
  * @param {{ kind: string, window: { document: { visibilityState: string } } | null } | null} parts.popOut The pop-out (#52), if any.
  * @returns {object}
  */
-export function avatarSnapshot({ shown, action, tentacle, pose, speaking, host, popOut }) {
+export function avatarSnapshot({ shown, action, tentacle, pose, speech, host, popOut }) {
   // Popped out, she is drawn in the floating window, so its visibility counts.
   const view = popOut?.window ?? host;
   return {
-    mood: shown?.mood ?? null,
-    weight: shown?.weight ?? null,
+    mood: shown?.target ?? null,
+    previous_mood: shown?.previous ?? null,
+    target_weight: shown?.targetWeight ?? null,
+    observed_weight: shown?.observedWeight ?? null,
     settled: shown?.settled ?? null,
+    // A body action is listed before a tentacle one playing with it.
     action: action ?? tentacle ?? null,
     pose: pose ?? null,
-    speaking: Boolean(speaking),
+    speech,
     visible: view?.document?.visibilityState === "visible",
     window: popOut?.window ? (popOut.kind === "pip" ? "pip" : "popup") : "page",
-    // Names the utterance being spoken once #57 lands.
+    // Names the utterance whose clip is playing once #340 lands.
     utterance_id: null,
   };
 }
@@ -64,52 +97,56 @@ export class StateReporter {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.interval = interval;
-    this.sentKey = null;
+    /** @type {object | null} */
+    this.sent = null;
     this.sentAt = -Infinity;
     this.pending = null;
     this.timer = null;
   }
 
   /**
-   * Offer the current snapshot; cheap enough to call every frame.
-   * @param {object} state
+   * Offer the current snapshot; cheap enough to call every frame. immediate
+   * sends a change at once, for a visibility change: a hidden page's timers
+   * are throttled to a second or more.
+   * @param {object} state A flat object of primitive values.
+   * @param {{ immediate?: boolean }} [options]
    * @returns {void}
    */
-  update(state) {
-    const key = JSON.stringify(state);
-    if (key === this.sentKey) {
+  update(state, { immediate = false } = {}) {
+    if (this.sent !== null && sameState(state, this.sent)) {
       // Unchanged, or a change undone before it went out.
       this.#cancel();
       return;
     }
     const wait = this.sentAt + this.interval - this.now();
-    if (wait <= 0) {
+    if (immediate || wait <= 0) {
       this.#cancel();
-      this.#deliver(state, key);
+      this.#deliver(state);
       return;
     }
-    this.pending = { state, key };
+    this.pending = state;
     this.timer ??= this.setTimer(() => {
       this.timer = null;
       const next = this.pending;
       this.pending = null;
-      if (next) this.#deliver(next.state, next.key);
+      if (next) this.#deliver(next);
     }, wait);
   }
 
   /**
-   * Forget what was sent, so the next update sends again (a new connection).
+   * Forget what was sent and drop a pending send, so the next update sends at
+   * once (a new connection, or the sense switched).
    * @returns {void}
    */
   reset() {
     this.#cancel();
-    this.sentKey = null;
+    this.sent = null;
     this.sentAt = -Infinity;
   }
 
-  #deliver(state, key) {
+  #deliver(state) {
     if (!this.send(state)) return;
-    this.sentKey = key;
+    this.sent = state;
     this.sentAt = this.now();
   }
 
@@ -117,5 +154,69 @@ export class StateReporter {
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
     this.pending = null;
+  }
+}
+
+/**
+ * @param {object} a @param {object} b Flat objects of primitive values.
+ * @returns {boolean} Whether both hold the same keys and values.
+ */
+function sameState(a, b) {
+  let count = 0;
+  for (const key in a) {
+    if (!Object.is(a[key], b[key])) return false;
+    count += 1;
+  }
+  for (const _ in b) count -= 1;
+  return count === 0;
+}
+
+/**
+ * The self-state sense's gate (#321 rule 4): off by default, it tells the bridge
+ * on every switch and connection, and builds or sends no snapshot while off or
+ * disconnected. Each switch and connection starts the reporter afresh, so a
+ * pending snapshot is dropped and the next one goes at once.
+ */
+export class SelfStateSense {
+  /**
+   * @param {object} options
+   * @param {StateReporter} options.reporter
+   * @param {(enabled: boolean) => boolean} options.sendSenses Sends a senses frame; false if not connected.
+   * @param {() => boolean} [options.isConnected]
+   */
+  constructor({ reporter, sendSenses, isConnected = () => true }) {
+    this.reporter = reporter;
+    this.sendSenses = sendSenses;
+    this.isConnected = isConnected;
+    this.enabled = false;
+  }
+
+  /**
+   * Apply the switches; a change tells the bridge.
+   * @param {{ master: boolean, selfState: boolean, dnd?: boolean }} switches
+   * @returns {void}
+   */
+  set(switches) {
+    const enabled = sensesEnabled(switches);
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.reporter.reset();
+    this.sendSenses(enabled);
+  }
+
+  /** A new bridge connection: it starts off, so say where the switch is. @returns {void} */
+  connected() {
+    this.reporter.reset();
+    this.sendSenses(this.enabled);
+  }
+
+  /**
+   * @param {() => object} build Builds the snapshot; not called while off or disconnected.
+   * @param {{ immediate?: boolean }} [options]
+   * @returns {void}
+   */
+  offer(build, options) {
+    if (!this.enabled || !this.isConnected()) return;
+    this.reporter.update(build(), options);
   }
 }

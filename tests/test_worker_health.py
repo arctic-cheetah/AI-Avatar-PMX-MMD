@@ -449,3 +449,184 @@ class ReviewMcpDisclosureTests(DiagnosticsTests):
         raw = await self.router.handle({"tool": "get_utterance_status", "session": SESSION})
         for leak in LEAKS:
             self.assertNotIn(leak, raw)
+
+
+# Round 2 of the #350 review: a live worker that never answers a request.
+REPLYING = (
+    "import json,sys,time\n"
+    "delay = float(sys.argv[1]) if len(sys.argv) > 1 else 0\n"
+    'print(json.dumps({"ready": True}), flush=True)\n'
+    "for line in sys.stdin:\n"
+    "    request = json.loads(line)\n"
+    '    if "id" not in request: continue\n'
+    '    if request["text"] == "garble":\n'
+    '        print(json.dumps({"id": []}), flush=True); continue\n'
+    '    if request["text"] == "silent": continue\n'
+    "    time.sleep(delay)\n"
+    '    print(json.dumps({"id": request["id"], "ok": True, "said": request["text"]}), flush=True)\n'
+)
+
+
+class ReviewReplyDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    def worker(self, tmp, delay=0, timeout=0.3, clock=None):
+        return ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                            command=[sys.executable, "-c", REPLYING, str(delay)],
+                            log_path=Path(tmp) / "worker.log", reply_timeout=timeout,
+                            health=WorkerHealth(clock or Clock()))
+
+    async def ask(self, worker, tmp, text):
+        return await asyncio.wait_for(
+            worker.request(text, Path(tmp) / "in.wav", Path(tmp) / "out.wav"), 5)
+
+    async def assert_gives_up(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "did not reply"):
+                    await self.ask(worker, tmp, text)
+                self.assertEqual(worker.pending, {})
+                self.assertEqual([e["event"] for e in worker.health.recent()], ["unresponsive"],
+                                 "counted once, not also as a crash")
+                self.assertFalse(worker.alive(), "the stuck worker is stopped")
+                message = await self.ask(worker, tmp, "hello")
+                self.assertEqual(message["said"], "hello", "the next request restarts it")
+            finally:
+                await worker.close()
+
+    async def test_a_malformed_reply_from_a_live_worker_times_out(self):
+        await self.assert_gives_up("garble")
+
+    async def test_no_reply_from_a_live_worker_times_out(self):
+        await self.assert_gives_up("silent")
+
+    async def test_repeated_timeouts_trip_the_backoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            try:
+                for _ in range(MAX_CRASHES - 1):
+                    with self.assertRaisesRegex(RuntimeError, "did not reply"):
+                        await self.ask(worker, tmp, "silent")
+                with self.assertRaises(WorkerUnavailable):
+                    await self.ask(worker, tmp, "silent")
+            finally:
+                await worker.close()
+
+    async def test_queued_requests_get_the_deadline_from_the_last_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp, delay=0.2, timeout=0.35)
+            try:
+                replies = await asyncio.gather(*(self.ask(worker, tmp, t) for t in ("a", "b", "c")))
+                self.assertEqual([r["said"] for r in replies], ["a", "b", "c"])
+                self.assertEqual(worker.health.recent(), [])
+            finally:
+                await worker.close()
+
+    async def test_a_cancelled_request_is_cleaned_up_and_its_late_reply_is_not_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp, delay=0.2, timeout=2)
+            try:
+                await worker.start()
+                first = asyncio.create_task(self.ask(worker, tmp, "first"))
+                await asyncio.sleep(0.05)
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+                self.assertEqual(worker.pending, {}, "the cancelled entry is removed")
+                second = await self.ask(worker, tmp, "second")
+                self.assertEqual(second["said"], "second")
+                self.assertEqual(worker.health.recent(), [], "a caller cancel is not a crash")
+                self.assertTrue(worker.alive())
+            finally:
+                await worker.close()
+
+    def test_the_default_reply_deadline_allows_slow_sentences(self):
+        from controller.speech import REPLY_TIMEOUT
+        self.assertGreaterEqual(REPLY_TIMEOUT, 60)
+
+
+class ReviewThreadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_an_applio_restart_keeps_a_healthy_kokoro_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            health = WorkerHealth(Clock())
+            worker = ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                                  command=[sys.executable, "-c", REPLYING],
+                                  log_path=Path(tmp) / "applio.log", health=health)
+            worker.kokoro = ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Kokoro",
+                                         command=[sys.executable, "-c", REPLYING],
+                                         log_path=Path(tmp) / "kokoro.log", health=health)
+            try:
+                await worker.start()
+                kokoro = worker.kokoro.process
+                worker.process.kill()
+                await asyncio.wait_for(worker.reader, 5)
+                await worker.start()
+                self.assertIs(worker.kokoro.process, kokoro, "Kokoro was not restarted")
+                self.assertEqual([(e["worker"], e["event"]) for e in health.recent()],
+                                 [("Applio", "crashed"), ("Applio", "restarted")])
+            finally:
+                await worker.close()
+
+    async def test_a_failed_start_keeps_the_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                                  command=[sys.executable, "-c", "import sys; sys.exit(4)"],
+                                  log_path=Path(tmp) / "worker.log", health=WorkerHealth(Clock()))
+            with self.assertRaises(RuntimeError):
+                await worker.start()
+            self.assertEqual(worker.health.recent()[0]["code"], 4)
+
+    async def test_a_close_after_the_worker_closed_its_output_is_a_crash(self):
+        async def eof():
+            return b""
+
+        async def exited():
+            return 6
+
+        class Stdin:
+            def close(self):
+                pass
+
+        class Process:
+            returncode = None  # not reaped yet, but its output has already ended
+            stdin = Stdin()
+            stdout = type("Stdout", (), {"readline": staticmethod(eof),
+                                         "at_eof": staticmethod(lambda: True)})()
+            wait = staticmethod(exited)
+
+            def kill(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                                  command=[sys.executable, "-c", REPLYING],
+                                  log_path=Path(tmp) / "worker.log", health=WorkerHealth(Clock()))
+            process = Process()
+            worker.process = process
+            worker.reader = asyncio.create_task(worker._read(process, {}))
+            await worker.close()
+        self.assertEqual([e["event"] for e in worker.health.recent()], ["crashed"])
+
+    async def test_sentences_skip_synthesis_while_backing_off(self):
+        health = WorkerHealth(Clock())
+        for _ in range(MAX_CRASHES):
+            health.record("Kokoro", "crashed")
+        worker = type("Worker", (), {"health": health})()
+        calls, sent = [], []
+
+        async def send(event):
+            sent.append(event)
+
+        async def synthesise(segment, worker, run=None):
+            calls.append(segment.text)
+            raise WorkerUnavailable(health.message())
+
+        queue = asyncio.Queue()
+        for text in ("One.", "Two.", "Three."):
+            queue.put_nowait(Segment(text))
+        queue.put_nowait(None)
+        with patch("controller.speech.synthesise", synthesise), \
+             self.assertLogs("controller.bridge", "WARNING") as logs:
+            await speak_segments(queue, send, worker, "run-1")
+        self.assertEqual(calls, [], "no synthesis is attempted while backing off")
+        self.assertEqual(len([e for e in sent if e["type"] == "notice"]), 1)
+        self.assertEqual(len(logs.records), 1, "one warning per reply, not one per sentence")

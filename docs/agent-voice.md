@@ -523,7 +523,7 @@ dies (#349). Each crash, failed start and restart is recorded, in memory only:
 | Field      | Meaning |
 | ---------- | ------- |
 | `worker`   | `Kokoro` or `Applio` |
-| `event`    | `crashed` (it exited by itself, or sent a reply the bridge could not read), `start-failed` (it could not be launched, or did not say it was ready in time), `restarted` (it is running again), or `backing-off` (see below) |
+| `event`    | `crashed` (it exited by itself, or sent a reply the bridge could not read), `start-failed` (it could not be launched, or did not say it was ready in time), `unresponsive` (it stayed running but did not answer a request in time), `restarted` (it is running again), or `backing-off` (see below) |
 | `code`     | The exit code, when there is one |
 | `error`    | The Python exception type named on the last complete line of that worker's log, such as `FileNotFoundError`, or of the launch error. It is left out when there is none. |
 
@@ -534,15 +534,26 @@ A worker that does not say it is ready within 300 seconds (enough for a cold
 model load) counts as a failed start. A failed or cancelled start always stops
 the half-started process. Cancelling a start is not counted as a failure.
 
-After 3 crashes or failed starts within 60 seconds, the bridge stops
+Once running, a worker must answer each request within 120 seconds of the
+request being sent or of its last reply, whichever is later, so sentences
+queued behind slow ones are not cut short. A worker that stays running but
+sends nothing usable, such as a reply without a valid ID, is recorded as
+`unresponsive` and stopped; the request fails, and the next one starts it
+again. A request whose caller cancels it is removed and is not counted, and
+its late reply is dropped because each request has its own random ID. When
+only Applio fails, a healthy Kokoro worker keeps running and is not restarted.
+
+After 3 crashes, failed starts or unresponsive replies within 60 seconds, the bridge stops
 restarting for 60 seconds instead of restart-looping on every sentence. The
 request whose failure starts the backoff already reports speech as unavailable.
 A failure of the nested Kokoro worker is counted once, under Kokoro. During
 that time speech fails fast, diagnostics report `speech: unavailable`, and each
 reply posts one chat notice saying that speech is unavailable, so the text
 carries on and she never goes quiet without a word. An utterance lost to the
-backoff fails with stage `synthesis` and a message naming the worker. The first
-sentence after the backoff tries to start the worker again.
+backoff fails with stage `synthesis` and a fixed message; the chat notice names
+the worker. While backing off, sentences are not sent for synthesis at all, and
+the bridge logs one warning per reply. The first sentence after the backoff
+tries to start the worker again.
 
 ### Sessions and retention
 

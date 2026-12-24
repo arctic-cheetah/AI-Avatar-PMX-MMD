@@ -535,8 +535,12 @@ model load) counts as a failed start. A failed or cancelled start always stops
 the half-started process. Cancelling a start is not counted as a failure.
 
 Once running, a worker must answer each request within 120 seconds of the
-request being sent or of its last reply, whichever is later, so sentences
-queued behind slow ones are not cut short. A worker that stays running but
+request being sent or of its last answer to another waiting request, whichever
+is later, so sentences queued behind slow ones are not cut short. That grace
+is finite: a request waits at most 120 seconds for itself plus 120 seconds for
+each request that was already waiting when it was sent, and replies with IDs
+the bridge is not waiting for never extend it. A stopped worker's output is
+drained while it is reaped, so a full output pipe cannot keep it unreaped. A worker that stays running but
 sends nothing usable, such as a reply without a valid ID, is recorded as
 `unresponsive` and stopped; the request fails, and the next one starts it
 again. A request whose caller cancels it is removed and is not counted, and

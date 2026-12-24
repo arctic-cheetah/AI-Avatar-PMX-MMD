@@ -20,7 +20,7 @@ CRASH_WINDOW = 60.0  # seconds
 BACKOFF = 60.0  # seconds without restarts
 MAX_LOG_LINE = 80  # characters of an exception type name
 LOG_TAIL = 4096  # bytes read from the end of the log
-FAILURES = ("crashed", "start-failed")
+FAILURES = ("crashed", "start-failed", "unresponsive")
 
 
 class WorkerUnavailable(RuntimeError):

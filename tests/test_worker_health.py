@@ -630,3 +630,77 @@ class ReviewThreadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [], "no synthesis is attempted while backing off")
         self.assertEqual(len([e for e in sent if e["type"] == "notice"]), 1)
         self.assertEqual(len(logs.records), 1, "one warning per reply, not one per sentence")
+
+
+# Round 3 of the #350 review: every request has a finite bound, whatever else the worker sends.
+CHATTY = (
+    "import json,sys,threading,time\n"
+    'print(json.dumps({"ready": True}), flush=True)\n'
+    "lock = threading.Lock()\n"
+    "def chatter():\n"
+    "    while True:\n"
+    "        with lock: print(json.dumps({'id': 'unrelated', 'ok': True}), flush=True)\n"
+    "        time.sleep(0.04)\n"
+    "threading.Thread(target=chatter, daemon=True).start()\n"
+    "for line in sys.stdin:\n"
+    "    request = json.loads(line)\n"
+    '    if request.get("text") == "silent": continue\n'
+    "    with lock: print(json.dumps({'id': request['id'], 'ok': True}), flush=True)\n"
+)
+
+
+class ReviewFiniteBoundTests(unittest.IsolatedAsyncioTestCase):
+    def worker(self, tmp, script):
+        return ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                            command=[sys.executable, "-c", script],
+                            log_path=Path(tmp) / "worker.log", reply_timeout=0.2,
+                            health=WorkerHealth(Clock()))
+
+    async def test_unrelated_replies_do_not_extend_the_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp, CHATTY)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "did not reply"):
+                    await asyncio.wait_for(
+                        worker.request("silent", Path(tmp) / "in.wav", Path(tmp) / "out.wav"), 3)
+            finally:
+                await worker.close()
+
+    async def test_sibling_replies_do_not_keep_a_silent_request_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp, CHATTY)
+            await worker.start()
+            stop = asyncio.Event()
+
+            async def siblings():
+                while not stop.is_set():
+                    try:
+                        await worker.request("hello", Path(tmp) / "in.wav", Path(tmp) / "out.wav")
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.05)
+
+            chatter = asyncio.create_task(siblings())
+            try:
+                with self.assertRaisesRegex(RuntimeError, "did not reply"):
+                    await asyncio.wait_for(
+                        worker.request("silent", Path(tmp) / "in.wav", Path(tmp) / "out.wav"), 3)
+            finally:
+                stop.set()
+                await chatter
+                await worker.close()
+
+
+class ReviewReapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_killed_worker_with_a_full_output_pipe_is_reaped(self):
+        # The worker floods its output without a newline, so the pipe stays paused.
+        script = ("import sys\n"
+                  "sys.stdout.write('{\"ready\": true}' + ' ' * 400000); sys.stdout.flush()\n"
+                  "import time; time.sleep(30)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = ApplioWorker(ApplioSettings(applio_dir=Path(tmp)), name="Applio",
+                                  command=[sys.executable, "-c", script],
+                                  log_path=Path(tmp) / "worker.log", health=WorkerHealth(Clock()))
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(worker.start(), 10)
+            self.assertIsNone(worker.process)

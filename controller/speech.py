@@ -634,6 +634,34 @@ START_TIMEOUT = 300.0  # seconds for a worker to say it is ready; cold model loa
 # Seconds a running worker may go without answering (#350 review), counted from a request
 # being sent or the worker's last reply, so sentences queued behind slow ones are not cut short.
 REPLY_TIMEOUT = 120.0
+REAP_TIMEOUT = 5.0  # seconds to wait for a stopped worker to be reaped
+
+
+async def reap(process, timeout: float = REAP_TIMEOUT, drain: bool = True) -> int | None:
+    """Wait, bounded, for an exiting process and return its exit code (None if it hangs).
+
+    With drain, its output is read and discarded meanwhile: a paused, full stdout pipe
+    can otherwise keep wait() from returning (Python 3.11 waits for the pipes to close).
+    Drain only when no reader task is reading the same stream.
+    """
+    drainer = None
+    if drain and getattr(process, "stdout", None) is not None:
+        async def discard():
+            try:
+                while await process.stdout.read(65536):
+                    pass
+            except Exception:  # a broken or fake stream: nothing left to drain
+                pass
+        drainer = asyncio.create_task(discard())
+    try:
+        return await asyncio.wait_for(process.wait(), timeout)
+    except TimeoutError:
+        LOG.warning("A stopped speech worker was not reaped within %g s", timeout)
+        return process.returncode
+    finally:
+        if drainer is not None:
+            drainer.cancel()
+            await asyncio.gather(drainer, return_exceptions=True)
 
 
 class ApplioWorker:
@@ -803,7 +831,7 @@ class ApplioWorker:
         process, self.process = self.process, None
         if process is not None and process.returncode is None:
             process.kill()
-            await process.wait()
+            await reap(process)
 
     async def _read(self, process: asyncio.subprocess.Process, pending: dict) -> None:
         """Match replies to requests. However the loop ends, every pending request is
@@ -828,17 +856,15 @@ class ApplioWorker:
                 if not isinstance(request_id, str):
                     LOG.warning("Dropped %s worker reply without a valid id", self.name)
                     continue
-                self.last_reply = time.monotonic()  # any answer is progress, even a late one
                 future = pending.pop(request_id, None)
                 if future is not None and not future.done():
+                    # Only an answer to a waiting request is progress; unknown IDs are not.
+                    self.last_reply = time.monotonic()
                     future.set_result(message)
         finally:
             if not self.closing:
                 # It exited by itself (#349): record the crash with its exit code.
-                try:
-                    code = await asyncio.wait_for(process.wait(), 2)
-                except TimeoutError:
-                    code = process.returncode
+                code = await reap(process, 2)  # the loop has ended, so draining is safe
                 self.health.record(self.name, "crashed", code=code, log_path=self.log_path)
             for future in pending.values():
                 if not future.done():
@@ -964,6 +990,7 @@ class ApplioWorker:
         request_id = secrets.token_hex(8)
         future = asyncio.get_running_loop().create_future()
         pending, process = self.pending, self.process
+        ahead = sum(not waiting.done() for waiting in pending.values())
         pending[request_id] = future
         own = dict(fields or {})
         if prosody is not None:
@@ -1025,7 +1052,7 @@ class ApplioWorker:
         try:
             process.stdin.write(line.encode() + b"\n")
             await process.stdin.drain()
-            message = await self._reply(future, process)
+            message = await self._reply(future, process, ahead)
         finally:
             # A timed-out or cancelled request leaves nothing behind; a late reply is dropped.
             pending.pop(request_id, None)
@@ -1072,16 +1099,22 @@ class ApplioWorker:
             )
         return message
 
-    async def _reply(self, future: asyncio.Future, process) -> dict:
+    async def _reply(self, future: asyncio.Future, process, ahead: int = 0) -> dict:
         """Wait for a reply while the worker keeps answering within the reply deadline.
+
+        Answers to other waiting requests move the deadline, but only up to a
+        finite cap: one reply timeout for this request and one for each of the
+        ``ahead`` requests that were already waiting when it was sent.
 
         A worker that stays running but answers nothing usable in time is recorded
         as unresponsive and stopped, so the request fails instead of waiting forever.
         A caller's cancellation is passed through and not counted.
         """
         sent = time.monotonic()
+        cap = sent + self.reply_timeout * (ahead + 1)
         while True:
-            remaining = max(sent, self.last_reply) + self.reply_timeout - time.monotonic()
+            deadline = min(max(sent, self.last_reply) + self.reply_timeout, cap)
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             try:
@@ -1122,16 +1155,16 @@ class ApplioWorker:
         self.closing = (process is not None and process.returncode is None
                         and not process.stdout.at_eof())
         try:
+            # A running reader drains the output itself; otherwise reap() drains it.
+            drain = self.reader is None or self.reader.done()
             if process is not None and process.returncode is None:
                 if kill:
                     process.kill()
                 else:
                     process.stdin.close()
-                try:
-                    await asyncio.wait_for(process.wait(), 5)
-                except TimeoutError:
+                if await reap(process, drain=drain) is None:
                     process.kill()
-                    await process.wait()
+                    await reap(process, drain=drain)
             if self.reader is not None:
                 await asyncio.gather(self.reader, return_exceptions=True)
                 self.reader = None

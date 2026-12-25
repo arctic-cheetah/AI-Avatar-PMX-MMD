@@ -1,5 +1,5 @@
 /**
- * Wake phrase (#352): does a transcript start with "Hi Yidhari"?
+ * Wake phrase (#352): does a transcript start with "Hi Yidhari" or call "Yidhari!"?
  *
  * The transcript has already passed the STT worker's name-spelling fix, so
  * near-misses such as "Yidari" arrive as "Yidhari" and real words such as
@@ -13,7 +13,12 @@
 
 /** Greeting words that may start a wake phrase. */
 const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohay(?:ou|o|ō)(?:\s+gozaimasu)?)`;
-const WAKE = new RegExp(String.raw`^${GREETING}[\s,.!]+yidhari(?![\p{L}\p{N}])`, 'iu');
+/** Her whole name, with an optional honorific; a possessive ("Yidhari's") is not a call. */
+const NAME = String.raw`yidhari(?:[\s-]?(?:chan|san|sama|senpai))?(?![\p{L}\p{N}'’])`;
+const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}`, 'iu');
+const BARE = new RegExp(String.raw`^${NAME}`, 'iu');
+/** After her name alone, a call ends or carries on after punctuation: "Yidhari!", "Yidhari, run the tests". */
+const CALL_END = /^(?:$|[,.!?…:;])/u;
 const DIGIT_ADDRESS = /^(?:\s*#\s*|[\s-]+)(\d{1,6})(?![\p{L}\p{N}]|[.,]\d)/u;
 const WORD = /[\s-]+([a-z]+)/iy;
 const REQUEST_START = /^[\s,.!?:;…—–-]+/u;
@@ -81,15 +86,20 @@ function readAddress(rest) {
 }
 
 /**
- * Match a wake phrase at the start of a transcript.
+ * Match a wake phrase at the start of a transcript. Either a greeting comes
+ * first ("Hi Yidhari ..."), or the transcript starts by calling her name on its
+ * own: "Yidhari!", "Yidhari, run the tests", "Yidhari-57".
  * @param {unknown} transcript
  * @returns {{ address: string | null, request: string } | null} null when it is not a wake phrase.
  */
 export function matchWake(transcript) {
   if (typeof transcript !== 'string') return null;
   const text = transcript.replace(/\s+/g, ' ').trim();
-  const wake = WAKE.exec(text);
+  const greeted = GREETED.exec(text);
+  const wake = greeted ?? BARE.exec(text);
   if (!wake) return null;
   const { address, rest } = readAddress(text.slice(wake[0].length));
+  // Without a greeting, "Yidhari is sleeping" mentions her; only a call wakes her.
+  if (!greeted && !address && !CALL_END.test(rest)) return null;
   return { address, request: rest.replace(REQUEST_START, '').trim() };
 }

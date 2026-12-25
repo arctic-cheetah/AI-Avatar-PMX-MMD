@@ -71,15 +71,42 @@ off ──button on──► waiting for wake ──"Hi Yidhari"──► greeti
   page-open greeting.
 - The push-to-talk hotkey stays in #69. #352 delivers the hands-free half of #69.
 
-### Wake matcher
+### Wake matcher (F1, built)
 
-- A greeting word (`hi`, `hey`, `hello`, `ohayou`), then `Yidhari`. The match
-  runs after the existing name-spelling fix, so `Yidari` and `Yiddhari` count,
-  while real words such as "yet, hurry" and "Yiddish" never do.
-- An optional **address** after the name, such as `Yidhari-57` or
-  `Yidhari fifty-seven`. It is used by the router in step 3.
-- Measure false wakes on control clips and a few minutes of ordinary speech,
-  and wake hits on Kokoro clips and the user's own voice. Record the numbers here.
+`matchWake(transcript)` in [wake-phrase.js](../renderer/wake-phrase.js) returns
+`null`, or `{ address, request }`.
+
+- **Greeting first.** The transcript must start with `hi`, `hiya`, `hey`,
+  `hello`, `konnichiwa`, or `ohayou` / `ohayo` / `ohayō` (optionally followed by
+  `gozaimasu`), then `Yidhari`. Her name alone, or later in a sentence
+  ("Say hi to Yidhari"), never wakes her.
+- **Whole name only.** The match runs after the STT worker's name-spelling fix,
+  so `Yidari` and `Yiddhari` arrive as "Yidhari". Real words such as
+  "yet, hurry", "Yiddish" and "Yidharis" never match.
+- **Address.** A ticket number joined to her name by a space, a hyphen or `#`:
+  `Yidhari-57`, `Yidhari 57`, `Yidhari #352`, `Yidhari fifty-seven`,
+  `Yidhari three hundred and fifty two`. Spoken numbers from 10 to 999 count.
+  The router in step 3 uses the address.
+- **Request.** The words after the name (and address), without the joining
+  punctuation: "Hi Yidhari, what's the time?" → `what's the time?`.
+
+| You say | address | request |
+| --- | --- | --- |
+| "Hi Yidhari!" | none | empty |
+| "Hi Yidhari-57, how is it going?" | `57` | `how is it going?` |
+| "Hi Yidhari, 57 tests failed." | none | `57 tests failed.` |
+| "Hi Yidhari one more thing" | none | `one more thing` |
+
+Known limits:
+
+- A comma or full stop ends the name. Without one, a number straight after her
+  name is read as an address: "Hi Yidhari 57 tests failed" → address `57`.
+  A pause after her name may make Whisper write a comma; F5 will check this.
+- A lone "one" to "nine" is never an address, since it more often starts a
+  request. Digits still work: "Hi Yidhari-5" addresses ticket 5.
+
+Still to measure (F5): false wakes on control clips and a few minutes of
+ordinary speech, and wake hits on Kokoro clips and the user's own voice.
 
 ## 2️⃣ Many sisters, one face (#353)
 

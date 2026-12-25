@@ -4,6 +4,8 @@ Talk to Yidhari instead of typing. Click **🎤 Talk** on the chat bar, speak, a
 click **■ Stop**. Your words are transcribed **on this machine** and sent down
 the same path as typed chat. Tracked in
 [#25](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/25).
+Hands-free talking with a "Hi Yidhari!" wake phrase is planned in
+[talk-with-yidhari.md](talk-with-yidhari.md).
 
 ```text
 🎤 Talk  →  browser MediaRecorder (webm/opus, echo cancellation on)

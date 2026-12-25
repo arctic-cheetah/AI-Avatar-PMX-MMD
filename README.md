@@ -441,6 +441,7 @@ avatar-yidhari/
 | [running-the-bridge.md](docs/running-the-bridge.md)               | Full bridge guide and troubleshooting                   |
 | [testing-kokoro.md](docs/testing-kokoro.md)                       | Kokoro setup, audition commands and measurements        |
 | [voice-input.md](docs/voice-input.md)                             | Mic → local Whisper STT: setup, measurements, security |
+| [talk-with-yidhari.md](docs/talk-with-yidhari.md)                 | Design: live mic, "Hi Yidhari!" wake, sister routing (#352, #353) |
 | [conversation-history.md](docs/conversation-history.md)           | Chat memory, context budget, New chat and reconnects   |
 | [external-llm.md](docs/external-llm.md)                           | Cloud / proxy OpenAI-compatible LLMs, API keys, headers |
 | [agent-voice.md](docs/agent-voice.md)                             | Coding agent → MCP → Yidhari speech (issue #27)         |

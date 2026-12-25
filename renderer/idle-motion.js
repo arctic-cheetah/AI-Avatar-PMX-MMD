@@ -306,8 +306,11 @@ export function tongueWeights(reach, tease) {
     tongueMouth: clamp(Math.max(mouth(reach), mouth(tease))),
   };
 }
+/** The widest tilt any caller may ask play() for: the certainty tell's 10° (#327). Idle tilts stay at IDLE_MOTION.tilt.angle. */
+export const MAX_TILT = 10 * DEG;
+
 const LIMITS = Object.freeze({
-  tilt: [-IDLE_MOTION.tilt.angle, IDLE_MOTION.tilt.angle],
+  tilt: [-MAX_TILT, MAX_TILT],
   chest: [0, IDLE_MOTION.sigh.chest],
   shoulders: [0, Math.max(IDLE_MOTION.sigh.shoulders, IDLE_MOTION.stretch.shoulders)],
   shoulderLeft: [0, IDLE_MOTION.shrug.angle],
@@ -450,7 +453,8 @@ function stretchYawn(t, target) {
 const tilt = (sign) => ({
   create: (random) => ({ duration: within(IDLE_MOTION.tilt.duration, random()) }),
   apply: (motion, target) => {
-    target.tilt = sign * IDLE_MOTION.tilt.angle * bump(motion.t, motion.duration, IDLE_MOTION.tilt.rise);
+    // play() may give its own angle (#327); idle tilts use the default.
+    target.tilt = sign * (motion.angle ?? IDLE_MOTION.tilt.angle) * bump(motion.t, motion.duration, IDLE_MOTION.tilt.rise);
     return null;
   },
 });
@@ -921,11 +925,13 @@ export class IdleMotion {
    * Play one action now, once, whatever is ticked (#164). It does not wake her.
    * @param {string} name An ACTIONS key; anything else is ignored.
    * @param {"user" | "speech" | "agent"} [source] Who started it (#269).
+   * @param {{ angle?: number }} [options] angle (radians, up to MAX_TILT) for a tilt, as the certainty tell asks (#327).
    * @returns {boolean} Whether it started.
    */
-  play(name, source = "user") {
+  play(name, source = "user", { angle } = {}) {
     if (typeof name !== "string" || !Object.hasOwn(ACTIONS, name)) return false;
-    this.manual = { kind: name, t: 0, source, ...ACTIONS[name].create(this.random) };
+    const custom = Number.isFinite(angle) ? { angle: Math.min(MAX_TILT, Math.max(0, angle)) } : {};
+    this.manual = { kind: name, t: 0, source, ...ACTIONS[name].create(this.random), ...custom };
     this.current = null;
     return true;
   }

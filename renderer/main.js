@@ -78,7 +78,7 @@ import { addMorphTargets, modelFingerprint, validateMorphFile } from "./extra-mo
 import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose, stopsWhileSpeaking } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
-import { CertaintyTell, UNSURE_TELL, confidenceOf } from "./certainty-tell.js";
+import { CertaintyTell, confidenceOf, unsureTilt } from "./certainty-tell.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
 import {
   HAIR_FOLLOW, RIGID_STRANDS, blendWeights, pinTargets, pinnedBones, sameMotionAs, stiffStrands,
@@ -442,20 +442,25 @@ function bridgeTurn({ confidence = null } = {}) {
 }
 
 /**
- * The certainty tell (#327): one small head tilt while a low-confidence line
- * is spoken. It goes through the speech-action gate, never replaces a gesture
- * already playing, and is stopped only if it is still the one playing.
+ * The certainty tell (#327): one head tilt of a random side and angle (6° to
+ * 10° right, 6° to 8° left) while a low-confidence line is spoken. It goes
+ * through the speech-action gate, never replaces a gesture already playing,
+ * and is stopped only if it is still the one playing.
  */
+let tellMotion = null; // the IdleMotion entry the tell started, to know it is still the one playing
 const certaintyTell = new CertaintyTell({
   play: () => {
     if (speechActionReason()) return false;
     // Only an earlier tell may be restarted, never a button's or a tag's gesture (#338 review).
-    const earlierTell = idleMotion.playing === UNSURE_TELL && idleMotion.playingSource === "speech" && certaintyTell.active;
-    if (idleMotion.playing && !earlierTell) return false;
-    return idleMotion.play(UNSURE_TELL, "speech");
+    if (idleMotion.playing && !(tellMotion && idleMotion.manual === tellMotion)) return false;
+    const { action, angle } = unsureTilt();
+    if (!idleMotion.play(action, "speech", { angle })) return false;
+    tellMotion = idleMotion.manual;
+    return true;
   },
   stop: () => {
-    if (idleMotion.playing === UNSURE_TELL && idleMotion.playingSource === "speech") idleMotion.stop();
+    if (tellMotion && idleMotion.manual === tellMotion) idleMotion.stop();
+    tellMotion = null;
   },
 });
 

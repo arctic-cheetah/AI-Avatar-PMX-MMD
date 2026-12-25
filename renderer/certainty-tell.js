@@ -6,8 +6,17 @@
 /** The levels an agent may send; anything else counts as unset. */
 export const CONFIDENCE_LEVELS = Object.freeze(["low", "medium", "high"]);
 
-/** The speech-safe catalog action played as the tell. */
-export const UNSURE_TELL = "tilt-right";
+/** The speech-safe catalog actions the tell plays, one per side. */
+export const UNSURE_TELLS = Object.freeze(["tilt-left", "tilt-right"]);
+
+/**
+ * The tell's head tilt in degrees, by screen side: −10° to −6° of head roll
+ * to the right, 6° to 8° to the left. Never under 6°, so it is always
+ * visible (the user chose this range on 25 Dec 2026).
+ */
+export const UNSURE_TILT = Object.freeze({ right: Object.freeze([6, 10]), left: Object.freeze([6, 8]) });
+
+const DEG = Math.PI / 180;
 
 /** The chat log mark for a low-confidence line. */
 export const UNSURE_MARK = "🧭";
@@ -21,6 +30,18 @@ const NO_TURN = Symbol("no turn");
  */
 export function confidenceOf(value) {
   return typeof value === "string" && CONFIDENCE_LEVELS.includes(value) ? value : null;
+}
+
+/**
+ * Pick the side and angle of one tell: the side first, then an angle across
+ * that side's range.
+ * @param {() => number} [random] Uniform in [0, 1).
+ * @returns {{ action: "tilt-left" | "tilt-right", angle: number }} angle in radians.
+ */
+export function unsureTilt(random = Math.random) {
+  const left = random() < 0.5;
+  const [low, high] = left ? UNSURE_TILT.left : UNSURE_TILT.right;
+  return { action: left ? "tilt-left" : "tilt-right", angle: (low + (high - low) * random()) * DEG };
 }
 
 /** The suffix for a bubble's label: " · 🧭 unsure" for low, else nothing. */

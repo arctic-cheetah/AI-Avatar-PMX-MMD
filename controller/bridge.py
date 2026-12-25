@@ -41,6 +41,8 @@ from controller.replay_store import (  # noqa: E402
     prune_turns,
     record_clip,
 )
+from controller.utterances import PLAYBACK_STATES  # noqa: E402
+from controller.worker_health import WorkerUnavailable  # noqa: E402
 
 CATALOG = Path(__file__).resolve().parents[1] / "renderer" / "expressions.json"
 ORIGIN = "http://127.0.0.1:8770"
@@ -640,7 +642,14 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
         rate=rate,
     )
 
+    health = getattr(worker, "health", None)
+
+    async def unavailable():
+        raise WorkerUnavailable(health.message())
+
     def synthesise(segment):
+        if health is not None and health.unavailable:
+            return unavailable()  # #350 review: no synthesis attempts while backing off
         if directory is None:
             return speech.synthesise(segment, worker, run)
         return speech.synthesise(segment, worker, run, directory=directory)
@@ -678,6 +687,7 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
             ordered.put_nowait(None)
 
     spoken = 0
+    unavailable_noticed = False  # #349: one "speech unavailable" notice per reply
 
     async def announce(event):
         nonlocal spoken
@@ -717,6 +727,15 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
                     await release()
             try:
                 clip_id, timings = await task
+            except WorkerUnavailable as error:
+                # The worker is backing off after repeated crashes: say so once, not per sentence.
+                hold.skip(len(segment.text))
+                previous = None
+                if not unavailable_noticed:
+                    LOG.warning("Speech unavailable for this reply: %s", error)
+                    unavailable_noticed = True
+                    await send({"type": "notice", "text": str(error)})
+                continue
             except Exception:
                 LOG.exception("Speech failed for: %s", segment.text)
                 hold.skip(len(segment.text))
@@ -1027,8 +1046,37 @@ async def handle_connection(socket, args, catalog):
                     "answer",
                     "greet",
                     "settings",
+                    "playback",
+                    "state",
+                    "senses",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "playback":
+                    # #57: the page confirms what it played. The stage accepts only IDs it
+                    # gave this page, and only as a forward step.
+                    if (
+                        stage is None
+                        or not isinstance(request.get("id"), str)
+                        or request.get("state") not in PLAYBACK_STATES
+                    ):
+                        raise ValueError("Invalid playback")
+                    stage.playback(request["id"], request["state"],
+                                   {"played": request.get("played"), "skipped": request.get("skipped")}
+                                   if "played" in request or "skipped" in request else None)
+                    continue
+                if request["type"] == "senses":
+                    # #321 rule 4: the page's own opt-in for the self-state sense (#322).
+                    enabled = request.get("self_state")
+                    if not isinstance(enabled, bool):
+                        raise ValueError("Invalid senses")
+                    if stage is not None:
+                        router.set_sense(stage, enabled)
+                    continue
+                if request["type"] == "state":
+                    # #322: the page's own state, kept for the agent's get_avatar_state.
+                    if stage is not None:
+                        router.set_state(stage, request.get("state"))
+                    continue
                 if request["type"] == "settings":
                     # Speech buffering (#278): a mode, null for the launch flag's mode,
                     # or no key to ask which mode is in use.

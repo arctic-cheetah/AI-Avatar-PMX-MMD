@@ -23,9 +23,17 @@ import time
 import unicodedata
 from pathlib import Path
 
-from controller.actions import resolve_action
+from controller.actions import POSE_PREFIX, pose_name, resolve_action
 from controller.bridge import THINKING, THINKING_WEIGHT, TagParser, resolve_mood, speak_segments
 from controller.replay_store import new_turn_id
+from controller.utterances import (
+    CANCELLED,
+    DEFAULT_SESSION,
+    MAX_STATUS_WAIT,
+    UTTERANCE_ID,
+    UtteranceRegistry,
+    session_of,
+)
 
 MAX_SAY = 500  # characters of spoken agent text
 MAX_REPORT = 16384  # characters of report text
@@ -63,6 +71,13 @@ MIN_INTERVAL = {
     "play_action": 0.5,
 }  # seconds between calls of one tool
 DEFAULT_SOURCE = "Agent"
+UNKNOWN = "unknown"  # a state field the bridge cannot vouch for (#322, #321 rule 5)
+STATE_FIELDS = (
+    "mood", "previous_mood", "target_weight", "observed_weight", "settled",
+    "action", "pose", "speech", "speaking", "visible", "window",
+)
+STATE_WINDOWS = ("page", "pip", "popup")
+STATE_SPEECH = ("idle", "queued", "loading", "playing")  # only playing is audible
 LOG = logging.getLogger(__name__)
 
 
@@ -209,6 +224,70 @@ def _mood(name, catalog):
     return canonical
 
 
+def _state_weight(value):
+    """A finite weight clamped to 0-1, or unknown. A huge JSON integer is unknown, not an error."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return UNKNOWN
+    try:
+        value = float(value)
+    except OverflowError:
+        return UNKNOWN
+    return round(max(0.0, min(1.0, value)), 2) if math.isfinite(value) else UNKNOWN
+
+
+def clean_state(raw, catalog):
+    """The renderer's state snapshot (#322) as checked data; a bad field is unknown.
+
+    The page is untrusted: only known fields are kept, each against an allowlist
+    or a type, so no free text reaches the agent. speaking is derived from the
+    speech phase. utterance_id is a well-formed ID only while speech is playing (#57).
+    """
+    if not isinstance(raw, dict):
+        raise AgentError("state must be a JSON object")
+
+    def flag(key):
+        value = raw.get(key)
+        return value if isinstance(value, bool) else UNKNOWN
+
+    def mood(key, none_ok=False):
+        value = raw.get(key, UNKNOWN)
+        if value is None and none_ok:
+            return None
+        return value if isinstance(value, str) and value in catalog else UNKNOWN
+
+    # null means none playing; a missing key is unknown.
+    action = raw.get("action", UNKNOWN)
+    if action is not None:
+        ref = resolve_action(action, speaking=False)
+        action = ref if ref is not None and not ref.startswith(POSE_PREFIX) else UNKNOWN
+    pose = raw.get("pose", UNKNOWN)
+    if pose is not None:
+        pose = pose_name(pose) or UNKNOWN
+    speech = raw.get("speech")
+    speech = speech if isinstance(speech, str) and speech in STATE_SPEECH else UNKNOWN
+    window = raw.get("window")
+    return {
+        "mood": mood("mood"),
+        "previous_mood": mood("previous_mood", none_ok=True),
+        "target_weight": _state_weight(raw.get("target_weight")),
+        "observed_weight": _state_weight(raw.get("observed_weight")),
+        "settled": flag("settled"),
+        "action": action,
+        "pose": pose,
+        "speech": speech,
+        "speaking": UNKNOWN if speech == UNKNOWN else speech == "playing",
+        "visible": flag("visible"),
+        "window": window if isinstance(window, str) and window in STATE_WINDOWS else UNKNOWN,
+        # #57: an ID only while a clip is audible; the router checks it is this page's.
+        "utterance_id": (
+            utterance
+            if speech == "playing" and isinstance(utterance := raw.get("utterance_id"), str)
+            and UTTERANCE_ID.fullmatch(utterance)
+            else None
+        ),
+    }
+
+
 def _hook(request, call):
     """Mark calls sent by an agent-host hook (agent_notify.py) rather than the model."""
     hook = request.get("hook", False)
@@ -290,6 +369,8 @@ def validate(request, catalog):
             "name": _mood(request.get("name"), catalog),
             "weight": _weight(request),
         }
+    if tool == "get_avatar_state":
+        return {"tool": "get_avatar_state", "source": source}
     if tool == "play_action":
         # #269: any catalog action (she is not speaking) or pose:<name>.
         name = request.get("name")
@@ -297,7 +378,22 @@ def validate(request, catalog):
         if ref is None:
             raise AgentError(f"unknown action: {str(name)[:40]}")
         return {"tool": "play_action", "source": source, "name": ref}
+    if tool == "get_utterance_status":
+        return _status_call(request)
     raise AgentError("unknown tool")
+
+
+def _status_call(request):
+    """#57: an utterance ID (any text; unknown IDs report unknown) and a wait in seconds."""
+    utterance, wait = request.get("id"), request.get("wait", 0.0)
+    if utterance is not None and not isinstance(utterance, str):
+        raise AgentError("id must be text")
+    if wait is None:
+        wait = 0.0
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not math.isfinite(wait):
+        raise AgentError(f"wait must be a number from 0 to {MAX_STATUS_WAIT:.0f} seconds")
+    return {"tool": "get_utterance_status", "id": utterance,
+            "wait": max(0.0, min(MAX_STATUS_WAIT, float(wait)))}
 
 
 class Stage:
@@ -319,6 +415,8 @@ class Stage:
         self.current = None
         self.epoch = 0  # bumped by cancel_agent; items from an older epoch are dropped
         self.asks = {}  # ask id -> future for the user's reply
+        self.tracked = {}  # #57: utterance id -> its record, until it is final
+        self.speaking = None  # the record of the item speaking now, if tracked
         self.runner = asyncio.create_task(self._run())
 
     @property
@@ -329,7 +427,39 @@ class Stage:
         )
 
     def enqueue(self, item):
+        record = item.get("utterance")
+        if record is not None and not record.final:
+            self.tracked[record.id] = record
+            # Any final state, eviction included, releases the reference (#340 review).
+            record.on_final(lambda done: self.tracked.pop(done.id, None))
         self.items.put_nowait((self.epoch, item))
+
+    def playback(self, utterance, state, counts=None):
+        """#57: the page's acknowledgement for an utterance it was given; False if ignored.
+
+        counts is the page's {"played", "skipped"} on a final frame (#340 review)."""
+        record = self.tracked.get(utterance) if isinstance(utterance, str) else None
+        if record is None or record.final:
+            return False
+        if state == "playing":
+            return record.advance("playing")
+        if state == "finished":
+            return record.finish(counts)
+        if state == "cancelled":
+            changed = record.cancel(CANCELLED["page"])
+            if self.speaking is record and self.current is not None:
+                # A stop races with synthesis: end it, so no later clip is made or sent.
+                self.current.cancel()
+            return changed
+        if state == "failed":
+            record.count(counts)
+            return record.fail("playback", "playback")
+        return False
+
+    def _end_tracked(self, end):
+        for record in list(self.tracked.values()):
+            end(record)
+        self.tracked.clear()
 
     def chat_started(self):
         self.chat_idle.clear()
@@ -342,6 +472,7 @@ class Stage:
         self.epoch += 1
         while not self.items.empty():
             self.items.get_nowait()
+        self._end_tracked(lambda record: record.cancel(CANCELLED["chat"]))
         if self.current is not None:
             self.current.cancel()
 
@@ -362,6 +493,8 @@ class Stage:
         self.asks.clear()
 
     async def close(self):
+        # #57: a disconnect is never success, whatever the page was doing.
+        self._end_tracked(lambda record: record.fail("renderer", "renderer-closed"))
         self.close_asks()
         self.cancel_agent()
         self.runner.cancel()
@@ -373,16 +506,47 @@ class Stage:
             await self.chat_idle.wait()
             if epoch != self.epoch:
                 continue
+            record = item.get("utterance")
+            if record is not None and record.final:
+                continue  # failed while it waited (stalled or evicted): never speak it late
             self.current = asyncio.create_task(self._speak(item))
+            self.speaking = item.get("utterance")
             try:
                 await asyncio.gather(self.current, return_exceptions=True)
             finally:
                 if not self.current.done():
                     self.current.cancel()
                     await asyncio.gather(self.current, return_exceptions=True)
-                self.current = None
+                self.current = self.speaking = None
+
+    def _tracked_send(self, record, delivery):
+        """Tag each clip with its utterance (#57); the first one makes it ready.
+
+        A failed send is the renderer's fault, whatever the frame. Once the
+        utterance is final (a stop in the page), its clips are dropped."""
+
+        async def send(event):
+            clip = event.get("type") == "speak"
+            if clip:
+                if record.final:
+                    LOG.info("Utterance %s: dropped clip %s after it ended (%s)",
+                             record.id, event.get("id"), record.state)
+                    return
+                event = {**event, "utterance": record.id}
+            try:
+                await self.send(event)
+            except Exception:
+                delivery["failed"] = True
+                raise
+            if clip:
+                LOG.info("Utterance %s: sent clip %s", record.id, event.get("id"))
+                record.advance("ready")
+
+        return send
 
     async def _speak(self, item):
+        record = item.get("utterance")
+        delivery = {"failed": False}
         try:
             if self.worker is None:
                 if item.get("mood") is not None:
@@ -394,6 +558,8 @@ class Stage:
                         }
                     )
                 return
+            if record is not None:
+                record.advance("synthesising")
             if item["tool"] == "report":
                 text, mood, limit = (
                     item["spoken_text"] if "spoken_text" in item else await self._summarise(item),
@@ -414,25 +580,45 @@ class Stage:
             parser.finish()
             segments += segmenter.finish()
             queue = asyncio.Queue()
-            for segment in segments[:limit]:
+            segments = segments[:limit]
+            for segment in segments:
                 queue.put_nowait(segment)
             queue.put_nowait(None)
             # The bubble was sent when this item was queued. The turn opens now.
             turn = item.get("turn")
-            await self.send(
+            send = self.send if record is None else self._tracked_send(record, delivery)
+            await send(
                 {
                     "type": "turn",
                     **({"id": turn} if turn else {}),
                     **_confidence_of(item),
                 }
             )
-            await speak_segments(
-                queue, self.send, self.worker, secrets.token_hex(8), turn=turn
-            )
+            run = secrets.token_hex(8)
+            if record is not None:
+                LOG.info("Utterance %s: synthesising run %s", record.id, run)
+            spoken = await speak_segments(queue, send, self.worker, run, turn=turn)
+            if record is not None and not record.final:
+                if not spoken:
+                    LOG.warning("Utterance %s: no sentence produced a clip", record.id)
+                    health = getattr(self.worker, "health", None)
+                    unavailable = health is not None and health.unavailable  # #349
+                    record.fail("synthesis", "worker-unavailable" if unavailable else "synthesis-empty")
+                else:
+                    record.synthesised(spoken, len(segments))
+                    # The page reports finished once this many clips ended (#57).
+                    await send({"type": "utterance", "id": record.id, "clips": spoken})
         except asyncio.CancelledError:
+            if record is not None:
+                record.cancel(CANCELLED["chat"])
             raise
         except Exception:
-            LOG.exception("Agent speech failed")
+            LOG.exception("Agent speech failed for utterance %s", record.id if record else "-")
+            if record is not None:
+                if delivery["failed"]:
+                    record.fail("renderer", "renderer-closed")
+                else:
+                    record.fail("synthesis", "synthesis-error")
 
     async def _summarise(self, item):
         """The report as a few spoken sentences with mood tags, or a fixed line."""
@@ -479,6 +665,9 @@ class AgentRouter:
         self.stages = []
         self.last = {}
         self.last_report = -math.inf  # the model's own report, not a hook's
+        self.utterances = UtteranceRegistry(clock)  # #57
+        self.states = {}  # stage -> (its latest checked snapshot, when it arrived) (#322)
+        self.senses = {}  # stage -> True once its user switched the self-state sense on
 
     def attach(self, stage):
         self.stages.append(stage)
@@ -486,6 +675,47 @@ class AgentRouter:
     def detach(self, stage):
         if stage in self.stages:
             self.stages.remove(stage)
+        self.states.pop(stage, None)
+        self.senses.pop(stage, None)
+
+    def set_sense(self, stage, enabled):
+        """The page's self-state switch (#321 rule 4). Any change drops the held
+        snapshot: off clears it, and on waits for a fresh sample."""
+        if stage not in self.stages:
+            return
+        self.states.pop(stage, None)
+        if enabled:
+            self.senses[stage] = True
+        else:
+            self.senses.pop(stage, None)
+
+    def set_state(self, stage, raw):
+        """Keep a renderer's latest state snapshot (#322) while its sense is on;
+        a frame from a page with the sense off is ignored. Raise on a non-object."""
+        if stage in self.stages and self.senses.get(stage):
+            self.states[stage] = (clean_state(raw, self.catalog), self.clock())
+
+    def avatar_state(self):
+        """The newest renderer's snapshot with its age, or unknown fields (#322)."""
+        stage = self.stages[-1] if self.stages else None
+        entry = self.states.get(stage)
+        if entry is None:
+            snapshot, age = {**dict.fromkeys(STATE_FIELDS, UNKNOWN), "utterance_id": None}, None
+        else:
+            snapshot, age = entry[0], round(self.clock() - entry[1], 2)
+            snapshot = {**snapshot, "utterance_id": self._own_utterance(stage, snapshot)}
+        return {
+            "renderer_connected": stage is not None,
+            "sense_enabled": None if stage is None else bool(self.senses.get(stage)),
+            **snapshot,
+            "age_seconds": age,
+        }
+
+    @staticmethod
+    def _own_utterance(stage, snapshot):
+        """#57: the snapshot's utterance only if this page was given it and it is unfinished."""
+        record = getattr(stage, "tracked", {}).get(snapshot.get("utterance_id"))
+        return record.id if record is not None and not record.final else None
 
     def _limited(self, tool):
         now = self.clock()
@@ -498,12 +728,19 @@ class AgentRouter:
         """Return the tool result text; never raises for bad input."""
         try:
             call = validate(request, self.catalog)
+            session = session_of(request)
+            if session is None:
+                raise AgentError("session must be 16 to 32 lowercase hex digits")
         except AgentError as error:
             return f"error: {error}"
+        if call["tool"] == "get_utterance_status":
+            return await self._status(session, call)
+        if call["tool"] == "get_avatar_state":
+            return json.dumps(self.avatar_state())  # answers even with no renderer (#322)
         if not self.stages:
             return "no renderer"
         try:
-            return await self._dispatch(self.stages[-1], call)
+            return await self._dispatch(self.stages[-1], call, session)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -512,7 +749,35 @@ class AgentRouter:
             )
             return "no renderer"
 
-    async def _dispatch(self, stage, call):
+    async def _status(self, session, call):
+        """#57: one utterance's status, or the diagnostics view without an id."""
+        if call["id"] is not None:
+            status = await self.utterances.wait(session, call["id"], call["wait"])
+        else:
+            status = self.diagnostics(session)
+        return json.dumps(status, ensure_ascii=False)
+
+    def diagnostics(self, session=DEFAULT_SESSION):
+        """Connectivity, the current utterance, queue depth and recent failures (#57)."""
+        stage = self.stages[-1] if self.stages else None
+        current = self.utterances.current(session)
+        health = getattr(getattr(stage, "worker", None), "health", None)
+        if stage is None:
+            speech = "unknown"
+        elif getattr(stage, "worker", None) is None:
+            speech = "text-only"
+        else:
+            speech = "unavailable" if health is not None and health.unavailable else "on"  # #349
+        return {
+            "renderer": "connected" if stage is not None else "disconnected",
+            "speech": speech,
+            "current": current.as_dict() if current is not None else None,
+            "queue_depth": stage.pending if stage is not None else 0,
+            "recent_failures": self.utterances.recent_failures(session),
+            "worker_events": health.recent() if health is not None else [],
+        }
+
+    async def _dispatch(self, stage, call, session=DEFAULT_SESSION):
         if call["tool"] == "report" and call.get("hook"):
             if self.clock() - self.last_report < HOOK_QUIET:
                 return "skipped"  # the agent already reported this task itself
@@ -534,8 +799,14 @@ class AgentRouter:
                 event["turn"] = turn
                 call = {**call, "turn": turn}
             await stage.send(event)
-            stage.enqueue(call)
-            return "queued"
+            # #57: the ID comes back at once; status follows through get_utterance_status.
+            record = self.utterances.create(session, call["tool"])
+            if getattr(stage, "worker", None) is None:
+                record.text_only()
+                stage.enqueue(call)
+                return f"queued {record.id} text-only"
+            stage.enqueue({**call, "utterance": record})
+            return f"queued {record.id}"
         if call["tool"] == "play_action":
             if self._limited("play_action"):
                 return "busy"

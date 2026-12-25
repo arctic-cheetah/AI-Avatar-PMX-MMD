@@ -33,6 +33,7 @@ import { ExpressionController } from "./expression-controller.js";
 import { MorphAudition, buildMorphInventory } from "./morph-audition.js";
 import { AuditionPanel } from "./audition-panel.js";
 import { bridgeEnabled, connectBridge } from "./bridge-client.js";
+import { UtteranceTracker } from "./utterance-tracker.js";
 import { SpeechPlayer, loadSpeechShapes } from "./speech-player.js";
 import { VoiceVolume, bindVoiceVolume } from "./voice-volume.js";
 import { LiveSpeechSession } from "./speech-session.js";
@@ -63,6 +64,7 @@ import {
 import { createFrameUpdater } from "./goo-frame.js";
 import { installCollapsiblePanel } from "./collapsible-panel.js";
 import { FrameLoop, PopOut, popupWindow } from "./pop-out.js";
+import { SelfStateSense, StateReporter, avatarSnapshot, speechPhase } from "./avatar-state.js";
 import { IDLE_STATE_LABELS, IdleController, bindIdleSettings, idleBlocked } from "./idle-behaviour.js";
 import {
   ACTION_LABELS, ARM_CHANNELS, FACE_MORPHS, IDLE_ACTION_LABELS, IDLE_MOTION, IdleMotion, bindActionSettings, bindArmDriftSetting, manualPlayBlocked,
@@ -247,6 +249,10 @@ let speech = null;
 let speechClip = null;
 /** @type {{ clip: Promise<import("./speech-player.js").SpeechClip>, expression: string, weight: number, text: string, filler?: boolean }[]} */
 const speechQueue = [];
+/** #57: confirms to the bridge which agent utterances actually played. */
+const utterances = new UtteranceTracker((id, state, counts) => bridgeControls?.sendPlayback(id, state, counts));
+/** The agent utterance of the clip playing now, or null. */
+let playingUtterance = null;
 /** The mood of the clip taken off the queue but not started yet, or null (#287). */
 let startingMood = null;
 /** Bumped on every new response or stop, so stale clip loads are discarded. */
@@ -1746,6 +1752,8 @@ function syncReplayControls() {
  * @returns {void}
  */
 function stopSpeech(message) {
+  utterances.cancelAll();
+  playingUtterance = null;
   liveRun += 1;
   playingReplay = false;
   speechQueue.length = 0;
@@ -1783,7 +1791,9 @@ function applyMood(name, weight) {
  * @param {{ id: string, expression: string, weight: number, text: string, turn?: string }} event Validated speak event.
  * @returns {void}
  */
-function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn }) {
+function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn, utterance }) {
+  // #340 review: a clip still in flight for an utterance stopped in this page is dropped before loading.
+  if (!utterances.accepts(utterance)) return;
   const kept = dropQueuedReplay(speechQueue);
   speechQueue.length = 0;
   speechQueue.push(...kept);
@@ -1800,8 +1810,9 @@ function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn:
     ? speech.load(turnFile(diskTurn, `${id}.wav`), turnFile(diskTurn, `${id}.visemes.json`))
     : speech.load(`${LIVE_CLIP_DIR}${id}.wav`, `${LIVE_CLIP_DIR}${id}.visemes.json`);
   clip.catch(() => {}); // Reported when its turn comes.
-  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, confidence: speechConfidence,
-    ...(action ? { action, actionWord } : {}) });
+  utterances.clipQueued(utterance);
+  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, confidence: speechConfidence, ...(action ? { action, actionWord } : {}),
+    ...(utterance ? { utterance } : {}) });
   if (interruptReplay) speech.stop();
   if (interruptReplay || (!speech.playing && !speechStarting)) playNextSpeech();
   syncReplayControls();
@@ -1832,7 +1843,13 @@ async function playNextSpeech() {
         run = liveRun;
         continue;
       }
-      if (!started) continue;
+      if (!started) {
+        // Cancelled during setup without a new run: count it, or the utterance never ends (#340 review).
+        utterances.clipSkipped(next.utterance);
+        continue;
+      }
+      playingUtterance = next.utterance ?? null;
+      utterances.clipStarted(next.utterance);
       // #327: before the clip's own action, so a tag at the first word wins.
       certaintyTell.clipStarted(next);
       // #269: the clip's action starts with its word, on replays too. A
@@ -1855,6 +1872,7 @@ async function playNextSpeech() {
       break;
     } catch (error) {
       console.error(error);
+      utterances.clipSkipped(next.utterance);
       speechStatus.textContent = "Skipped a clip that could not be played.";
     }
   }
@@ -2218,6 +2236,9 @@ function onModelLoaded(loaded, data) {
   audition = new MorphAudition(mesh, buildMorphInventory(data, mesh));
   speech = new SpeechPlayer(mesh, SPEECH_SHAPES, voiceVolume);
   speech.onEnded = () => {
+    const ended = playingUtterance;
+    playingUtterance = null;
+    utterances.clipEnded(ended);
     playingReplay = false;
     if (speechQueue.length > 0) {
       playNextSpeech();
@@ -2391,6 +2412,8 @@ function onModelLoaded(loaded, data) {
     onText: (text) => { transcript.textContent = (transcript.textContent + text).slice(-50000); },
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
+    onUtterance: ({ id, clips }) => utterances.announced(id, clips),
+    onDisconnect: () => { utterances.clear(); playingUtterance = null; },
     onTurn: bridgeTurn,
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.
@@ -2403,6 +2426,7 @@ function onModelLoaded(loaded, data) {
     },
     onActivity: noteActivity,
     onAskChange: (open) => { askOpen = open; },
+    onConnected: () => { selfSense.connected(); reportAvatarState(); },
   });
 }
 
@@ -2851,6 +2875,7 @@ function animate() {
   auditionPanel?.refresh();
   if (gooShaders?.goo.enabled) gooShaders.goo.setFrame(gooShaders.frameValues(camera, gooLight));
   outline.render(scene, camera);
+  reportAvatarState();
 }
 
 const POP_OUT_PANEL_KEY = "yidhari.popOutPanel";
@@ -2942,6 +2967,7 @@ function labelPopOutButton() {
  */
 function onPopOut(view) {
   const shown = view ?? window;
+  view?.document.addEventListener("visibilitychange", reportVisibility);
   frameLoop.use(shown);
   cameraGaze.useFrames(shown);
   renderer.setPixelRatio(Math.min(shown.devicePixelRatio, 2));
@@ -2962,6 +2988,7 @@ function onPopOut(view) {
   labelPopOutButton();
   panelResizer.refresh();
   resize();
+  reportAvatarState();
 }
 
 const popOut = new PopOut({
@@ -2993,6 +3020,51 @@ popOutPanelButton.addEventListener("click", () => {
 });
 document.querySelector("#pop-out-return").addEventListener("click", () => popOut.close());
 document.querySelector("#pop-out-home").addEventListener("click", () => popOut.close());
+
+// #322: her own state for the agent's get_avatar_state, sent only on change,
+// and only while the user has switched the self-state sense on (#321 rule 4).
+const selfSense = new SelfStateSense({
+  reporter: new StateReporter({ send: (state) => bridgeControls?.sendState(state) ?? false }),
+  sendSenses: (enabled) => bridgeControls?.sendSenses(enabled) ?? false,
+  isConnected: () => bridgeControls?.isConnected() ?? false,
+});
+const senseSwitches = { master: false, selfState: false };
+/** @param {Partial<typeof senseSwitches>} change @returns {void} */
+function setSenseSwitch(change) {
+  Object.assign(senseSwitches, change);
+  selfSense.set(senseSwitches);
+  reportAvatarState();
+}
+bindStoredToggle(document.querySelector("#senses-toggle"), "yidhari.senses", (on) => setSenseSwitch({ master: on }),
+  { defaultOn: false });
+bindStoredToggle(document.querySelector("#self-state-toggle"), "yidhari.senses.selfState",
+  (on) => setSenseSwitch({ selfState: on }), { defaultOn: false });
+/** @returns {object} The current snapshot. */
+function buildAvatarSnapshot() {
+  return avatarSnapshot({
+    shown: expressions?.shownMood() ?? null,
+    action: idleMotion.playing,
+    tentacle: tentacleWave.playing ? `tentacle-${tentacleWave.playing}` : null,
+    pose: heldPose?.playing ? heldPose.name : null,
+    speech: speechPhase({
+      playing: Boolean(speech?.playing),
+      loading: speechStarting || sampleStarting || replayStarting,
+      queued: speechQueue.length,
+    }),
+    host: window,
+    popOut,
+    utterance: playingUtterance,
+  });
+}
+/** Offer the current snapshot; it is built and sent only if the sense is on and it changed. @returns {void} */
+function reportAvatarState() {
+  selfSense.offer(buildAvatarSnapshot);
+}
+/** Hidden pages get no frames and throttled timers, so visibility goes at once. @returns {void} */
+function reportVisibility() {
+  selfSense.offer(buildAvatarSnapshot, { immediate: true });
+}
+document.addEventListener("visibilitychange", reportVisibility);
 
 const frameLoop = new FrameLoop(animate, window);
 resize();

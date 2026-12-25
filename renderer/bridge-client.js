@@ -5,6 +5,8 @@ import { ChatHistory } from './chat-history.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
+import { UTTERANCE_ID } from './utterance-tracker.js';
+import { sensesFrame, stateFrame } from './avatar-state.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -17,6 +19,8 @@ export const MAX_LOG_LINES = 200;
 const MAX_SOURCE = 40;
 const REPORT_STATUS = new Set(['progress', 'done', 'error']);
 const ASK_ID = /^[0-9a-f]{1,32}$/;
+const PLAYBACK_STATES = new Set(['playing', 'finished', 'cancelled', 'failed']);
+const MAX_CLIPS = 1000;
 const SUMMARY_LENGTH = 80;
 const RESTORED_NOTE = "Restored from earlier · Yidhari won't remember these in new replies";
 const DAMAGED_NOTE = 'Part of the earlier chat could not be restored';
@@ -58,6 +62,15 @@ function turnOf(event) {
  */
 export function bridgeEnabled(search = globalThis.location?.search ?? '') {
   return new URLSearchParams(search).get('bridge') !== 'off';
+}
+
+/** Speech playback status (#57): what this page did with an agent utterance's clips. */
+export function playbackFrame(id, state, counts = null) {
+  if (typeof id !== 'string' || !UTTERANCE_ID.test(id) || !PLAYBACK_STATES.has(state)) throw new Error('Invalid playback');
+  // Played and skipped clip counts on a final frame (#340 review); invalid counts are left out.
+  const count = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_CLIPS;
+  const extra = counts && count(counts.played) && count(counts.skipped) ? { played: counts.played, skipped: counts.skipped } : {};
+  return JSON.stringify({ type: 'playback', id, state, ...extra });
 }
 
 /** Page-open greeting (#129): the bridge speaks this fixed phrase without the LLM. */
@@ -114,7 +127,7 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
-  onActivity, onAskChange, onReplayTurn, onSettings, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
+  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
   const button = document.querySelector('#bridge-start');
   const status = document.querySelector('#bridge-status');
   const chatBar = document.querySelector('#chat-bar');
@@ -421,6 +434,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
+      // #322: a new connection starts with the self-state sense off; say where it is.
+      onConnected?.();
       // Page-open greeting (#72): once here, and the gate in main.js keeps it
       // to once per page load, so reconnects below never greet again.
       if (greeting && !greeted) {
@@ -437,6 +452,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       // Do not reset the expression here: while the bridge is down this
       // close/reconnect cycle repeats and would keep forcing neutral.
       busy = false; setPendingAsk(null); onFinish(); button.disabled = true; voice.cancel(); setChatEnabled(false);
+      onDisconnect?.();
       status.textContent = 'Disconnected · retrying…';
       // onExpression('neutral', 1);
       setTimeout(connect, 2000);
@@ -480,15 +496,22 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // Only a generated ID crosses the socket; the renderer builds the clip URL itself.
             if (typeof event.id !== 'string' || !CLIP_ID.test(event.id) || !Object.hasOwn(catalog, event.expression) ||
               typeof event.weight !== 'number' || !Number.isFinite(event.weight) || typeof event.text !== 'string' ||
-              (event.turn !== undefined && (typeof event.turn !== 'string' || !TURN_ID.test(event.turn)))) throw new Error('Invalid speak');
+              (event.turn !== undefined && (typeof event.turn !== 'string' || !TURN_ID.test(event.turn))) ||
+              (event.utterance !== undefined && (typeof event.utterance !== 'string' || !UTTERANCE_ID.test(event.utterance)))) throw new Error('Invalid speak');
             // #269: an invalid action is dropped; the clip still plays.
             // Only speech-safe actions ride on clips (the bridge checks too); a bad word index starts it with the clip.
             const action = event.action === undefined ? null : parseActionRef(event.action, ACTION_CATALOG, { speaking: true });
             const word = action ? actionWordOf(event.actionWord) : 0;
             onSpeak({ id: event.id, expression: event.expression, weight: Math.max(0, Math.min(1, event.weight)), text: event.text,
-              ...(action ? { action: action.ref } : {}), ...(word ? { actionWord: word } : {}), ...turnOf(event) });
+              ...(action ? { action: action.ref } : {}), ...(word ? { actionWord: word } : {}), ...turnOf(event),
+              ...(event.utterance ? { utterance: event.utterance } : {}) });
             if (event.turn) turnSpoke(event.turn);
             break;
+          case 'utterance':
+            // #57: every clip of this agent utterance has been announced.
+            if (typeof event.id !== 'string' || !UTTERANCE_ID.test(event.id) || !Number.isInteger(event.clips) ||
+              event.clips < 1 || event.clips > MAX_CLIPS) throw new Error('Invalid utterance');
+            onUtterance?.({ id: event.id, clips: event.clips }); break;
           case 'turn':
             if (event.greeting === true && greetingLine && typeof event.id === 'string' && TURN_ID.test(event.id)) {
               bindTurn(event.id, greetingLine);
@@ -645,6 +668,24 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     status.textContent = 'Bridge off (test page)';
   }
   return {
+    /** Confirm an agent utterance's playback to the bridge (#57). */
+    sendPlayback(id, state, counts = null) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state, counts));
+    },
+    /** @returns {boolean} Whether the bridge socket is open. */
+    isConnected: () => socket?.readyState === WebSocket.OPEN,
+    /** Tell the bridge whether the self-state sense is on (#321 rule 4); false while not connected. */
+    sendSenses(enabled) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(sensesFrame(enabled));
+      return true;
+    },
+    /** Send the avatar's state snapshot (#322); false while not connected. */
+    sendState(state) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(stateFrame(state));
+      return true;
+    },
     /** Send a new speech buffering choice (#278); it applies from the next reply. */
     setSpeechBuffering(mode) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(settingsFrame(mode));

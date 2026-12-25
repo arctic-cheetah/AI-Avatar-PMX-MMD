@@ -50,7 +50,7 @@ it), then its docs. The last PR closes #352.
    → POST /stt (local Whisper, as today; no new audio path)
    → wake matcher on the transcript
         no wake phrase, no open window → drop it (not shown, logged or kept)
-        "Hi Yidhari!"                  → fixed greeting + gesture, open follow-up window
+        "Hi Yidhari!" or "Yidhari!"    → fixed greeting + gesture, open follow-up window
         "Hi Yidhari, <request>"        → greeting, and <request> is the follow-up
    → follow-up → the router (step 3); until then, today's chat path
 ```
@@ -76,10 +76,14 @@ off ──button on──► waiting for wake ──"Hi Yidhari"──► greeti
 `matchWake(transcript)` in [wake-phrase.js](../renderer/wake-phrase.js) returns
 `null`, or `{ address, request }`.
 
-- **Greeting first.** The transcript must start with `hi`, `hiya`, `hey`,
-  `hello`, `konnichiwa`, or `ohayou` / `ohayo` / `ohayō` (optionally followed by
-  `gozaimasu`), then `Yidhari`. Her name alone, or later in a sentence
-  ("Say hi to Yidhari"), never wakes her.
+- **A greeting, or her name on its own.** A wake phrase starts with `hi`,
+  `hiya`, `hey`, `hello`, `konnichiwa`, or `ohayou` / `ohayo` / `ohayō`
+  (optionally followed by `gozaimasu`), then `Yidhari`. Calling **just her
+  name** also wakes her, when punctuation or an address follows it:
+  "Yidhari!", "Yidhari, run the tests", "Yidhari-57". A sentence that only
+  mentions her ("Yidhari is sleeping", "Say hi to Yidhari") never does.
+- **Honorifics** are part of her name: "Hi Yidhari-chan!", "Ohayou, Yidhari-san."
+  A possessive ("Yidhari's voice") is not a call.
 - **Whole name only.** The match runs after the STT worker's name-spelling fix,
   so `Yidari` and `Yiddhari` arrive as "Yidhari". Real words such as
   "yet, hurry", "Yiddish" and "Yidharis" never match.
@@ -93,6 +97,9 @@ off ──button on──► waiting for wake ──"Hi Yidhari"──► greeti
 | You say | address | request |
 | --- | --- | --- |
 | "Hi Yidhari!" | none | empty |
+| "Yidhari!" / "Yidhari-chan!" | none | empty |
+| "Yidhari, run the tests." | none | `run the tests.` |
+| "Yidhari is sleeping" | no wake | |
 | "Hi Yidhari-57, how is it going?" | `57` | `how is it going?` |
 | "Hi Yidhari, 57 tests failed." | none | `57 tests failed.` |
 | "Hi Yidhari one more thing" | none | `one more thing` |
@@ -102,6 +109,8 @@ Known limits:
 - A comma or full stop ends the name. Without one, a number straight after her
   name is read as an address: "Hi Yidhari 57 tests failed" → address `57`.
   A pause after her name may make Whisper write a comma; F5 will check this.
+- Her name on its own relies on the punctuation Whisper writes. "Yidhari,
+  she's so cute" said *about* her still wakes her, because it looks like a call.
 - A lone "one" to "nine" is never an address, since it more often starts a
   request. Digits still work: "Hi Yidhari-5" addresses ticket 5.
 

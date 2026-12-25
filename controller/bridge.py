@@ -42,6 +42,7 @@ from controller.replay_store import (  # noqa: E402
     record_clip,
 )
 from controller.utterances import PLAYBACK_STATES  # noqa: E402
+from controller.worker_health import WorkerUnavailable  # noqa: E402
 
 CATALOG = Path(__file__).resolve().parents[1] / "renderer" / "expressions.json"
 ORIGIN = "http://127.0.0.1:8770"
@@ -641,7 +642,14 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
         rate=rate,
     )
 
+    health = getattr(worker, "health", None)
+
+    async def unavailable():
+        raise WorkerUnavailable(health.message())
+
     def synthesise(segment):
+        if health is not None and health.unavailable:
+            return unavailable()  # #350 review: no synthesis attempts while backing off
         if directory is None:
             return speech.synthesise(segment, worker, run)
         return speech.synthesise(segment, worker, run, directory=directory)
@@ -679,6 +687,7 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
             ordered.put_nowait(None)
 
     spoken = 0
+    unavailable_noticed = False  # #349: one "speech unavailable" notice per reply
 
     async def announce(event):
         nonlocal spoken
@@ -718,6 +727,15 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
                     await release()
             try:
                 clip_id, timings = await task
+            except WorkerUnavailable as error:
+                # The worker is backing off after repeated crashes: say so once, not per sentence.
+                hold.skip(len(segment.text))
+                previous = None
+                if not unavailable_noticed:
+                    LOG.warning("Speech unavailable for this reply: %s", error)
+                    unavailable_noticed = True
+                    await send({"type": "notice", "text": str(error)})
+                continue
             except Exception:
                 LOG.exception("Speech failed for: %s", segment.text)
                 hold.skip(len(segment.text))

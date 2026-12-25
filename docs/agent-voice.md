@@ -504,10 +504,60 @@ Without an `id`, the tool returns the diagnostics view:
 | Field             | Meaning |
 | ----------------- | ------- |
 | `renderer`        | `connected` or `disconnected` (no avatar page) |
-| `speech`          | `on`, `text-only`, or `unknown` while no page is connected |
+| `speech`          | `on`, `text-only`, `unavailable` while the speech worker is backing off after repeated crashes, or `unknown` while no page is connected |
 | `current`         | This session's utterance that is playing, else synthesising, else ready, else queued; `null` when idle |
 | `queue_depth`     | Agent items queued or synthesising in the newest page's speech lane, from every session |
 | `recent_failures` | This session's last five failures, oldest first: `id`, `stage`, `message`, `age_seconds` |
+| `worker_events`   | The speech workers' last ten crashes, failed starts, restarts and backoffs, oldest first; see [Speech worker crashes](#speech-worker-crashes) |
+
+### Speech worker crashes
+
+The Kokoro and Applio workers are restarted on the next sentence when one
+dies (#349). Each crash, failed start and restart is recorded, in memory only:
+
+```json
+{"worker": "Kokoro", "event": "crashed", "code": 3, "age_seconds": 4.2,
+ "error": "RuntimeError"}
+```
+
+| Field      | Meaning |
+| ---------- | ------- |
+| `worker`   | `Kokoro` or `Applio` |
+| `event`    | `crashed` (it exited by itself, or sent a reply the bridge could not read), `start-failed` (it could not be launched, or did not say it was ready in time), `unresponsive` (it stayed running but did not answer a request in time), `restarted` (it is running again), or `backing-off` (see below) |
+| `code`     | The exit code, when there is one |
+| `error`    | The Python exception type named on the last complete line of that worker's log, such as `FileNotFoundError`, or of the launch error. It is left out when there is none. |
+
+No other log text is kept. Log lines can hold API keys, model paths and user
+text that redaction cannot reliably recognise, so the bridge keeps only an
+allowlisted exception type and points to the bridge terminal log for details.
+A worker that does not say it is ready within 300 seconds (enough for a cold
+model load) counts as a failed start. A failed or cancelled start always stops
+the half-started process. Cancelling a start is not counted as a failure.
+
+Once running, a worker must answer each request within 120 seconds of the
+request being sent or of its last answer to another waiting request, whichever
+is later, so sentences queued behind slow ones are not cut short. That grace
+is finite: a request waits at most 120 seconds for itself plus 120 seconds for
+each request that was already waiting when it was sent, and replies with IDs
+the bridge is not waiting for never extend it. A stopped worker's output is
+drained while it is reaped, so a full output pipe cannot keep it unreaped. A worker that stays running but
+sends nothing usable, such as a reply without a valid ID, is recorded as
+`unresponsive` and stopped; the request fails, and the next one starts it
+again. A request whose caller cancels it is removed and is not counted, and
+its late reply is dropped because each request has its own random ID. When
+only Applio fails, a healthy Kokoro worker keeps running and is not restarted.
+
+After 3 crashes, failed starts or unresponsive replies within 60 seconds, the bridge stops
+restarting for 60 seconds instead of restart-looping on every sentence. The
+request whose failure starts the backoff already reports speech as unavailable.
+A failure of the nested Kokoro worker is counted once, under Kokoro. During
+that time speech fails fast, diagnostics report `speech: unavailable`, and each
+reply posts one chat notice saying that speech is unavailable, so the text
+carries on and she never goes quiet without a word. An utterance lost to the
+backoff fails with stage `synthesis` and a fixed message; the chat notice names
+the worker. While backing off, sentences are not sent for synthesis at all, and
+the bridge logs one warning per reply. The first sentence after the backoff
+tries to start the worker again.
 
 ### Sessions and retention
 

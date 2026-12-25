@@ -19,6 +19,7 @@ import logging
 import math
 import re
 import secrets
+import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from controller.kokoro_worker import AWW_WORD, MAX_EMPHASIS, MAX_SPANS, WORD_EDG
 from controller.prosody import PhrasePlan, Prosody, combine, phrase_plan, prosody_for, punctuation_prosody
 from controller.speech_align import align
 from controller.speech_buffer import BUFFERING_MODES, DEFAULT_MAX_HOLD, SynthesisRate
+from controller.worker_health import WorkerHealth, WorkerUnavailable
 from controller.speech_trim import FRAGMENT_TAIL_KEEP, MAX_TAIL_KEEP, apply_gain, ending, trim_clip
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -628,6 +630,40 @@ def clear_live_clips(directory: Path = LIVE_DIR) -> None:
             path.unlink()
 
 
+START_TIMEOUT = 300.0  # seconds for a worker to say it is ready; cold model loads are slow
+# Seconds a running worker may go without answering (#350 review), counted from a request
+# being sent or the worker's last reply, so sentences queued behind slow ones are not cut short.
+REPLY_TIMEOUT = 120.0
+REAP_TIMEOUT = 5.0  # seconds to wait for a stopped worker to be reaped
+
+
+async def reap(process, timeout: float = REAP_TIMEOUT, drain: bool = True) -> int | None:
+    """Wait, bounded, for an exiting process and return its exit code (None if it hangs).
+
+    With drain, its output is read and discarded meanwhile: a paused, full stdout pipe
+    can otherwise keep wait() from returning (Python 3.11 waits for the pipes to close).
+    Drain only when no reader task is reading the same stream.
+    """
+    drainer = None
+    if drain and getattr(process, "stdout", None) is not None:
+        async def discard():
+            try:
+                while await process.stdout.read(65536):
+                    pass
+            except Exception:  # a broken or fake stream: nothing left to drain
+                pass
+        drainer = asyncio.create_task(discard())
+    try:
+        return await asyncio.wait_for(process.wait(), timeout)
+    except TimeoutError:
+        LOG.warning("A stopped speech worker was not reaped within %g s", timeout)
+        return process.returncode
+    finally:
+        if drainer is not None:
+            drainer.cancel()
+            await asyncio.gather(drainer, return_exceptions=True)
+
+
 class ApplioWorker:
     """Bridge-side handle on applio_worker.py: started once, kept warm, restarted if it dies.
 
@@ -643,9 +679,19 @@ class ApplioWorker:
         log_path: Path = WORKER_LOG,
         cwd: Path | None = None,
         name: str = "Applio",
+        health: WorkerHealth | None = None,
+        start_timeout: float = START_TIMEOUT,
+        reply_timeout: float = REPLY_TIMEOUT,
     ):
         self.settings = settings
         self.name = name
+        # #349: crashes, restarts and the backoff, shared with the nested Kokoro worker.
+        self.health = health if health is not None else WorkerHealth()
+        self.closing = False
+        self.started_once = False
+        self.start_timeout = start_timeout
+        self.reply_timeout = reply_timeout
+        self.last_reply = -math.inf  # when this worker last answered a request
         self.cwd = cwd or settings.applio_dir
         self.kokoro = None
         if command is None and settings.tts_provider == "kokoro":
@@ -671,6 +717,7 @@ class ApplioWorker:
                 name="Kokoro",
                 log_path=WORKER_LOG.with_name("kokoro-worker.log"),
                 cwd=ROOT,
+                health=self.health,
             )
         self.command = command or self.applio_command(settings)
         self.log_path = log_path
@@ -700,54 +747,132 @@ class ApplioWorker:
         )
 
     async def start(self) -> dict:
-        """Start and warm the worker if it is not running; return its ready message."""
+        """Start and warm the worker if it is not running; return its ready message.
+
+        Every failed start is counted once (#350 review), and the one that starts
+        the backoff raises WorkerUnavailable. A failed or cancelled start stops
+        the half-started process; cancelling is not counted as a failure.
+        """
         async with self.starting:
             if self.alive():
                 return self.ready
-            await self.close()
+            await self._stop()  # only this worker: a healthy Kokoro stays warm (#350 review)
+            self.health.check(self.name)  # #349: no restart loop while backing off
             if self.kokoro is not None:
-                await self.kokoro.start()
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.log_path, "wb") as log:
-                self.process = await asyncio.create_subprocess_exec(
-                    *self.command,
-                    cwd=self.cwd,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=log,
-                )
-            line = await self.process.stdout.readline()
+                await self.kokoro.start()  # counts its own failures, under its own name
             try:
-                message = json.loads(line)
-            except ValueError:
-                message = {}
-            if not isinstance(message, dict) or not message.get("ready"):
-                await self.close()
-                reason = message.get("error") if isinstance(message, dict) else None
-                raise RuntimeError(
-                    f"{self.name} worker failed to start: {reason}; see {self.log_path}"
-                    if reason else f"{self.name} worker failed to start; see {self.log_path}"
-                )
+                message = await self._launch()
+            except asyncio.CancelledError:
+                await self._discard()
+                raise
+            except Exception as error:
+                code = await self._exit_code()
+                await self._discard()
+                self.health.record(self.name, "start-failed", code=code, log_path=self.log_path,
+                                   error=type(error).__name__ if isinstance(error, OSError) else None)
+                if self.health.unavailable:
+                    raise WorkerUnavailable(self.health.message(self.name)) from error
+                raise
             self.ready, self.pending = message, {}
             self.reader = asyncio.create_task(self._read(self.process, self.pending))
+            if self.started_once:
+                self.health.record(self.name, "restarted")
+            self.started_once = True
             return message
 
-    async def _read(self, process: asyncio.subprocess.Process, pending: dict) -> None:
-        while line := await process.stdout.readline():
+    async def _launch(self) -> dict:
+        """Spawn the worker and read its ready line within the startup deadline."""
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.log_path, "wb") as log:
+            self.process = await asyncio.create_subprocess_exec(
+                *self.command,
+                cwd=self.cwd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log,
+            )
+        try:
+            line = await asyncio.wait_for(self.process.stdout.readline(), self.start_timeout)
+        except TimeoutError:
+            raise RuntimeError(
+                f"{self.name} worker did not become ready within {self.start_timeout:.0f} s; "
+                f"see {self.log_path}"
+            ) from None
+        except ValueError:
+            raise RuntimeError(
+                f"{self.name} worker sent an unreadable ready line; see {self.log_path}"
+            ) from None
+        try:
+            message = json.loads(line)
+        except ValueError:
+            message = {}
+        if not isinstance(message, dict) or not message.get("ready"):
+            reason = message.get("error") if isinstance(message, dict) else None
+            raise RuntimeError(
+                f"{self.name} worker failed to start: {reason}; see {self.log_path}"
+                if reason else f"{self.name} worker failed to start; see {self.log_path}"
+            )
+        return message
+
+    async def _exit_code(self) -> int | None:
+        """The exit code of a process whose output has ended, once it is reaped."""
+        process = self.process
+        if process is None:
+            return None
+        if process.returncode is None and process.stdout.at_eof():
             try:
-                message = json.loads(line)
-                future = pending.pop(message.get("id"), None)
-            except (ValueError, AttributeError):
-                LOG.warning("Dropped invalid %s worker line", self.name)
-                continue
-            if future is not None and not future.done():
-                future.set_result(message)
-        for future in pending.values():
-            if not future.done():
-                future.set_exception(
-                    RuntimeError(f"{self.name} worker exited; see {self.log_path}")
-                )
-        pending.clear()
+                await asyncio.wait_for(process.wait(), 1)
+            except TimeoutError:
+                pass
+        return process.returncode
+
+    async def _discard(self) -> None:
+        """Stop a half-started process, so a failed or cancelled start leaves nothing running."""
+        process, self.process = self.process, None
+        if process is not None and process.returncode is None:
+            process.kill()
+            await reap(process)
+
+    async def _read(self, process: asyncio.subprocess.Process, pending: dict) -> None:
+        """Match replies to requests. However the loop ends, every pending request is
+        settled, and an exit that was not a close is recorded as a crash (#350 review)."""
+        try:
+            while True:
+                try:
+                    line = await process.stdout.readline()
+                except (ValueError, OSError):
+                    LOG.warning("%s worker sent an unreadable line; stopping it", self.name)
+                    if process.returncode is None:
+                        process.kill()
+                    break
+                if not line:
+                    break
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    LOG.warning("Dropped invalid %s worker line", self.name)
+                    continue
+                request_id = message.get("id") if isinstance(message, dict) else None
+                if not isinstance(request_id, str):
+                    LOG.warning("Dropped %s worker reply without a valid id", self.name)
+                    continue
+                future = pending.pop(request_id, None)
+                if future is not None and not future.done():
+                    # Only an answer to a waiting request is progress; unknown IDs are not.
+                    self.last_reply = time.monotonic()
+                    future.set_result(message)
+        finally:
+            if not self.closing:
+                # It exited by itself (#349): record the crash with its exit code.
+                code = await reap(process, 2)  # the loop has ended, so draining is safe
+                self.health.record(self.name, "crashed", code=code, log_path=self.log_path)
+            for future in pending.values():
+                if not future.done():
+                    future.set_exception(
+                        WorkerUnavailable(self.health.message(self.name)) if self.health.unavailable
+                        else RuntimeError(f"{self.name} worker exited; see {self.log_path}")
+                    )
+            pending.clear()
 
     def _kokoro_fields(
         self,
@@ -864,7 +989,9 @@ class ApplioWorker:
             )
         request_id = secrets.token_hex(8)
         future = asyncio.get_running_loop().create_future()
-        self.pending[request_id] = future
+        pending, process = self.pending, self.process
+        ahead = sum(not waiting.done() for waiting in pending.values())
+        pending[request_id] = future
         own = dict(fields or {})
         if prosody is not None:
             own["pitch"] = prosody.pitch
@@ -922,9 +1049,13 @@ class ApplioWorker:
                 "output": str(output),
             }
         )
-        self.process.stdin.write(line.encode() + b"\n")
-        await self.process.stdin.drain()
-        message = await future
+        try:
+            process.stdin.write(line.encode() + b"\n")
+            await process.stdin.drain()
+            message = await self._reply(future, process, ahead)
+        finally:
+            # A timed-out or cancelled request leaves nothing behind; a late reply is dropped.
+            pending.pop(request_id, None)
         if not message.get("ok"):
             raise RuntimeError(f"{self.name} worker: {message.get('error')}")
         if source_metrics is not None:
@@ -968,6 +1099,39 @@ class ApplioWorker:
             )
         return message
 
+    async def _reply(self, future: asyncio.Future, process, ahead: int = 0) -> dict:
+        """Wait for a reply while the worker keeps answering within the reply deadline.
+
+        Answers to other waiting requests move the deadline, but only up to a
+        finite cap: one reply timeout for this request and one for each of the
+        ``ahead`` requests that were already waiting when it was sent.
+
+        A worker that stays running but answers nothing usable in time is recorded
+        as unresponsive and stopped, so the request fails instead of waiting forever.
+        A caller's cancellation is passed through and not counted.
+        """
+        sent = time.monotonic()
+        cap = sent + self.reply_timeout * (ahead + 1)
+        while True:
+            deadline = min(max(sent, self.last_reply) + self.reply_timeout, cap)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                return await asyncio.wait_for(asyncio.shield(future), remaining)
+            except TimeoutError:
+                continue  # another reply may have arrived meanwhile and moved the deadline
+        future.cancel()  # nothing waits for it now; stopping the worker must not settle it
+        if self.process is process:  # the first request to give up records it, once
+            LOG.warning("%s worker did not reply within %g s; stopping it", self.name, self.reply_timeout)
+            self.health.record(self.name, "unresponsive", log_path=self.log_path)
+            await self._stop(kill=True)
+            if self.health.unavailable:
+                raise WorkerUnavailable(self.health.message(self.name))
+        raise RuntimeError(
+            f"{self.name} worker did not reply within {self.reply_timeout:g} s; see {self.log_path}"
+        )
+
     def cancel(self, run: str) -> None:
         """Ask the worker to drop this run's sentences that have not started RVC."""
         if self.kokoro is not None:
@@ -976,20 +1140,36 @@ class ApplioWorker:
             self.process.stdin.write(json.dumps({"cancel": run}).encode() + b"\n")
 
     async def close(self) -> None:
-        """Stop the worker: end its input, then kill it if it does not exit."""
+        """Stop the worker and its nested Kokoro worker."""
         if self.kokoro is not None:
             await self.kokoro.close()
+        await self._stop()
+
+    async def _stop(self, kill: bool = False) -> None:
+        """Stop this worker only: end its input, then kill it if it does not exit.
+
+        A worker that already exited, or already closed its output, stopped by
+        itself, so its reader still records the crash (#350 review).
+        """
         process, self.process = self.process, None
-        if process is not None and process.returncode is None:
-            process.stdin.close()
-            try:
-                await asyncio.wait_for(process.wait(), 5)
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-        if self.reader is not None:
-            await asyncio.gather(self.reader, return_exceptions=True)
-            self.reader = None
+        self.closing = (process is not None and process.returncode is None
+                        and not process.stdout.at_eof())
+        try:
+            # A running reader drains the output itself; otherwise reap() drains it.
+            drain = self.reader is None or self.reader.done()
+            if process is not None and process.returncode is None:
+                if kill:
+                    process.kill()
+                else:
+                    process.stdin.close()
+                if await reap(process, drain=drain) is None:
+                    process.kill()
+                    await reap(process, drain=drain)
+            if self.reader is not None:
+                await asyncio.gather(self.reader, return_exceptions=True)
+                self.reader = None
+        finally:
+            self.closing = False
 
 
 async def synthesise(

@@ -39,9 +39,45 @@ test('a number word that starts a request is not an address', () => {
   assert.deepEqual(woke('Hi Yidhari one more thing'), { address: null, request: 'one more thing' });
 });
 
-test('her name without a greeting at the start does not wake her', () => {
-  for (const text of ['Yidhari', 'Yidhari, run the tests.', 'Say hi to Yidhari.', 'I told Yidhari hi',
-    'We should ask Yidhari later', 'The Yidhari avatar is cute']) {
+test('calling her name on its own wakes her', () => {
+  for (const text of ['Yidhari!', 'Yidhari.', 'Yidhari?', 'Yidhari', 'yidhari!', ' Yidhari! ']) {
+    assert.deepEqual(woke(text), { address: null, request: '' }, text);
+  }
+});
+
+test('her name, then punctuation, then words, is a call with a request', () => {
+  assert.deepEqual(woke('Yidhari, run the tests.'), { address: null, request: 'run the tests.' });
+  assert.deepEqual(woke('Yidhari! Are you there?'), { address: null, request: 'Are you there?' });
+});
+
+test('her name with an address wakes her without a greeting', () => {
+  assert.deepEqual(woke('Yidhari-57!'), { address: '57', request: '' });
+  assert.deepEqual(woke('Yidhari fifty-seven, status?'), { address: '57', request: 'status?' });
+  assert.deepEqual(woke('Yidhari #352'), { address: '352', request: '' });
+});
+
+test('a sentence that starts with her name but does not call her does not wake her', () => {
+  // Without a greeting, the name must stand alone: punctuation or an address follows it.
+  for (const text of ['Yidhari avatar is cute', 'Yidhari is sleeping', "Yidhari's voice", 'Yidhari-chan is here']) {
+    assert.equal(woke(text), null, text);
+  }
+});
+
+test('an honorific after her name is part of the name, not the request', () => {
+  assert.deepEqual(woke('Hi Yidhari-chan!'), { address: null, request: '' });
+  assert.deepEqual(woke('Yidhari-chan!'), { address: null, request: '' });
+  assert.deepEqual(woke('Ohayou, Yidhari-san. Coffee?'), { address: null, request: 'Coffee?' });
+  assert.deepEqual(woke('Yidhari chan, are you there?'), { address: null, request: 'are you there?' });
+});
+
+test('a possessive is not a call', () => {
+  assert.equal(woke("Hi, Yidhari's here"), null);
+  assert.equal(woke('Hey Yidhari’s voice is lovely'), null);
+});
+
+test('her name later in a sentence does not wake her', () => {
+  for (const text of ['Say hi to Yidhari.', 'I told Yidhari hi', 'We should ask Yidhari later',
+    'The Yidhari avatar is cute', 'Hey, ask Yidhari!']) {
     assert.equal(woke(text), null, text);
   }
 });

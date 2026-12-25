@@ -28,6 +28,20 @@ The work is built one step at a time, in this order:
 
 Step 1 is useful by itself and does not depend on how many sisters are running.
 
+### Feature list for step 1 (#352)
+
+Step 1 is built feature by feature, as a stack of pull requests on top of this
+design. Each feature goes test first (a failing test, then the code that passes
+it), then its docs. The last PR closes #352.
+
+| Feature | What it does | Where |
+| --- | --- | --- |
+| F1 · Wake matcher | Finds "Hi Yidhari", an optional address and any request in a transcript | `renderer/wake-phrase.js` |
+| F2 · Utterance detector | Turns microphone levels into speech start and end events | `renderer/utterance-detector.js` |
+| F3 · Live-talk state machine | Off → waiting for wake → greeting → follow-up window, muted while she speaks | `renderer/live-talk.js` |
+| F4 · Button and greeting | The 🎙️ Talk with Yidhari button, the wake greeting spoken by the bridge, and wiring into the chat | `renderer/index.html`, `renderer/bridge-client.js`, `renderer/main.js`, `controller/bridge.py` |
+| F5 · Measurements | False wakes and wake hits, recorded on this page | this page |
+
 ## 1️⃣ Live mic and wake phrase (#352)
 
 ```text

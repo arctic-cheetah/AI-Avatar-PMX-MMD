@@ -204,8 +204,8 @@ Options for `mcp_server.py`: `--name` is the label on her chat bubbles (default
 
 | Tool       | Arguments                                     | What she does                                     | Result                                   |
 | ---------- | --------------------------------------------- | ------------------------------------------------- | ---------------------------------------- |
-| `say`      | `text` (≤ 500 chars), optional `mood`, `weight` | Logs the text in the chat, then speaks it as written | `queued u-…` at once with its utterance ID; never waits for playback |
-| `report`   | `text` (≤ 16384 chars), optional `spoken_text` (≤ 600 chars), `kind`: `progress`, `done` (default) or `error` | Logs the full text; speaks supplied narration directly, or uses the configured missing-narration fallback | `queued u-…` at once |
+| `say`      | `text` (≤ 500 chars), optional `mood`, `weight`, `confidence` | Logs the text in the chat, then speaks it as written | `queued u-…` at once with its utterance ID; never waits for playback |
+| `report`   | `text` (≤ 16384 chars), optional `spoken_text` (≤ 600 chars), `kind`: `progress`, `done` (default) or `error`, optional `confidence` | Logs the full text; speaks supplied narration directly, or uses the configured missing-narration fallback | `queued u-…` at once |
 | `ask`      | `question` (≤ 500 chars), optional `timeout` (s, default 120, max 600) | Logs and speaks the question; your next chat message (typed or spoken) is the answer | Your reply (≤ 4000 chars), or `no answer` after the timeout |
 | `set_mood` | `name`, optional `weight`                     | Sets her resting face without speaking            | `ok`                                     |
 | `play_action` | `name`: an action or `pose:<name>`         | Plays one animation action without speaking (#269) | `ok`, or `busy` within 0.5 s of the last call |
@@ -218,6 +218,13 @@ pose. Each one starts with the words after it, at most eight per reply, and
 only speech-safe actions play while she speaks. The `play_action` description
 lists every action and pose with its description. See
 [Animation actions while speaking](./speech-actions.md).
+
+`confidence` (`low`, `medium` or `high`; unset by default) says how sure the
+agent is of a `say` line or a report (#327). Use `low` for guesses, unverified
+claims and "I'm not sure" answers, and never as a decoration. A `low` line
+gets a small "unsure" head tilt while it is spoken, on top of the mood, and a
+🧭 mark in the chat log. `medium`, `high` and an unset value change nothing.
+See [Certainty tell](./speech-actions.md#certainty-tell-327).
 
 The agent sees every mood: `mcp_server.py` loads
 [expressions.json](../renderer/expressions.json) at start, lists each name in the

@@ -78,6 +78,7 @@ import { addMorphTargets, modelFingerprint, validateMorphFile } from "./extra-mo
 import { ACTION_CATALOG, actionDelay, bindSpeechActionsSetting, keepSpeechPose, parseActionRef, poseSpeechSettings, speechActionBlocked, speechMayPlayPose, stopsWhileSpeaking } from "./speech-actions.js";
 import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, bindTentacleSize, tailChains, tentacleBlocks } from "./tentacle-motion.js";
 import { bindStoredToggle } from "./stored-toggle.js";
+import { CertaintyTell, confidenceOf, unsureTilt } from "./certainty-tell.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
 import {
   HAIR_FOLLOW, RIGID_STRANDS, blendWeights, pinTargets, pinnedBones, sameMotionAs, stiffStrands,
@@ -259,6 +260,8 @@ let liveRun = 0;
 /** Counts clips started, so a delayed action (#269) plays only during its own clip. */
 let clipSerial = 0;
 let speechTurn = 0;
+// #327: the certainty level of the turn now being queued, kept with each clip.
+let speechConfidence = null;
 let playingReplay = false;
 let speechStarting = false;
 let sampleStarting = false;
@@ -431,6 +434,35 @@ function speechActionReason() {
     state: idle.state,
   });
 }
+
+/** A turn opens (the bridge's turn event): later clips belong to it and carry its certainty level (#327). */
+function bridgeTurn({ confidence = null } = {}) {
+  speechTurn += 1;
+  speechConfidence = confidence;
+}
+
+/**
+ * The certainty tell (#327): one head tilt of a random side and angle (6° to
+ * 10° right, 6° to 8° left) while a low-confidence line is spoken. It goes
+ * through the speech-action gate, never replaces a gesture already playing,
+ * and is stopped only if it is still the one playing.
+ */
+let tellMotion = null; // the IdleMotion entry the tell started, to know it is still the one playing
+const certaintyTell = new CertaintyTell({
+  play: () => {
+    if (speechActionReason()) return false;
+    // Only an earlier tell may be restarted, never a button's or a tag's gesture (#338 review).
+    if (idleMotion.playing && !(tellMotion && idleMotion.manual === tellMotion)) return false;
+    const { action, angle } = unsureTilt();
+    if (!idleMotion.play(action, "speech", { angle })) return false;
+    tellMotion = idleMotion.manual;
+    return true;
+  },
+  stop: () => {
+    if (tellMotion && idleMotion.manual === tellMotion) idleMotion.stop();
+    tellMotion = null;
+  },
+});
 
 /** Pose sidecar settings by pose name, read once per pose list (#269). */
 const poseSettingsCache = new Map();
@@ -1734,6 +1766,7 @@ function stopSpeech(message) {
   speechQueue.length = 0;
   fillerSpeech.reset();
   speech?.stop();
+  certaintyTell.speechEnded();
   speechButton.textContent = "▶ Play sample";
   speechStatus.textContent = message;
   syncReplayControls();
@@ -1785,7 +1818,7 @@ function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn:
     : speech.load(`${LIVE_CLIP_DIR}${id}.wav`, `${LIVE_CLIP_DIR}${id}.visemes.json`);
   clip.catch(() => {}); // Reported when its turn comes.
   utterances.clipQueued(utterance);
-  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, ...(action ? { action, actionWord } : {}),
+  speechQueue.push({ clip, expression, weight, text, turn: speechTurn, confidence: speechConfidence, ...(action ? { action, actionWord } : {}),
     ...(utterance ? { utterance } : {}) });
   if (interruptReplay) speech.stop();
   if (interruptReplay || (!speech.playing && !speechStarting)) playNextSpeech();
@@ -1824,6 +1857,8 @@ async function playNextSpeech() {
       }
       playingUtterance = next.utterance ?? null;
       utterances.clipStarted(next.utterance);
+      // #327: before the clip's own action, so a tag at the first word wins.
+      certaintyTell.clipStarted(next);
       // #269: the clip's action starts with its word, on replays too. A
       // mid-sentence word waits (review of #271), unless the clip ends first.
       clipSerial += 1;
@@ -1853,6 +1888,7 @@ async function playNextSpeech() {
   syncReplayControls();
   if (!speech.playing) {
     // The last queued clip could not be played; the response may still be over.
+    certaintyTell.speechEnded(); // #338 review: or a failed last clip leaves the tell on
     relaxAfterSpeech();
   }
 }
@@ -2216,6 +2252,7 @@ function onModelLoaded(loaded, data) {
       playNextSpeech();
       return;
     }
+    certaintyTell.speechEnded();
     speechButton.textContent = "▶ Play sample";
     speechStatus.textContent = "Finished.";
     syncReplayControls();
@@ -2231,6 +2268,8 @@ function onModelLoaded(loaded, data) {
     audition,
     speech,
     speak: enqueueSpeech,
+    /** Open a turn as the bridge's turn event does, e.g. { confidence: "low" } (#327). */
+    turn: (info) => bridgeTurn({ confidence: confidenceOf(info?.confidence) }),
     physics,
     tentacleWave,
     /** Simulate the bridge ending a response (end, error or disconnect). */
@@ -2371,6 +2410,7 @@ function onModelLoaded(loaded, data) {
     },
     onReset: () => {
       // Silence any reply still speaking; the bridge has already cancelled it.
+      speechConfidence = null; // #338 review: no stale low level for the next clip
       lastSpeech.clear();
       stopSpeech("");
       liveSpeech.reset();
@@ -2382,8 +2422,8 @@ function onModelLoaded(loaded, data) {
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
     onUtterance: ({ id, clips }) => utterances.announced(id, clips),
-    onDisconnect: () => { utterances.clear(); playingUtterance = null; },
-    onTurn: () => { speechTurn += 1; },
+    onDisconnect: () => { utterances.clear(); playingUtterance = null; speechConfidence = null; },
+    onTurn: bridgeTurn,
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.
       if (!chatBusy) liveSpeech.responseFinished();

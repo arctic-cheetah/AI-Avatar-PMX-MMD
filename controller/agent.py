@@ -48,6 +48,7 @@ REPORT_SPEECH_RULES = (
     "Say 'the details are in the chat' instead. Add no facts absent from the report. "
 )
 REPORT_KINDS = ("progress", "done", "error")
+CONFIDENCE_LEVELS = ("low", "medium", "high")  # #327: how sure the agent is of a line
 MAX_ANSWER = 4000  # characters of the user's reply returned to the agent
 DEFAULT_ASK_TIMEOUT, MAX_ASK_TIMEOUT = 120.0, 600.0  # seconds
 HOOK_QUIET = (
@@ -297,6 +298,17 @@ def _hook(request, call):
     return call
 
 
+def _confidence(request, call):
+    """Keep an optional certainty level (#327); unset leaves the call unchanged."""
+    level = request.get("confidence")
+    if level is None:
+        return call
+    if not isinstance(level, str) or level not in CONFIDENCE_LEVELS:
+        raise AgentError("confidence must be low, medium or high")
+    call["confidence"] = level
+    return call
+
+
 def validate(request, catalog):
     """Return a normalised tool call, or raise AgentError."""
     if not isinstance(request, dict):
@@ -310,13 +322,16 @@ def validate(request, catalog):
         mood = request.get("mood")
         return _hook(
             request,
-            {
-                "tool": "say",
-                "source": source,
-                "text": _text(request, "text", MAX_SAY),
-                "mood": None if mood is None else _mood(mood, catalog),
-                "weight": _weight(request),
-            },
+            _confidence(
+                request,
+                {
+                    "tool": "say",
+                    "source": source,
+                    "text": _text(request, "text", MAX_SAY),
+                    "mood": None if mood is None else _mood(mood, catalog),
+                    "weight": _weight(request),
+                },
+            ),
         )
     if tool == "report":
         kind = request.get("kind", "done")
@@ -330,7 +345,7 @@ def validate(request, catalog):
         }
         if request.get("spoken_text") is not None:
             call["spoken_text"] = _text(request, "spoken_text", MAX_SUMMARY_CHARS)
-        return _hook(request, call)
+        return _hook(request, _confidence(request, call))
     if tool == "ask":
         timeout = request.get("timeout", DEFAULT_ASK_TIMEOUT)
         if (
@@ -572,7 +587,13 @@ class Stage:
             # The bubble was sent when this item was queued. The turn opens now.
             turn = item.get("turn")
             send = self.send if record is None else self._tracked_send(record, delivery)
-            await send({"type": "turn", **({"id": turn} if turn else {})})
+            await send(
+                {
+                    "type": "turn",
+                    **({"id": turn} if turn else {}),
+                    **_confidence_of(item),
+                }
+            )
             run = secrets.token_hex(8)
             if record is not None:
                 LOG.info("Utterance %s: synthesising run %s", record.id, run)
@@ -620,6 +641,11 @@ class Stage:
             LOG.exception("Report summary failed; speaking a fixed line")
             return FALLBACK[item["kind"]]
         return "".join(reply) or FALLBACK[item["kind"]]
+
+
+def _confidence_of(call):
+    """The certainty level to send with a bubble or turn (#327), or nothing."""
+    return {"confidence": call["confidence"]} if "confidence" in call else {}
 
 
 def _turn_for(stage):
@@ -766,6 +792,7 @@ class AgentRouter:
             if call["tool"] == "report":
                 event["status"] = call["kind"]
             event["text"] = call["text"]
+            event.update(_confidence_of(call))
             turn = _turn_for(stage)
             if turn:
                 # #152: the bubble names the turn its audio will be kept under.

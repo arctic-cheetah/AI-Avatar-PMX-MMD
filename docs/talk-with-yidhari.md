@@ -37,7 +37,7 @@ it), then its docs. The last PR closes #352.
 | Feature | What it does | Where |
 | --- | --- | --- |
 | F1 · Wake matcher | Finds "Hi Yidhari", an optional address and any request in a transcript | `renderer/wake-phrase.js` |
-| F2 · Utterance detector | Turns microphone levels into speech start and end events | `renderer/utterance-detector.js` |
+| F2 · Utterance detector | Turns microphone levels into speech start and end events, and records each utterance as WAV | `renderer/utterance-detector.js` |
 | F3 · Live-talk state machine | Off → waiting for wake → greeting → follow-up window, muted while she speaks | `renderer/live-talk.js` |
 | F4 · Button and greeting | The 🎙️ Talk with Yidhari button, the wake greeting spoken by the bridge, and wiring into the chat | `renderer/index.html`, `renderer/bridge-client.js`, `renderer/main.js`, `controller/bridge.py` |
 | F5 · Measurements | False wakes and wake hits, recorded on this page | this page |
@@ -70,6 +70,41 @@ off ──button on──► waiting for wake ──"Hi Yidhari"──► greeti
 - The greeting is a **fixed line** with a gesture, and no LLM call, like the
   page-open greeting.
 - The push-to-talk hotkey stays in #69. #352 delivers the hands-free half of #69.
+
+### Utterance detector (F2, built)
+
+[utterance-detector.js](../renderer/utterance-detector.js) has the DOM-free
+pieces that turn the live microphone into one WAV per utterance. The browser
+side (F4) feeds one level every 20 ms and the raw samples.
+
+```text
+mic samples ──► levelDb (dBFS RMS) ──► UtteranceDetector ──► start / end / drop
+     │                                                          │
+     └──► PcmRecorder (keeps a 300 ms pre-roll) ◄── begin / finish ┘
+                     │
+                     └──► downsample → 16 kHz ──► encodeWav ──► POST /stt (audio/wav)
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `calibrateMs` | 500 ms | The first frames only learn the room's noise floor |
+| `marginDb` / `minDb` | 12 dB / −55 dBFS | Speech is 12 dB above the floor and never quieter than −55 dBFS |
+| `startMs` | 120 ms | Loud this long before an utterance starts; the start is dated to the first loud frame |
+| `endMs` | 700 ms | Quiet this long before it ends, so short pauses between words don't split it |
+| `minUtteranceMs` | 400 ms | Shorter sounds are dropped, like push-to-talk |
+| `maxUtteranceMs` | 30 s | Longer ones are cut, like push-to-talk |
+| pre-roll | 300 ms | Kept while idle, so the first word is not clipped |
+
+How it behaves:
+
+- **Noise floor.** It falls at once when the room gets quieter and creeps up at
+  2 dB/s. A steady fan or hum at the start is learnt during calibration.
+- **A hum that starts later** is first taken for speech and cut at the 30 s
+  limit. Its level then becomes the floor, so it is not recorded again.
+- **Audio format.** 16 kHz, 16-bit mono WAV: 30 s is about 0.96 MB, within the
+  2 MiB `/stt` upload limit. `audio/wav` is already an accepted type.
+- **Not yet measured on a real microphone.** The defaults come from the
+  push-to-talk limits and common speech-detection values. F5 tunes them.
 
 ### Wake matcher (F1, built)
 

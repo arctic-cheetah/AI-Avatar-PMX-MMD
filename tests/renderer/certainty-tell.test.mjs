@@ -4,13 +4,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CertaintyTell, UNSURE_MARK, UNSURE_TELL, confidenceOf, unsureMark } from "../../renderer/certainty-tell.js";
 import { ACTION_CATALOG } from "../../renderer/speech-actions.js";
-import { ChatHistory } from "../../renderer/chat-history.js";
+import { ChatHistory, parseChatFile } from "../../renderer/chat-history.js";
 import { connectBridge } from "../../renderer/bridge-client.js";
 import { installPage } from "./fake-dom.mjs";
 
 const CATALOG = { neutral: {}, happy: {}, thinking: {} };
 const noop = () => {};
 const bodyOf = (line) => line.children[1];
+const labelOf = (line) => line.children[0].textContent;
 
 function storage() {
   const items = new Map();
@@ -74,6 +75,12 @@ test("medium, high and unset never play or stop anything", () => {
   assert.equal(tell.active, false);
 });
 
+test("a low clip with no turn still plays the tell (#338 review)", () => {
+  const { tell, calls } = recorder();
+  tell.clipStarted({ confidence: "low" });
+  assert.deepEqual(calls, ["play"]);
+});
+
 test("a tell that could not start is not stopped later", () => {
   const calls = [];
   const tell = new CertaintyTell({ play: () => false, stop: () => calls.push("stop") });
@@ -110,14 +117,38 @@ test("low-confidence say and report bubbles are marked; others are not", (t) => 
   page.receive({ type: "agent", kind: "say", source: "Claude Code", text: "Plain." });
   page.receive({ type: "agent", kind: "report", source: "Claude Code", status: "done", text: "Probably fixed.", confidence: "low" });
   const [low, high, plain, report] = page.log().children;
-  assert.equal(bodyOf(low).textContent, "🧭 Maybe the cache?");
+  assert.equal(labelOf(low), "Yidhari · for Claude Code · 🧭 unsure");
+  assert.equal(bodyOf(low).textContent, "Maybe the cache?");
   assert.ok(low.classList.contains("chat-unsure"));
+  for (const line of [high, plain]) {
+    assert.equal(labelOf(line), "Yidhari · for Claude Code");
+    assert.ok(!line.classList.contains("chat-unsure"));
+  }
   assert.equal(bodyOf(high).textContent, "Tests pass.");
-  assert.ok(!high.classList.contains("chat-unsure"));
   assert.equal(bodyOf(plain).textContent, "Plain.");
-  assert.ok(!plain.classList.contains("chat-unsure"));
-  assert.equal(bodyOf(report).querySelector("summary").textContent, "🧭 Report · done: Probably fixed.");
+  assert.equal(labelOf(report), "Yidhari · for Claude Code · 🧭 unsure");
+  assert.equal(bodyOf(report).querySelector("summary").textContent, "Report · done: Probably fixed.");
   assert.ok(report.classList.contains("chat-unsure"));
+});
+
+test("the mark leaves a low line's leading Markdown intact (#338 review)", (t) => {
+  const page = installPage(t);
+  connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
+    history: new ChatHistory({ storage: storage() }) });
+  page.receive({ type: "agent", kind: "say", source: "A", text: "# Maybe\n\n- the cache", confidence: "low" });
+  const body = bodyOf(page.log().children[0]);
+  assert.equal(body.querySelectorAll("h1").length, 1);
+  assert.equal(body.querySelectorAll("li").length, 1);
+});
+
+test("the level survives a chat export and import (#338 review)", () => {
+  const history = new ChatHistory({ storage: storage() });
+  history.add({ who: "agent", kind: "say", source: "A", text: "A guess.", confidence: "low" });
+  history.add({ who: "agent", kind: "report", source: "A", status: "done", text: "Checked.", confidence: "high" });
+  const { entries } = parseChatFile(history.exportFile());
+  assert.deepEqual(entries.map((entry) => entry.confidence), ["low", "high"]);
+  const other = new ChatHistory({ storage: storage() });
+  assert.deepEqual(other.importFile(history.exportFile()).entries.map((entry) => entry.confidence), ["low", "high"]);
 });
 
 test("the mark survives a refresh with the saved log", (t) => {
@@ -134,8 +165,8 @@ test("the mark survives a refresh with the saved log", (t) => {
   connectBridge({ catalog: CATALOG, onStart: noop, onFinish: noop, onExpression: noop, onText: noop, onSpeak: noop,
     history: new ChatHistory({ storage: session }) });
   const [guess, checked] = second.log().children;
-  assert.equal(bodyOf(guess).textContent, "🧭 A guess.");
-  assert.equal(bodyOf(checked).textContent, "Checked.");
+  assert.equal(labelOf(guess), "Yidhari · for Claude Code · 🧭 unsure");
+  assert.equal(labelOf(checked), "Yidhari · for Claude Code");
 });
 
 test("a saved entry with an unknown confidence is kept without it", () => {

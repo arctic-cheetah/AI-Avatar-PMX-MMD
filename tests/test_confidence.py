@@ -174,8 +174,9 @@ class McpConfidenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("decoration", text)
 
     async def test_an_unknown_level_is_refused_before_the_bridge(self):
-        with self.assertRaises(Exception):
-            await self.server.call_tool("say", {"text": "Hi", "confidence": "unsure"})
+        for name in ("say", "report"):
+            with self.subTest(tool=name), self.assertRaises(Exception):
+                await self.server.call_tool(name, {"text": "Hi", "confidence": "unsure"})
         self.assertEqual(self.calls, [])
 
 

@@ -449,7 +449,9 @@ function bridgeTurn({ confidence = null } = {}) {
 const certaintyTell = new CertaintyTell({
   play: () => {
     if (speechActionReason()) return false;
-    if (idleMotion.playing && idleMotion.playing !== UNSURE_TELL) return false;
+    // Only an earlier tell may be restarted, never a button's or a tag's gesture (#338 review).
+    const earlierTell = idleMotion.playing === UNSURE_TELL && idleMotion.playingSource === "speech" && certaintyTell.active;
+    if (idleMotion.playing && !earlierTell) return false;
     return idleMotion.play(UNSURE_TELL, "speech");
   },
   stop: () => {
@@ -1881,6 +1883,7 @@ async function playNextSpeech() {
   syncReplayControls();
   if (!speech.playing) {
     // The last queued clip could not be played; the response may still be over.
+    certaintyTell.speechEnded(); // #338 review: or a failed last clip leaves the tell on
     relaxAfterSpeech();
   }
 }
@@ -2402,6 +2405,7 @@ function onModelLoaded(loaded, data) {
     },
     onReset: () => {
       // Silence any reply still speaking; the bridge has already cancelled it.
+      speechConfidence = null; // #338 review: no stale low level for the next clip
       lastSpeech.clear();
       stopSpeech("");
       liveSpeech.reset();
@@ -2413,7 +2417,7 @@ function onModelLoaded(loaded, data) {
     onFiller: ({ id }) => fillerSpeech.reserve(id),
     onSpeak: enqueueSpeech,
     onUtterance: ({ id, clips }) => utterances.announced(id, clips),
-    onDisconnect: () => { utterances.clear(); playingUtterance = null; },
+    onDisconnect: () => { utterances.clear(); playingUtterance = null; speechConfidence = null; },
     onTurn: bridgeTurn,
     onAgentSay: (chatBusy) => {
       // The bubble arrives when the item is queued. The turn opens on the later turn event.

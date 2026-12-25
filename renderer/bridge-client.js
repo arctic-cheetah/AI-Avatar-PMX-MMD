@@ -262,13 +262,20 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     const first = plainText(text.trimStart().split('\n', 1)[0]);
-    summary.textContent = `${unsureMark(confidence)}Report · ${status}: ${first.length > SUMMARY_LENGTH ? `${first.slice(0, SUMMARY_LENGTH)}…` : first}`;
+    summary.textContent = `Report · ${status}: ${first.length > SUMMARY_LENGTH ? `${first.slice(0, SUMMARY_LENGTH)}…` : first}`;
     const full = document.createElement('div');
     full.className = 'chat-report-body chat-md';
     renderMarkdown(full, text);
     details.append(summary, full);
     body.append(details);
     return body;
+  }
+
+  /** #327: mark a low-confidence bubble on its label, so its Markdown is left as written (#338 review). */
+  function markUnsure(line, confidence) {
+    if (confidence !== 'low') return;
+    line.classList.add('chat-unsure');
+    line.children[0].textContent += unsureMark(confidence);
   }
 
   /** Label a reply that stopped before it finished. */
@@ -288,14 +295,14 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       renderMarkdown(body, entry.text);
     } else if (entry.kind === 'report') {
       const line = addReport(entry).parentElement;
-      if (entry.confidence === 'low') line.classList.add('chat-unsure');
+      markUnsure(line, entry.confidence);
       return line;
     } else {
       body = addLine('agent', entry.source);
-      renderMarkdown(body, entry.kind === 'ask' ? `❓ ${entry.text}` : `${unsureMark(entry.confidence)}${entry.text}`);
+      renderMarkdown(body, entry.kind === 'ask' ? `❓ ${entry.text}` : entry.text);
       if (entry.kind === 'ask' && restored) body.parentElement.classList.add('chat-ask-closed');
     }
-    if (entry.confidence === 'low') body.parentElement.classList.add('chat-unsure');
+    markUnsure(body.parentElement, entry.confidence);
     if (entry.interrupted) markInterrupted(body);
     return body.parentElement;
   }

@@ -353,15 +353,18 @@ mood.
   `IdleMotion` like any speech action, so it layers over the mood and lip
   sync and never replaces them. When the line's speech ends, or the next
   line that is not `low` starts, the tell is stopped if it is still playing,
-  and the springs ease her back. A gesture already playing is not replaced,
+  and the springs ease her back. A gesture already playing is not replaced
+  (only an earlier tell is restarted by the next `low` line),
   and an inline tag at the first word replaces the tell. The tell goes
   through the same gate as speech actions, so with **Gestures while
   speaking** off it does not play, but the chat mark stays. A pause in a
   streamed line that empties the speech queue also ends it, and it does not
   repeat within the same line.
-- **Chat log.** A `low` bubble starts with 🧭 and has the `chat-unsure`
-  class. For a report, the mark is on its summary line. The level is saved
-  with the entry, so the mark survives a refresh and an export.
+- **Chat log.** A `low` bubble's label ends with "· 🧭 unsure", and the
+  bubble has the `chat-unsure` class. The mark is on the label, not the
+  text, so a line that starts with Markdown such as a heading or a list
+  still renders it. The level is saved with the entry, so the mark survives
+  a refresh, an export and an import.
 - **Nothing else changes.** `medium`, `high` and an unset value play no tell
   and add no mark. An unset value is not sent on the agent socket or to the
   renderer, so older clients behave exactly as before. An unknown value is
@@ -370,7 +373,9 @@ mood.
   on the chat bubble, and `Stage` puts it on that line's `turn` event. The
   renderer keeps it with each clip queued after that turn, and
   `CertaintyTell` (`renderer/certainty-tell.js`) plays and clears the tell
-  as those clips start and speech ends. Replays do not repeat the tell.
+  as those clips start and speech ends, including when the last queued
+  clip fails to play. A chat reset or a disconnect clears the level, so it
+  never carries over to a later clip. Replays do not repeat the tell.
 - **Preview.** On a `?bridge=off` test page, `__yidhariPreview.turn({
   confidence: "low" })` opens a turn as the bridge's `turn` event does, and
   `__yidhariPreview.speak(...)` then queues clips into it, for comparison

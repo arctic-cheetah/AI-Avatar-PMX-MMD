@@ -12,6 +12,9 @@ export const UNSURE_TELL = "tilt-right";
 /** The chat log mark for a low-confidence line. */
 export const UNSURE_MARK = "🧭";
 
+/** Matches no real turn, so a first clip without one still plays (#338 review). */
+const NO_TURN = Symbol("no turn");
+
 /**
  * @param {unknown} value
  * @returns {"low" | "medium" | "high" | null}
@@ -20,9 +23,9 @@ export function confidenceOf(value) {
   return typeof value === "string" && CONFIDENCE_LEVELS.includes(value) ? value : null;
 }
 
-/** The text to put before a bubble: the mark and a space for low, else nothing. */
+/** The suffix for a bubble's label: " · 🧭 unsure" for low, else nothing. */
 export function unsureMark(confidence) {
-  return confidence === "low" ? `${UNSURE_MARK} ` : "";
+  return confidence === "low" ? ` · ${UNSURE_MARK} unsure` : "";
 }
 
 /**
@@ -32,7 +35,7 @@ export function unsureMark(confidence) {
 export class CertaintyTell {
   #play;
   #stop;
-  #turn = undefined;
+  #turn = NO_TURN;
   #active = false;
 
   /**

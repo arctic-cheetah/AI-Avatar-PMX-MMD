@@ -90,9 +90,9 @@ test("a tell that could not start is not stopped later", () => {
   assert.deepEqual(calls, []);
 });
 
-test("the chat mark is a compass prefix for low only", () => {
+test("the chat mark is a compass label suffix for low only", () => {
   assert.equal(UNSURE_MARK, "🧭");
-  assert.equal(unsureMark("low"), "🧭 ");
+  assert.equal(unsureMark("low"), " · 🧭 unsure");
   for (const level of ["medium", "high", null, undefined]) assert.equal(unsureMark(level), "");
 });
 

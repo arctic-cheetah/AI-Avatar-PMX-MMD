@@ -347,9 +347,15 @@ mood.
 - **When to use `low`.** Guesses, claims that have not been verified, and
   "I'm not sure" answers. It is never a decoration: a confident, checked line
   sends `high`, `medium` or nothing at all.
-- **What she does.** While a `low` line is spoken, she gives one small
-  "unsure" head tilt (`tilt-right`, the same speech-safe action as the
-  `[@tilt-right]` tag) at the start of its first clip. It goes through
+- **What she does.** While a `low` line is spoken, she gives one "unsure"
+  head tilt at the start of its first clip. Each `low` line picks a side
+  and an angle at random (`unsureTilt()`): 6° to 10° to the right of the
+  screen (−10° to −6° of head roll) or 6° to 8° to the left (`UNSURE_TILT`).
+  It is never under 6°, so it is always visible, and it varies so it does
+  not look canned. The user chose this range on 25 Dec 2026. The motion is
+  the `tilt-right` or `tilt-left` action, played with that angle instead of
+  the idle tilt's 5°. On the page the head roll follows the angle about
+  1:1, with about ±1.5° of the usual sway on top. It goes through
   `IdleMotion` like any speech action, so it layers over the mood and lip
   sync and never replaces them. When the line's speech ends, or the next
   line that is not `low` starts, the tell is stopped if it is still playing,

@@ -2,7 +2,8 @@
 // and its chat bubble is marked, so the signal survives a hidden window.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CertaintyTell, UNSURE_MARK, UNSURE_TELL, confidenceOf, unsureMark } from "../../renderer/certainty-tell.js";
+import { CertaintyTell, UNSURE_MARK, UNSURE_TELLS, UNSURE_TILT, confidenceOf, unsureMark, unsureTilt } from "../../renderer/certainty-tell.js";
+import { IdleMotion, IDLE_MOTION } from "../../renderer/idle-motion.js";
 import { ACTION_CATALOG } from "../../renderer/speech-actions.js";
 import { ChatHistory, parseChatFile } from "../../renderer/chat-history.js";
 import { connectBridge } from "../../renderer/bridge-client.js";
@@ -33,9 +34,59 @@ test("only low, medium and high are confidence levels; anything else is unset", 
   for (const value of [undefined, null, "", "LOW", "unsure", 0, true, ["low"]]) assert.equal(confidenceOf(value), null);
 });
 
-test("the tell is an existing gesture that may play while speaking", () => {
-  assert.ok(Object.hasOwn(ACTION_CATALOG, UNSURE_TELL));
-  assert.equal(ACTION_CATALOG[UNSURE_TELL].speech, true);
+const DEG = Math.PI / 180;
+
+test("the tell uses the existing tilts, which may play while speaking", () => {
+  for (const name of UNSURE_TELLS) {
+    assert.ok(Object.hasOwn(ACTION_CATALOG, name), name);
+    assert.equal(ACTION_CATALOG[name].speech, true, name);
+  }
+});
+
+test("the unsure tilt is −10° to −6° to the right or 6° to 8° to the left, never less (user's range)", () => {
+  assert.deepEqual(UNSURE_TILT, { right: [6, 10], left: [6, 8] });
+  const sides = new Set();
+  for (let a = 0; a < 1; a += 0.05) {
+    for (let b = 0; b <= 1; b += 0.05) {
+      const values = [a, b];
+      const { action, angle } = unsureTilt(() => values.shift());
+      sides.add(action);
+      const range = action === "tilt-left" ? UNSURE_TILT.left : UNSURE_TILT.right;
+      assert.ok(angle >= range[0] * DEG - 1e-9 && angle <= range[1] * DEG + 1e-9, `${action} ${angle / DEG}`);
+    }
+  }
+  assert.deepEqual([...sides].sort(), ["tilt-left", "tilt-right"]);
+});
+
+test("unsureTilt draws the side first, then the angle across the whole range", () => {
+  const pick = (...values) => unsureTilt(() => values.shift());
+  assert.deepEqual(pick(0.1, 0), { action: "tilt-left", angle: 6 * DEG });
+  assert.deepEqual(pick(0.1, 1), { action: "tilt-left", angle: 8 * DEG });
+  assert.deepEqual(pick(0.9, 0), { action: "tilt-right", angle: 6 * DEG });
+  assert.deepEqual(pick(0.9, 1), { action: "tilt-right", angle: 10 * DEG });
+});
+
+function tiltPeak(motion, seconds = 5) {
+  const poses = [];
+  for (let i = 1; i <= seconds * 60; i += 1) poses.push(motion.update(1 / 60, "active", i / 60).tilt);
+  return { peak: poses.reduce((best, v) => (Math.abs(v) > Math.abs(best) ? v : best), 0), last: poses.at(-1) };
+}
+
+test("a tilt played with its own angle reaches it, beyond the idle 5°, then comes back", () => {
+  for (const [name, sign, degrees] of [["tilt-right", -1, 10], ["tilt-left", 1, 8]]) {
+    const motion = new IdleMotion({ random: () => 0.5 });
+    assert.equal(motion.play(name, "speech", { angle: degrees * DEG }), true);
+    const { peak, last } = tiltPeak(motion);
+    assert.equal(Math.sign(peak), sign, name);
+    assert.ok(Math.abs(peak) > degrees * DEG * 0.8 && Math.abs(peak) <= degrees * DEG + 1e-9, `${name} ${peak / DEG}`);
+    assert.ok(Math.abs(last) < 0.05 * DEG, `${name} back upright`);
+  }
+});
+
+test("a tilt played without an angle keeps the idle 5°", () => {
+  const motion = new IdleMotion({ random: () => 0.5 });
+  motion.play("tilt-right", "speech");
+  assert.ok(Math.abs(tiltPeak(motion).peak) <= IDLE_MOTION.tilt.angle + 1e-9);
 });
 
 test("a low-confidence utterance plays the tell once, at its first clip", () => {

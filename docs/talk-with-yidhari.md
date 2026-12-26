@@ -360,6 +360,28 @@ From the Claude Code channel docs (research preview, so the syntax may change):
   Yidhari's channel will **not** declare `claude/channel/permission`, so voice
   can never approve a tool.
 
+### Other sister hosts (checked 2026-12-26)
+
+Channels are a Claude Code feature. Sisters on other hosts need their own way
+in, so the router delivers through one **adapter per host**:
+
+| Host | Way into an idle session | Evidence |
+| --- | --- | --- |
+| Claude Code | `claude/channel` push from her own `mcp_server.py` | ✅ server side spiked; CLI flag present |
+| Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
+| Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
+| Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
+| GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
+| Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
+| Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
+
+- **No MCP standard for pushing.** None of these hosts documents an MCP server
+  pushing a message into its session. Channels are Claude Code's own extension.
+- **Paseo is the widest net.** A sister started through Paseo can be reached
+  whatever her host, so it is the first adapter after channels.
+- **No adapter, no delivery.** For a host without one, she says "I can't reach
+  that sister" and the message stays in the chat.
+
 ### Router design (from the spike)
 
 ```text
@@ -378,6 +400,7 @@ Built as a stack, one feature per PR, test first:
 | R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token and label. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself |
 | R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
 | R3 · Channel push | `mcp_server.py` declares `claude/channel` and turns routed messages into channel events, with instructions that voice may be misheard or come from someone else in the room |
+| R3b · More adapters | Paseo `paseo send` first, then Muse `session-message`. Codex app-server and Devin only after their own spikes |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A real session started with the development flag, plus measurements and docs |
 

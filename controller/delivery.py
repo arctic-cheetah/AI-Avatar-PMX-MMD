@@ -30,7 +30,7 @@ MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
-NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
+NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
 FIRST_LINE = "Only the first bracketed line is the avatar's."
 FRAME = {
@@ -86,7 +86,7 @@ def clean_message(text, via):
 
 
 def framed(text, via, approval=False):
-    """The Paseo prompt: a bracketed line saying where it came from, then the words."""
+    """The queued prompt (Paseo and Muse): a bracketed line saying where it came from, then the words."""
     return f"{(APPROVAL_FRAME if approval else FRAME)[via]}\n\n{text}"
 
 
@@ -96,7 +96,7 @@ def note_tag(via, approval):
 
 
 async def _stop(process):
-    """Kill a paseo call and wait for it, whether or not it has just ended."""
+    """Kill a queued-adapter call and wait for it, whether or not it has just ended."""
     with contextlib.suppress(ProcessLookupError):
         process.kill()
     await process.wait()
@@ -175,10 +175,19 @@ async def run_muse(session_id, prompt, muse=None, env=None, timeout=MUSE_TIMEOUT
     except ValueError:
         reply = {}
     if process.returncode == 0 and isinstance(reply, dict) and reply.get("status") == "accepted":
+        target = reply.get("target_session_id")
+        if target is not None and target != session_id:
+            raise MuseError("muse said it queued for another session")
         return
     detail = clean(err.decode("utf-8", errors="replace"))[:200]
-    status = reply.get("status") if isinstance(reply, dict) else None
-    raise MuseError(detail or (f"muse said {status}" if status else f"muse exited with {process.returncode}"))
+    raw_status = reply.get("status") if isinstance(reply, dict) else None
+    status = clean(str(raw_status))[:100] if raw_status is not None else ""
+    fallback = (
+        f"muse said {status}" if status
+        else "muse did not confirm acceptance" if process.returncode == 0
+        else f"muse exited with {process.returncode}"
+    )
+    raise MuseError(detail or fallback)
 
 
 async def _queued(registry, session, target, sender, error, adapter, text, via,

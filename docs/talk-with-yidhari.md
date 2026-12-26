@@ -437,7 +437,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse (#363)** adds a third adapter on the same contract (below) |
+| R3 · Delivery ✅ | Three adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse (#363)** adds a third adapter on the same contract (below) |
 | R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 

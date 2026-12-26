@@ -64,15 +64,17 @@ SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a 
 def sister_label(source, session, branch=None, paseo=None, muse=None):
     """How a sister is shown: provider plus branch, then a short ID so two
     sisters on one branch never look alike, for example
-    "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
-    agent ID's prefix, else the end of her Muse session ID (#363, stable
-    across MCP restarts), else her session's. Without a ticket she is shown
-    by a short session, plus her Paseo or Muse suffix if she has one."""
+    "Yidhari Claude Code · feat/353-registry · ae9348". The ID is the end of
+    her Muse session ID (#363) if she has one, else her Paseo agent ID's
+    prefix, else her session's: Muse wins, as in deliver(). Without a
+    ticket, a Muse sister is shown by her Muse suffix, which is stable
+    across MCP restarts; anyone else is shown by a short session, plus her
+    Paseo prefix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
     muse_id = muse.lower()[-SHORT_ID:] if muse else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or muse_id or session[:SHORT_ID]
-    elif muse_id and not paseo_id:
+        head, short = f"Yidhari {source} · {branch}", muse_id or paseo_id or session[:SHORT_ID]
+    elif muse_id:
         head, short = f"Yidhari {source} · muse {muse_id}", None
     else:
         head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
@@ -110,7 +112,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its six fields or raise ValueError."""
+    """Check a listen request; return its seven fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -135,7 +137,7 @@ def clean_registration(request):
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")) or sister_label(source, session),
+        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse),
         "paseo": paseo,
         "channel": channel,
         "muse": muse,

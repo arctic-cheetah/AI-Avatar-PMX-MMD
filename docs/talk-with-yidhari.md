@@ -239,6 +239,8 @@ How it behaves:
 
 Known limits:
 
+- **How Whisper spells the nickname is not measured yet.** If it writes
+  "Idari" or "Edhari" for your voice, add that spelling after a real-mic check.
 - A comma or full stop ends the name. Without one, a number straight after her
   name is read as an address: "Hi Yidhari 57 tests failed" → address `57`.
   A pause after her name may make Whisper write a comma; F5 will check this.

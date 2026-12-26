@@ -418,6 +418,7 @@ class Stage:
         self.current = None
         self.epoch = 0  # bumped by cancel_agent; items from an older epoch are dropped
         self.asks = {}  # ask id -> future for the user's reply
+        self.ask_sisters = {}  # ask id -> who asked: session, sister and label (#387)
         self.tracked = {}  # #57: utterance id -> its record, until it is final
         self.speaking = None  # the record of the item speaking now, if tracked
         self.runner = asyncio.create_task(self._run())
@@ -494,6 +495,7 @@ class Stage:
             if not future.done():
                 future.set_result("no answer")
         self.asks.clear()
+        self.ask_sisters.clear()
 
     async def close(self):
         # #57: a disconnect is never success, whatever the page was doing.
@@ -654,6 +656,16 @@ def _confidence_of(call):
     return {"confidence": call["confidence"]} if "confidence" in call else {}
 
 
+def _sister_fields(sister):
+    """A listening sister's label (#353) and stable ID (#387) for a page frame."""
+    if sister is None:
+        return {}
+    fields = {"label": sister["label"]}
+    if sister.get("sister"):
+        fields["sister"] = sister["sister"]
+    return fields
+
+
 def _turn_for(stage):
     """A turn ID for a spoken bubble (#152); None when speech is off."""
     return new_turn_id() if getattr(stage, "worker", None) is not None else None
@@ -791,14 +803,13 @@ class AgentRouter:
         elif call["tool"] == "report":
             self.last_report = self.clock()
         if call["tool"] == "ask":
-            return await self._ask(stage, call)
+            return await self._ask(stage, call, session)
         if call["tool"] in ("say", "report"):
             if stage.pending >= MAX_QUEUED or self._limited(call["tool"]):
                 return "busy"
             event = {"type": "agent", "kind": call["tool"], "source": call["source"]}
             sister = self.sisters.get(session)
-            if sister is not None:
-                event["label"] = sister["label"]  # #353: which sister, on her bubble
+            event.update(_sister_fields(sister))  # #353 label, #387 stable ID
             if call["tool"] == "report":
                 event["status"] = call["kind"]
             event["text"] = call["text"]
@@ -829,7 +840,7 @@ class AgentRouter:
             return "busy"
         return await self._mood(stage, call)
 
-    async def _ask(self, stage, call):
+    async def _ask(self, stage, call, session=DEFAULT_SESSION):
         """Speak the question; the user's next chat message is the tool result."""
         if stage.asks or stage.pending >= MAX_QUEUED or self._limited("ask"):
             return "busy"
@@ -837,12 +848,17 @@ class AgentRouter:
         turn = _turn_for(stage)
         future = asyncio.get_running_loop().create_future()
         stage.asks[ask_id] = future
+        sister = self.sisters.get(session)
+        who = _sister_fields(sister)  # #387: her question goes in her conversation
+        if sister is not None:
+            stage.ask_sisters[ask_id] = {"session": session, **who}
         try:
             await stage.send(
                 {
                     "type": "agent",
                     "kind": "ask",
                     "source": call["source"],
+                    **who,
                     "id": ask_id,
                     "text": call["text"],
                     **({"turn": turn} if turn else {}),
@@ -866,6 +882,7 @@ class AgentRouter:
                         "type": "agent",
                         "kind": "ask-closed",
                         "source": call["source"],
+                        **who,
                         "id": ask_id,
                     }
                 )
@@ -874,6 +891,7 @@ class AgentRouter:
             return "no answer"
         finally:
             stage.asks.pop(ask_id, None)
+            stage.ask_sisters.pop(ask_id, None)
 
     async def _mood(self, stage, call):
         await stage.send(

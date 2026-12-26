@@ -1051,6 +1051,7 @@ async def handle_connection(socket, args, catalog):
     greeted = False
     last_wake = -math.inf
     routing = set()  # #353 R4: route frames being delivered (Paseo can take seconds)
+    listing = set()  # the sister list being sent again
     stop_watching = None
     pages.add(send)
 
@@ -1063,9 +1064,16 @@ async def handle_connection(socket, args, catalog):
             pass
 
     def sisters_changed():
-        routing_task = asyncio.create_task(send_sisters())
-        routing.add(routing_task)
-        routing_task.add_done_callback(routing.discard)
+        listing_task = asyncio.create_task(send_sisters())
+        listing.add(listing_task)
+        listing_task.add_done_callback(listing.discard)
+
+    async def send_route_error(request, message):
+        try:
+            await send({"type": "routed", "ref": request.get("ref"), "result": "error",
+                        "message": message})
+        except ConnectionClosed:
+            pass
 
     async def route(request):
         from controller.delivery import route_message
@@ -1076,6 +1084,7 @@ async def handle_connection(socket, args, catalog):
             pass
         except Exception:
             LOG.exception("Routing a message failed")
+            await send_route_error(request, "routing failed")  # else the page waits for ever
 
     try:
         if router is not None and stage is not None:
@@ -1103,11 +1112,14 @@ async def handle_connection(socket, args, catalog):
                 if request["type"] == "route":
                     # #353 R4: a voice or typed message for one sister, resolved and
                     # delivered without holding up this page's other frames.
-                    from controller.delivery import parse_route
+                    from controller.delivery import MAX_ROUTING, parse_route
 
                     if stage is None:
                         raise ValueError("Routing needs the agent socket")
                     parse_route(request)
+                    if len(routing) >= MAX_ROUTING:
+                        await send_route_error(request, "too many messages are still on their way")
+                        continue
                     routing_task = asyncio.create_task(route(request))
                     routing.add(routing_task)
                     routing_task.add_done_callback(routing.discard)
@@ -1262,7 +1274,7 @@ async def handle_connection(socket, args, catalog):
         pages.discard(send)
         if stop_watching is not None:
             stop_watching()
-        for pending in (task, greeting, *routing):
+        for pending in (task, greeting, *routing, *listing):
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)

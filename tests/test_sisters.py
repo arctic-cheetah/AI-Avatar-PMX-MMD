@@ -8,8 +8,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from controller.agent import AgentRouter, serve
+from controller import mcp_server
+from controller.agent import MAX_LINE, AgentRouter, Stage, serve
 from controller.bridge import load_catalog
 from controller.sisters import (
     MAX_SISTERS,
@@ -137,6 +139,29 @@ class RegistryTests(unittest.TestCase):
         self.assertFalse(self.registry.push("c" * 16, {"text": "lost"}))
         self.assertEqual(self.pushed, {TOKEN_A: [], TOKEN_B: [{"text": "hi"}]})
 
+    def test_a_reconnect_closes_the_line_it_replaces(self):
+        # Review #364: a superseded line left open would not count towards the cap.
+        closed = []
+        info = {"session": TOKEN_A, "source": "x", "ticket": None, "label": None,
+                "paseo": None, "channel": False}
+        self.registry.register(info, lambda m: None, lambda: closed.append("old"))
+        self.registry.register(info, lambda m: None, lambda: closed.append("new"))
+        self.assertEqual(closed, ["old"])
+
+    def test_one_failing_watcher_does_not_stop_the_others(self):
+        # Review #368: nor may it break registering or unregistering.
+        heard = []
+
+        def broken():
+            raise RuntimeError("page gone")
+
+        self.registry.watch(broken)
+        self.registry.watch(lambda: heard.append(len(self.registry.list())))
+        with self.assertLogs("controller.sisters", "ERROR"):
+            handle = self.add(TOKEN_A)
+            self.registry.unregister(handle)
+        self.assertEqual(heard, [1, 0])
+
     def test_the_registry_is_capped(self):
         for i in range(MAX_SISTERS):
             self.registry.register({"session": f"{i:016x}", "source": "x", "ticket": None, "label": None,
@@ -232,6 +257,14 @@ class SessionBranchTests(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(session_branch(lambda: None), own)
 
+    def test_an_agent_folder_without_a_branch_falls_back_to_the_servers_own(self):
+        # Review #378: a deleted worktree, or a parent whose folder is not a repository.
+        own = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(session_branch(lambda: folder), own)
+            self.assertEqual(session_branch(lambda: f"{folder}/gone (deleted)"), own)
+
 
 class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -281,14 +314,65 @@ class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.router.sisters.list(), [])
         writer.close()
 
-    async def test_saying_something_marks_her_as_the_last_to_speak(self):
+    async def listen(self, **extra):
         reader, writer = await asyncio.open_unix_connection(str(self.path))
-        writer.write(json.dumps({"tool": "listen", "session": TOKEN_A}).encode() + b"\n")
+        self.addCleanup(writer.close)
+        writer.write(json.dumps({"tool": "listen", "session": TOKEN_A, **extra}).encode() + b"\n")
         await writer.drain()
-        await reader.readline()
-        await self.router.handle({"tool": "say", "source": "Claude Code", "text": "Hi", "session": TOKEN_A})
+        self.assertEqual(json.loads(await reader.readline()), {"result": "listening"})
+        return reader, writer
+
+    async def say(self):
+        return await self.router.handle(
+            {"tool": "say", "source": "Claude Code", "text": "Hi", "session": TOKEN_A})
+
+    def attach(self, send):
+        stage = Stage(send, worker=None, catalog=load_catalog())
+        self.addAsyncCleanup(stage.close)
+        self.router.attach(stage)
+
+    async def test_saying_something_marks_her_as_the_last_to_speak(self):
+        async def send(event):
+            pass
+
+        await self.listen()
+        self.attach(send)
+        self.assertTrue((await self.say()).startswith("queued"))
         self.assertIsNotNone(self.router.sisters.get(TOKEN_A)["last_spoke"])
-        writer.close()
+
+    async def test_words_that_never_reached_the_page_do_not_mark_her(self):
+        # Review #364: an unaddressed reply must not go to a sister nobody heard.
+        async def send(event):
+            raise ConnectionError("page closed")
+
+        await self.listen()
+        self.assertEqual(await self.say(), "no renderer")
+        self.assertIsNone(self.router.sisters.get(TOKEN_A)["last_spoke"])
+        self.attach(send)
+        with self.assertLogs("controller.agent", "WARNING"):
+            self.assertEqual(await self.say(), "no renderer")
+        self.assertIsNone(self.router.sisters.get(TOKEN_A)["last_spoke"])
+
+    async def test_a_reconnect_closes_the_old_socket(self):
+        old, _ = await self.listen()
+        await self.listen(ticket="353")
+        self.assertEqual(await asyncio.wait_for(old.read(), 2), b"")
+        self.assertEqual([s["ticket"] for s in self.router.sisters.list()], ["353"])
+
+    async def test_a_line_that_is_closing_or_full_refuses_a_push(self):
+        # Review #364: asyncio drops a write to a closing line without raising,
+        # and buffers without a limit for a sister who has stopped reading.
+        await self.listen()
+        big = {"type": "message", "text": "x" * 60_000}
+        results = [self.router.sisters.push(TOKEN_A, big) for _ in range(100)]
+        self.assertTrue(results[0])
+        self.assertFalse(results[-1])
+        self.assertLess(results.count(True) * 60_000, 4 * MAX_LINE)
+
+        reader, _ = await self.listen()
+        self.server.close()  # closes the bridge's end; her entry is still there
+        self.assertIsNotNone(self.router.sisters.get(TOKEN_A))
+        self.assertFalse(self.router.sisters.push(TOKEN_A, {"type": "message", "text": "hi"}))
 
     async def test_the_mcp_server_listens_and_reconnects_after_a_bridge_restart(self):
         messages = []
@@ -340,6 +424,116 @@ class RefusedLineTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(task.cancel)
         await asyncio.sleep(0.3)
         self.assertEqual(len(connections), 1)
+
+    async def attempts(self, handler, **options):
+        """How often listen_forever connects to this fake bridge within 0.4 s."""
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        path, connections = Path(root.name) / "agent.sock", []
+
+        async def client(reader, writer):
+            connections.append(await reader.readline())
+            try:
+                await handler(reader, writer)
+            finally:
+                writer.close()
+
+        server = await asyncio.start_unix_server(client, str(path))
+        self.addCleanup(server.close)
+        heard = []
+        task = asyncio.create_task(listen_forever(
+            path, lambda: registration(TOKEN_A, "Claude Code", branch=None, env={}),
+            heard.append, retry=0.01, refused_retry=5, **options))
+        await asyncio.sleep(0.4)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return len(connections), heard
+
+    async def test_a_bridge_that_closes_during_the_handshake_is_retried_soon(self):
+        # Review #367: a restart is not a refusal, so no 60 s wait.
+        async def restarting(reader, writer):
+            pass
+
+        connections, _ = await self.attempts(restarting)
+        self.assertGreater(connections, 2)
+
+    async def test_a_bridge_that_never_answers_the_handshake_is_retried(self):
+        async def stalled(reader, writer):
+            await reader.read()  # until she gives up
+
+        with mock.patch.object(mcp_server, "HANDSHAKE_TIMEOUT", 0.05, create=True):
+            connections, _ = await self.attempts(stalled)
+        self.assertGreater(connections, 1)
+
+    async def test_she_reads_a_line_as_long_as_the_bridge_may_send(self):
+        text = "x" * 100_000  # over asyncio's 64 KiB default, under MAX_LINE
+
+        async def chatty(reader, writer):
+            writer.write(b'{"result": "listening"}\n')
+            writer.write(json.dumps({"type": "message", "text": text}).encode() + b"\n")
+            await writer.drain()
+            await reader.read()
+
+        _, heard = await self.attempts(chatty)
+        self.assertEqual([len(message["text"]) for message in heard], [len(text)])
+
+
+class ServeLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    """Review #366: when the listening line may push into the MCP session."""
+
+    async def run_server(self, drive):
+        import anyio
+        from contextlib import asynccontextmanager
+        from mcp.shared.message import SessionMessage
+        from mcp.types import JSONRPCMessage
+
+        to_server, server_in = anyio.create_memory_object_stream(10)
+        server_out, from_server = anyio.create_memory_object_stream(10)
+
+        @asynccontextmanager
+        async def fake_stdio():
+            yield server_in, server_out
+
+        state = {"started": 0, "stopped": 0}
+
+        async def fake_listen(path, who, on_message):
+            state["started"] += 1
+            state["on_message"] = on_message
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)  # cleaning up takes a turn of the loop
+                state["stopped"] += 1
+
+        async def send(**message):
+            await to_server.send(SessionMessage(JSONRPCMessage.model_validate(
+                {"jsonrpc": "2.0", **message})))
+            await asyncio.sleep(0.05)
+
+        server = mcp_server.build_server("/nonexistent", "Claude Code", channel=True)
+        with mock.patch("mcp.server.stdio.stdio_server", fake_stdio), \
+                mock.patch.object(mcp_server, "listen_forever", fake_listen):
+            task = asyncio.create_task(
+                mcp_server._run(server, "/nonexistent", TOKEN_A, "Claude Code", True))
+            await asyncio.sleep(0.05)
+            await drive(send, state)
+            to_server.close()
+            await asyncio.wait_for(task, 2)
+        from_server.close()
+        return state
+
+    async def test_she_listens_only_once_the_session_is_initialised(self):
+        async def drive(send, state):
+            self.assertEqual(state["started"], 0)
+            await send(id=1, method="initialize", params={
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"}})
+            self.assertEqual(state["started"], 0)
+            await send(method="notifications/initialized")
+            self.assertEqual(state["started"], 1)
+
+        state = await self.run_server(drive)
+        self.assertEqual(state["stopped"], 1)  # awaited before the server returns
 
 
 if __name__ == "__main__":

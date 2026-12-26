@@ -677,6 +677,7 @@ socket was used, so the user's running bridge was not touched.
 | --- | --- | --- |
 | **Paseo** | This Paseo-run Claude Code session registered (`Yidhari Claude Code · feat/353-end-to-end`, with its Paseo ID). `resolve("353")` picked it, and `deliver()` returned `queued` | ✅ The prompt arrived as the session's next turn, after the running turn ended, with the bracketed note on its own first line. The sister answered aloud with `say` |
 | **Channel** | The user started `claude --strict-mcp-config --mcp-config <scratch config> --dangerously-load-development-channels server:yidhari` and accepted the prompt. No `YIDHARI_CHANNEL` was set | ✅ The server found the flag in its parent processes and registered with `channel: true`. `deliver()` returned `sent`, and her `say` reached the bridge **7.0 s** later |
+| **Typed from the page** | The user typed a message in the chat box, with the page on Auto | ✅ It arrived as a queued Paseo prompt marked "typed in Yidhari's avatar chat" |
 | **Voice from the page** | With R4 built, the user said "Hi Yidhari, please do something cute." on the live mic. The page was on Auto with one sister listening (this Paseo-run session) | ✅ It arrived in the session as a queued Paseo prompt marked "by voice through Yidhari's avatar", and the sister answered aloud |
 
 - **Channel detection works with no setup.** The parent-process check alone

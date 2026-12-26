@@ -661,14 +661,15 @@ sends the message through one adapter. It never sends to anyone else.
 | Sister | Adapter | What the bridge reports |
 | --- | --- | --- |
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
-| Has a Gemini conversation ID (#363) | **Gemini:** `agy --conversation <id> --input-format stream-json --output-format stream-json`, with the framed prompt on stdin | `queued` once `agy` exits `0` with a `result` event of `status: SUCCESS` for that exact conversation, or its error. A channel sister is tried first, then Gemini, then Paseo |
+| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
-| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
-| Neither | none | `no-adapter`: she says she can't reach that sister |
+| Has a Gemini conversation ID (#363) | **Gemini:** `agy --conversation <id> --input-format stream-json --output-format stream-json`, with the framed prompt on stdin | `queued` once `agy` exits `0` with a `result` event of `status: SUCCESS` and matching `conversation_id`, or its error |
+| None of the above | none | `no-adapter`: she says she can't reach that sister |
 | Not listening any more | none | `gone` |
 
-A sister started as a channel is tried first, because she asked for it when
-she was started.
+Adapters are tried in the order above (`ADAPTER_ORDER`: `channel` → `muse` →
+`paseo` → `gemini`), so live Paseo-managed Antigravity sisters stay on
+`paseo send` rather than falling back to headless `agy --conversation`.
 
 **How a server knows it is a channel.** Claude Code does not tell its MCP
 servers. The probe on 2026-12-26 (Claude Code 2.1.345) showed the same
@@ -754,19 +755,30 @@ say that only the first bracketed line is the avatar's.
 - The prompt goes on `stdin` as a JSON `user` event, never on the command
   line and with no temp file. Only the validated conversation UUID follows
   `--conversation`.
-- No shell is used, and `GEMINI_CONVERSATION_ID` plus `ANTIGRAVITY_*` session
-  and CSRF variables are stripped from the subprocess environment so `agy`
-  never leaks another session's token or state.
+- No shell is used, and `GEMINI_CONVERSATION_ID`, `PASEO_AGENT_ID`, plus all
+  `ANTIGRAVITY_*` variables are stripped from the subprocess environment so
+  `agy` never leaks another session's token, Paseo ID or state.
 - `--dangerously-skip-permissions` is never passed; headless mode soft-denies
   any tool requiring approval, so a routed message can never approve a
   permission prompt.
 - Only exit `0` with a terminal `result` event whose `status` is `"SUCCESS"`
-  and whose `conversation_id` matches the target counts as delivered. A
-  failure is reported for that sister and never retried to another one.
+  and whose `conversation_id` explicitly matches the target counts as
+  delivered. `stdout` is streamed line-by-line (parsing only `result` lines)
+  with bounded `stderr`, and `agy` runs in its own process group so timeouts
+  or cancellations tear down both `agy` and any child tools (`SIGTERM`, then
+  `SIGKILL`). A failure is reported for that sister and never retried to
+  another one.
 - Messages for one sister are sent one at a time, in order, with a 120-second
-  limit. Because standalone `agy` does not export `ANTIGRAVITY_CONVERSATION_ID`
-  to its MCP servers, run `.venv/bin/python -m controller.gemini_chat` from
-  inside the target conversation (or pass `GEMINI_CONVERSATION_ID`) to opt in.
+  turn limit (since headless `agy` runs the full turn before returning its
+  `result` event). Because standalone `agy` does not export
+  `ANTIGRAVITY_CONVERSATION_ID` to its MCP servers, run
+  `.venv/bin/python -m controller.gemini_chat` from inside the target
+  conversation (or export `GEMINI_CONVERSATION_ID` to `mcp_server.py` for a
+  single unified listener). When using `controller.gemini_chat` alongside
+  Gemini's speech MCP server, keep the Gemini listener entry
+  (`Yidhari Gemini · <branch> · <suffix>`) pinned in **To** so Auto does not
+  jump to the speech-only MCP entry after `say`/`report` and `@ticket` does
+  not ask "Which of me?" (same boundary as `controller.codex_chat`).
 
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.

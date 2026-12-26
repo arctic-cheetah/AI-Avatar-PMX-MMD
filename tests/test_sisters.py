@@ -237,6 +237,12 @@ class RegistrationPayloadTests(unittest.TestCase):
                                      "muse": MUSE_ID})
         self.assertEqual(info["label"], "Yidhari Muse · muse d9d35c")
 
+    def test_the_default_label_uses_the_gemini_id_when_none_is_sent(self):
+        # #394 review: omitting label in listen keeps the stable gemini suffix.
+        info = clean_registration({"tool": "listen", "session": TOKEN_A, "source": "Gemini",
+                                   "gemini": GEMINI_ID})
+        self.assertEqual(info["label"], "Yidhari Gemini · gemini 958812")
+
     def test_an_older_server_without_a_muse_field_still_registers(self):
         registry = SisterRegistry()
         info = {"session": TOKEN_A, "source": "Muse", "ticket": None, "label": "Yidhari Muse",

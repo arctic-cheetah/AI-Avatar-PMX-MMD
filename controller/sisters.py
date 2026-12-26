@@ -121,7 +121,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its seven fields or raise ValueError."""
+    """Check a listen request; return its eight fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -151,7 +151,7 @@ def clean_registration(request):
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse),
+        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse, gemini=gemini),
         "paseo": paseo,
         "channel": channel,
         "muse": muse,

@@ -5,6 +5,12 @@ Run `python -m controller.gemini_chat` from inside that conversation (where
 It keeps a listening line open on the avatar bridge so the bridge's `gemini`
 adapter delivers voice and typed messages with Paseo's #372 approval flow
 (full note once, then a short tag).
+
+Because standalone `agy` does not pass `ANTIGRAVITY_CONVERSATION_ID` to its
+MCP server, Gemini's speech MCP server retains its own speech-only registration.
+Pin this listener entry (`Yidhari Gemini · <branch> · <suffix>`) in **To** for
+voice and typed follow-ups so Auto does not switch to the speech-only entry
+after a reply (same pattern as `controller.codex_chat`).
 """
 
 from __future__ import annotations
@@ -31,7 +37,11 @@ def local_conversation(env, conversation=None):
     """Return the validated target Gemini conversation UUID, never guessing."""
     if env.get("PASEO_AGENT_ID"):
         raise GeminiChatError("Use the existing Paseo route for this session.")
-    raw = conversation or env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID") or ""
+    raw = (
+        conversation
+        if conversation is not None
+        else env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID") or ""
+    )
     if not isinstance(raw, str) or not GEMINI_ID.fullmatch(raw):
         raise GeminiChatError(
             "Run this from inside the target Gemini conversation or pass --conversation <uuid>."

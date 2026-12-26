@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import tempfile
 
 from controller.sisters import GEMINI_ID, MUSE_ID, PASEO_ID, TICKET, clean, resolve
@@ -32,16 +33,12 @@ MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
 GEMINI_TIMEOUT = 120.0  # seconds for one `agy --conversation <id>` turn
-GEMINI_STRIP_ENV = (
-    "GEMINI_CONVERSATION_ID",
-    "ANTIGRAVITY_CONVERSATION_ID",
-    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
-    "ANTIGRAVITY_TRAJECTORY_ID",
-    "ANTIGRAVITY_LS_ADDRESS",
-    "ANTIGRAVITY_CSRF_TOKEN",
-    "ANTIGRAVITY_SOURCE_METADATA",
-    "ANTIGRAVITY_AGENT",
-)
+MAX_GEMINI_LINE = 1024 * 1024  # cap a single stream-json line while streaming stdout
+MAX_STDERR_BYTES = 4096  # cap buffered stderr while draining a subprocess
+# Explicit dispatch order (#363 / #394 review): live native doors first
+# (Claude Code channel, live Muse queue, live Paseo-managed queue), then
+# standalone headless `agy --conversation`.
+ADAPTER_ORDER = ("channel", "muse", "paseo", "gemini")
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
@@ -115,11 +112,82 @@ def note_tag(via, approval):
     return f"[Yidhari avatar · {via} · approvals {'on' if approval else 'off'}]"
 
 
-async def _stop(process):
-    """Kill a queued-adapter call and wait for it, whether or not it has just ended."""
+async def _stop(process, *, group=False):
+    """Stop a queued-adapter call and wait for it, whether or not it has just ended.
+    When group=True (started with start_new_session=True), signal the whole process
+    group with SIGTERM first and fall back to SIGKILL so child tools are reaped."""
+    if group and process.returncode is None and hasattr(os, "killpg"):
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(process.wait(), 0.5)
+            return
+        except asyncio.TimeoutError:
+            pass
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(process.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError):
         process.kill()
     await process.wait()
+
+
+async def _read_bounded(stream, limit=MAX_STDERR_BYTES):
+    """Drain a subprocess stream without unbounded memory growth."""
+    chunks = bytearray()
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            return bytes(chunks)
+        remaining = limit - len(chunks)
+        if remaining > 0:
+            chunks.extend(chunk[:remaining])
+
+
+async def _read_gemini_result(stream):
+    """Stream NDJSON stdout line-by-line, parsing only lines that mention a
+    terminal result event so verbose turns stay flat in memory and CPU."""
+    result = None
+    buf = bytearray()
+    oversized = False
+
+    def handle(line):
+        nonlocal result
+        if b'"result"' not in line:
+            return
+        try:
+            event = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            return
+        if (isinstance(event, dict) and event.get("event") == "result"
+                and isinstance(event.get("result"), dict)):
+            result = event["result"]
+
+    while True:
+        chunk = await stream.read(65536)
+        if not chunk:
+            if buf and not oversized:
+                handle(bytes(buf))
+            return result
+        start = 0
+        while True:
+            nl = chunk.find(b"\n", start)
+            if nl == -1:
+                piece = chunk[start:]
+                if not oversized:
+                    if len(buf) + len(piece) > MAX_GEMINI_LINE:
+                        buf.clear()
+                        oversized = True
+                    else:
+                        buf.extend(piece)
+                break
+            piece = chunk[start:nl]
+            if not oversized:
+                if len(buf) + len(piece) <= MAX_GEMINI_LINE:
+                    buf.extend(piece)
+                    handle(bytes(buf))
+                buf.clear()
+            oversized = False
+            start = nl + 1
 
 
 async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOUT):
@@ -223,8 +291,9 @@ async def run_gemini(conversation_id, prompt, agy=None, env=None, timeout=GEMINI
     if not agy:
         raise GeminiError("agy is not installed")
     env = dict(os.environ if env is None else env)
-    for key in GEMINI_STRIP_ENV:
-        env.pop(key, None)  # never inherit another session's ID or CSRF token
+    for key in list(env):
+        if key in ("GEMINI_CONVERSATION_ID", "PASEO_AGENT_ID") or key.startswith("ANTIGRAVITY_"):
+            env.pop(key, None)  # never inherit another session's ID, Paseo agent or CSRF token
     payload = (json.dumps({"event": "user", "message": {"content": prompt}},
                           ensure_ascii=False) + "\n").encode("utf-8")
     try:
@@ -232,38 +301,54 @@ async def run_gemini(conversation_id, prompt, agy=None, env=None, timeout=GEMINI
             agy, "--conversation", target, "--input-format", "stream-json",
             "--output-format", "stream-json",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, env=env,
+            stderr=asyncio.subprocess.PIPE, env=env, start_new_session=True,
         )
     except OSError as error:
         raise GeminiError(f"cannot run agy ({error.strerror or error})") from None
+
+    async def drive():
+        if process.stdin is not None:
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                process.stdin.write(payload)
+                await process.stdin.drain()
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+        res, err_bytes = await asyncio.gather(
+            _read_gemini_result(process.stdout),
+            _read_bounded(process.stderr),
+        )
+        await process.wait()
+        return res, err_bytes
+
     try:
-        out, err = await asyncio.wait_for(process.communicate(payload), timeout)
+        result, err = await asyncio.wait_for(drive(), timeout)
     except asyncio.TimeoutError:
-        await _stop(process)
+        await _stop(process, group=True)
         raise GeminiError(f"agy did not answer in time ({timeout:g} s)") from None
     except BaseException:  # cancelled: the page went away
-        await _stop(process)
+        await _stop(process, group=True)
         raise
-    result = None
-    for line in out.decode("utf-8", errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("event") == "result" and isinstance(event.get("result"), dict):
-            result = event["result"]
+    stderr_detail = clean(err.decode("utf-8", errors="replace"))[:200]
     if isinstance(result, dict):
         returned = result.get("conversation_id")
         if isinstance(returned, str) and returned and returned.lower() != target:
             raise GeminiError("agy replied for another conversation")
         if process.returncode == 0 and result.get("status") == "SUCCESS":
+            if not isinstance(returned, str) or returned.lower() != target:
+                raise GeminiError("agy replied without a matching conversation ID")
             return
         detail = clean(str(result.get("error") or ""))[:200]
-        status = result.get("status")
-        raise GeminiError(detail or (f"agy said {status}" if status else f"agy exited with {process.returncode}"))
-    detail = clean(err.decode("utf-8", errors="replace"))[:200]
-    if detail:
-        raise GeminiError(detail)
+        raw_status = result.get("status")
+        status = clean(str(raw_status))[:100] if raw_status is not None else ""
+        if detail:
+            raise GeminiError(detail)
+        if status and status != "SUCCESS":
+            raise GeminiError(f"agy said {status}")
+        if stderr_detail:
+            raise GeminiError(stderr_detail)
+        raise GeminiError(f"agy exited with {process.returncode}")
+    if stderr_detail:
+        raise GeminiError(stderr_detail)
     if process.returncode != 0:
         raise GeminiError(f"agy exited with {process.returncode}")
     raise GeminiError("agy returned no result")
@@ -313,12 +398,12 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
     if sister.get("muse"):
         return await _queued(registry, session, sister["muse"], send_muse, MuseError,
                              "muse", text, via, approval, note, message_id)
-    if sister.get("gemini"):
-        return await _queued(registry, session, sister["gemini"], send_gemini, GeminiError,
-                             "gemini", text, via, approval, note, message_id)
     if sister["paseo"]:
         return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
                              "paseo", text, via, approval, note, message_id)
+    if sister.get("gemini"):
+        return await _queued(registry, session, sister["gemini"], send_gemini, GeminiError,
+                             "gemini", text, via, approval, note, message_id)
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
@@ -366,13 +451,10 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
 
 
 def _adapter(sister):
-    if sister["channel"]:
-        return "channel"
-    if sister.get("muse"):
-        return "muse"
-    if sister.get("gemini"):
-        return "gemini"
-    return "paseo" if sister["paseo"] else None
+    for name in ADAPTER_ORDER:
+        if sister.get(name):
+            return name
+    return None
 
 
 def sisters_frame(registry, chat):

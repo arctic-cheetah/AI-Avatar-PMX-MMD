@@ -43,6 +43,26 @@ class LocalConversationTests(unittest.TestCase):
             with self.assertRaises(GeminiChatError, msg=(env, arg)):
                 local_conversation(env, conversation=arg)
 
+    def test_explicit_empty_conversation_does_not_fall_back_to_env(self):
+        # #394 review: --conversation "" must fail validation, not silently use env.
+        with self.assertRaises(GeminiChatError):
+            local_conversation({"ANTIGRAVITY_CONVERSATION_ID": GEMINI_ID}, conversation="")
+
+    def test_main_check_prints_ready_message_without_listening(self):
+        import io
+        from unittest import mock
+        from controller import gemini_chat
+
+        buf = io.StringIO()
+        with mock.patch("sys.argv", ["gemini_chat", "--check", "--conversation", GEMINI_ID]), \
+                mock.patch.dict("os.environ", {}, clear=True), \
+                mock.patch("shutil.which", return_value="/usr/bin/agy"), \
+                mock.patch("sys.stdout", buf):
+            gemini_chat.main()
+        out = buf.getvalue()
+        self.assertIn(GEMINI_ID, out)
+        self.assertIn("/usr/bin/agy", out)
+
 
 class AttachTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

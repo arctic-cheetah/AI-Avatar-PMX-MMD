@@ -20,7 +20,7 @@ class PitchOptions(unittest.TestCase):
 @unittest.skipIf(np is None, 'needs the Applio array dependency')
 class PitchRepair(unittest.TestCase):
     def render(self, *, low=10, gap=7, lead=8, source=200, pitch=0, enabled=True,
-               bends=(), method='rmvpe', right=200, left=200, pad=5):
+               bends=(), method='rmvpe', right=200, left=200, pad=5, interrupt=None):
         # A real unvoiced stop before the low island must remain unvoiced.
         scale = 2 ** (pitch / 12)
         start = pad + 8 + lead
@@ -32,6 +32,9 @@ class PitchRepair(unittest.TestCase):
         x[(start - lead) * 160:start * 160] = 0
         span = slice(start * 160, end * 160)
         x[span] = np.sin(2 * np.pi * source * t[span])
+        if interrupt is not None:
+            hop = slice((start + low + 1) * 160, (start + low + 2) * 160)
+            x[hop] = np.sin(2 * np.pi * interrupt * t[hop])
         original = track.copy()
 
         class Pipeline:
@@ -58,6 +61,13 @@ class PitchRepair(unittest.TestCase):
                 fixed, _ = self.render(pad=pad, pitch=pitch)
                 np.testing.assert_allclose(fixed, 200 * 2 ** (pitch / 12), atol=2)
 
+    def test_follows_a_modest_source_rise_inside_the_missing_region(self):
+        fixed, _ = self.render(source=220)
+        self.assertGreater(fixed[8], 214)
+        self.assertLessEqual(fixed.max(), 220)
+        self.assertAlmostEqual(fixed[0], 200, delta=3)
+        self.assertAlmostEqual(fixed[-1], 200, delta=3)
+
     def test_repair_precedes_expressive_bends(self):
         fixed, _ = self.render(bends=[[.16, .32, 6., .5]])
         self.assertGreater(fixed[8], 275)
@@ -65,7 +75,7 @@ class PitchRepair(unittest.TestCase):
 
     def test_leaves_unsupported_or_ambiguous_tracks_alone(self):
         for case in [dict(enabled=False), dict(method='crepe'), dict(low=0),
-                     dict(source=80), dict(source=0), dict(source=3500),
+                     dict(interrupt=0), dict(interrupt=3500), dict(source=80), dict(source=0), dict(source=3500),
                      dict(left=0), dict(right=0), dict(right=310),
                      dict(lead=20), dict(gap=20), dict(low=30), dict(low=1)]:
             with self.subTest(case=case):

@@ -7,6 +7,7 @@ const A = 'a'.repeat(16);
 const B = 'b'.repeat(16);
 const SISTER_A = { session: A, label: 'Yidhari Claude Code · feat/352-x', ticket: '352', source: 'Claude Code', adapter: 'channel' };
 const SISTER_B = { session: B, label: 'Yidhari Codex · alice/ops-57-x', ticket: 'OPS-57', source: 'Codex', adapter: 'paseo' };
+const SISTER_G = { session: 'c'.repeat(16), label: 'Yidhari Gemini · feat/363-gemini-channel · 958812', ticket: '363', source: 'Gemini', adapter: 'gemini' };
 
 test('@57 and @OPS-57 address a ticket and leave the rest of the message', () => {
   assert.deepEqual(typedAddress('@57 run the tests'), { address: '57', text: 'run the tests' });
@@ -29,10 +30,11 @@ test('the route frame carries only what is set', () => {
 });
 
 test('the sister list is checked and labels are capped', () => {
-  const list = parseSisters({ type: 'sisters', chat: true, sisters: [SISTER_A, { ...SISTER_B, label: 'x'.repeat(200) }] });
+  const list = parseSisters({ type: 'sisters', chat: true, sisters: [SISTER_A, { ...SISTER_B, label: 'x'.repeat(200) }, SISTER_G] });
   assert.equal(list.chat, true);
   assert.deepEqual(list.sisters[0], SISTER_A);
   assert.equal(list.sisters[1].label.length, 80);
+  assert.deepEqual(list.sisters[2], SISTER_G);
   for (const bad of [{ chat: 'yes', sisters: [] }, { chat: true, sisters: 'no' },
     { chat: true, sisters: [{ ...SISTER_A, session: 'nope' }] },
     { chat: true, sisters: [{ ...SISTER_A, adapter: 'email' }] },
@@ -59,7 +61,7 @@ test('each result has a plain status', () => {
   assert.equal(routedStatus({ result: 'none', reason: 'gone' }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'gone', label }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'none', reason: 'no-sisters' }), 'No sister is listening · it stayed here');
-  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel or through Paseo`);
+  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel, through Paseo or in Gemini`);
   assert.equal(routedStatus({ result: 'error', message: 'agent not found' }), "Couldn't send: agent not found");
 });
 

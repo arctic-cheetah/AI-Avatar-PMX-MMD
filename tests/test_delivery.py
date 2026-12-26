@@ -9,7 +9,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from controller.delivery import MAX_MESSAGE, PaseoError, clean_message, deliver, framed, run_paseo
+from controller.delivery import (
+    GeminiError,
+    MAX_MESSAGE,
+    PaseoError,
+    clean_message,
+    deliver,
+    framed,
+    note_tag,
+    run_gemini,
+    run_paseo,
+    sisters_frame,
+)
 from controller.mcp_server import (
     CHANNEL_INSTRUCTIONS,
     channel_enabled,
@@ -21,11 +32,13 @@ from controller.sisters import SisterRegistry, clean
 
 A, B = "a" * 16, "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
+GEMINI_ID = "5a55d0d2-8201-46cd-9328-2ecaed958812"
 
 
-def info(session, paseo=None, channel=False):
+def info(session, paseo=None, channel=False, gemini=None):
     return {"session": session, "source": "Claude Code", "ticket": "353",
-            "label": "Yidhari Claude Code · feat/353-x", "paseo": paseo, "channel": channel}
+            "label": "Yidhari Claude Code · feat/353-x", "paseo": paseo, "channel": channel,
+            "gemini": gemini}
 
 
 class CleanMessageTests(unittest.TestCase):
@@ -75,9 +88,13 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.registry = SisterRegistry(clock=lambda: 1.0)
         self.lines = {A: [], B: []}
         self.sent = []
+        self.gemini_sent = []
 
     async def send_paseo(self, agent_id, prompt):
         self.sent.append((agent_id, prompt))
+
+    async def send_gemini(self, conversation_id, prompt):
+        self.gemini_sent.append((conversation_id, prompt))
 
     def add(self, session, **kwargs):
         self.registry.register(info(session, **kwargs), self.lines[session].append)
@@ -203,6 +220,77 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["result"], "error")
         self.assertEqual(self.lines[A], [])
 
+    async def test_a_gemini_sister_follows_the_paseo_approval_and_note_once_flow(self):
+        self.add(A, gemini=GEMINI_ID)
+        r1 = await deliver(self.registry, A, "first", "voice", send_gemini=self.send_gemini)
+        r2 = await deliver(self.registry, A, "second", "voice", send_gemini=self.send_gemini)
+        r3 = await deliver(self.registry, A, "yes", "voice", send_gemini=self.send_gemini, approval=True)
+        r4 = await deliver(self.registry, A, "go", "voice", send_gemini=self.send_gemini, approval=True)
+        r5 = await deliver(self.registry, A, "again", "voice", send_gemini=self.send_gemini,
+                           approval=True, note="every")
+        r6 = await deliver(self.registry, A, "off now", "voice", send_gemini=self.send_gemini, approval=False)
+        self.assertEqual([(r["result"], r["adapter"]) for r in (r1, r2, r3, r4, r5, r6)],
+                         [("queued", "gemini")] * 6)
+        self.assertEqual([p for _, p in self.gemini_sent], [
+            framed("first", "voice", approval=False),
+            f"{note_tag('voice', False)}\n\nsecond",
+            framed("yes", "voice", approval=True),
+            f"{note_tag('voice', True)}\n\ngo",
+            framed("again", "voice", approval=True),
+            framed("off now", "voice", approval=False),
+        ])
+        self.assertEqual(sisters_frame(self.registry, chat=False)["sisters"][0]["adapter"], "gemini")
+
+    async def test_a_gemini_failure_is_reported_not_rerouted_and_not_counted_as_noted(self):
+        self.add(A, gemini=GEMINI_ID)
+        self.add(B, channel=True)
+
+        async def failing(conversation_id, prompt):
+            raise GeminiError("conversation not found")
+
+        result = await deliver(self.registry, A, "lost", "voice", send_gemini=failing)
+        self.assertEqual((result["result"], result["adapter"]), ("error", "gemini"))
+        self.assertIn("conversation not found", result["message"])
+        self.assertEqual(self.lines[B], [])
+        # Because the failed send did not deliver, the next message still carries the full note.
+        ok = await deliver(self.registry, A, "retry", "voice", send_gemini=self.send_gemini)
+        self.assertEqual(ok["result"], "queued")
+        self.assertEqual(self.gemini_sent, [(GEMINI_ID, framed("retry", "voice"))])
+
+    async def test_gemini_adapter_order_is_channel_then_gemini_then_paseo(self):
+        self.add(A, gemini=GEMINI_ID, paseo=PASEO_ID)
+        result = await deliver(self.registry, A, "hi", "typed",
+                               send_paseo=self.send_paseo, send_gemini=self.send_gemini)
+        self.assertEqual((result["result"], result["adapter"]), ("queued", "gemini"))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.gemini_sent), 1)
+        self.add(B, channel=True, gemini=GEMINI_ID)
+        ch = await deliver(self.registry, B, "hi", "typed", send_gemini=self.send_gemini)
+        self.assertEqual((ch["result"], ch["adapter"]), ("sent", "channel"))
+
+    async def test_messages_for_one_gemini_sister_go_in_order_one_at_a_time(self):
+        self.add(A, gemini=GEMINI_ID)
+        release = asyncio.Event()
+        order = []
+
+        async def slow(conversation_id, prompt):
+            words = prompt.rpartition("\n\n")[2]
+            order.append(f"start {words}")
+            if words == "one":
+                await release.wait()
+            order.append(f"end {words}")
+            self.gemini_sent.append((conversation_id, prompt))
+
+        t1 = asyncio.create_task(deliver(self.registry, A, "one", "typed", send_gemini=slow))
+        t2 = asyncio.create_task(deliver(self.registry, A, "two", "typed", send_gemini=slow))
+        await asyncio.sleep(0.02)
+        self.assertEqual(order, ["start one"])
+        release.set()
+        self.assertEqual([r["result"] for r in await asyncio.gather(t1, t2)], ["queued", "queued"])
+        self.assertEqual(order, ["start one", "end one", "start two", "end two"])
+        self.assertEqual([p == framed(w, "typed") for (_, p), w in zip(self.gemini_sent, ("one", "two"))],
+                         [True, False])
+
 
 FAKE_PASEO = """#!/bin/sh
 out="$(dirname "$0")/record.json"
@@ -276,6 +364,124 @@ class RunPaseoTests(unittest.IsolatedAsyncioTestCase):
         self.paseo.write_text("#!/bin/sh\nexec sleep 5\n")
         with self.assertRaises(PaseoError) as caught:
             await run_paseo(PASEO_ID, "hi", paseo=str(self.paseo), timeout=0.2)
+        self.assertIn("time", str(caught.exception))
+
+
+FAKE_AGY = """#!/bin/sh
+out="$(dirname "$0")/record.json"
+exec python3 -I -c '
+import json, os, sys
+out, args = sys.argv[1], sys.argv[2:]
+stdin_text = sys.stdin.read()
+stripped_keys = [
+    "GEMINI_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+    "ANTIGRAVITY_TRAJECTORY_ID",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "ANTIGRAVITY_SOURCE_METADATA",
+    "ANTIGRAVITY_AGENT",
+]
+json.dump({
+    "args": args,
+    "stdin": stdin_text,
+    "env": {k: os.environ.get(k) for k in stripped_keys},
+}, open(out, "w"))
+conv = args[args.index("--conversation") + 1] if "--conversation" in args else ""
+mode = os.environ.get("MODE", "ok")
+if mode == "ok":
+    print(json.dumps({"event": "init", "conversation_id": conv}))
+    print(json.dumps({"event": "result", "result": {"conversation_id": conv, "status": "SUCCESS", "response": "ok"}}))
+elif mode == "error_status":
+    print(json.dumps({"event": "result", "result": {"conversation_id": conv, "status": "ERROR", "error": "conversation not found"}}))
+elif mode == "wrong_conv":
+    print(json.dumps({"event": "result", "result": {"conversation_id": "00000000-0000-4000-8000-000000000000", "status": "SUCCESS", "response": "wrong"}}))
+elif mode == "no_result":
+    print(json.dumps({"event": "init", "conversation_id": conv}))
+elif mode == "fail_exit":
+    sys.stderr.write("agy failed badly\\n")
+    sys.exit(2)
+' "$out" "$@"
+"""
+
+
+class RunGeminiTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.agy = Path(self.root.name) / "agy"
+        self.agy.write_text(FAKE_AGY)
+        self.agy.chmod(0o700)
+        self.record = Path(self.root.name) / "record.json"
+
+    async def test_the_prompt_goes_on_stdin_not_on_the_command_line(self):
+        env = {
+            **os.environ,
+            "GEMINI_CONVERSATION_ID": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "ANTIGRAVITY_CONVERSATION_ID": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "ANTIGRAVITY_ROOT_CONVERSATION_ID": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "ANTIGRAVITY_TRAJECTORY_ID": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "ANTIGRAVITY_LS_ADDRESS": "localhost:9999",
+            "ANTIGRAVITY_CSRF_TOKEN": "top-secret-token",
+            "ANTIGRAVITY_SOURCE_METADATA": "{}",
+            "ANTIGRAVITY_AGENT": "1",
+        }
+        await run_gemini(GEMINI_ID, "-rf secret words", agy=str(self.agy), env=env)
+        record = json.loads(self.record.read_text())
+        self.assertEqual(record["args"], [
+            "--conversation", GEMINI_ID,
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+        ])
+        self.assertNotIn("-rf secret words", " ".join(record["args"]))
+        self.assertNotIn("--dangerously-skip-permissions", record["args"])
+        payload = json.loads(record["stdin"].strip())
+        self.assertEqual(payload, {"event": "user", "message": {"content": "-rf secret words"}})
+        self.assertTrue(all(v is None for v in record["env"].values()), record["env"])
+
+    async def test_non_success_or_mismatched_conversation_raises(self):
+        for mode, expected in (
+            ("error_status", "conversation not found"),
+            ("wrong_conv", "another conversation"),
+            ("no_result", "result"),
+            ("fail_exit", "agy failed badly"),
+        ):
+            with self.subTest(mode=mode):
+                with self.assertRaises(GeminiError) as caught:
+                    await run_gemini(GEMINI_ID, "hi", agy=str(self.agy),
+                                     env={**os.environ, "MODE": mode})
+                self.assertIn(expected, str(caught.exception).lower())
+
+    async def test_a_missing_agy_raises(self):
+        with self.assertRaises(GeminiError):
+            await run_gemini(GEMINI_ID, "hi", agy=str(Path(self.root.name) / "nope"))
+
+    async def test_only_a_gemini_conversation_id_reaches_the_command_line(self):
+        for bad in ("--help", "", GEMINI_ID + " --now", None):
+            with self.assertRaises(GeminiError, msg=bad):
+                await run_gemini(bad, "hi", agy=str(self.agy))
+        self.assertFalse(self.record.exists())
+
+    async def test_a_cancelled_send_leaves_no_agy_running(self):
+        pid_file = Path(self.root.name) / "pid"
+        self.agy.write_text(f'#!/bin/sh\necho $$ > "{pid_file}.new"\n'
+                            f'mv "{pid_file}.new" "{pid_file}"\nexec sleep 5\n')
+        task = asyncio.create_task(run_gemini(GEMINI_ID, "hi", agy=str(self.agy)))
+        until = time.monotonic() + 2
+        while not pid_file.exists() and time.monotonic() < until:
+            await asyncio.sleep(0.02)
+        pid = int(pid_file.read_text())
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    async def test_a_hung_agy_times_out(self):
+        self.agy.write_text("#!/bin/sh\nexec sleep 5\n")
+        with self.assertRaises(GeminiError) as caught:
+            await run_gemini(GEMINI_ID, "hi", agy=str(self.agy), timeout=0.2)
         self.assertIn("time", str(caught.exception))
 
 

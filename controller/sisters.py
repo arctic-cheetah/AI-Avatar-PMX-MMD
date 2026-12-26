@@ -54,12 +54,24 @@ def ticket_from_branch(branch):
     return None
 
 
-def sister_label(source, session, branch=None):
-    """How a sister is shown: provider plus branch, or a short session when she
-    has no ticket. For example "Yidhari Claude Code · feat/353-registry"."""
-    tail = branch if ticket_from_branch(branch) else f"session {session[:6]}"
-    label = f"Yidhari {source} · {tail}"
-    return label if len(label) <= MAX_LABEL else label[: MAX_LABEL - 1] + "…"
+SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a label
+
+
+def sister_label(source, session, branch=None, paseo=None):
+    """How a sister is shown: provider plus branch, then a short ID so two
+    sisters on one branch never look alike, for example
+    "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
+    agent ID's prefix, else her session's. Without a ticket she is shown by a
+    short session, plus her Paseo prefix if she has one."""
+    paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
+    if ticket_from_branch(branch):
+        head, short = f"Yidhari {source} · {branch}", paseo_id or session[:SHORT_ID]
+    else:
+        head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
+    tail = f" · {short}" if short else ""
+    if len(head) + len(tail) > MAX_LABEL:
+        head = head[: MAX_LABEL - len(tail) - 1] + "…"  # the ID at the end is always kept
+    return head + tail
 
 
 def clean(text):

@@ -40,9 +40,10 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
     "ci", "style", "revert", "release", "hotfix", "bugfix", "bug", "issue", "wip",
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 # Antigravity / Gemini conversation IDs are UUIDs too (#363).
 GEMINI_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "gemini")
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "gemini")
 UPDATABLE = ("ticket", "label")
 
 
@@ -59,22 +60,31 @@ def ticket_from_branch(branch):
     return None
 
 
-SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a label
+SHORT_ID = 6  # display only, never a routing key
 
 
-def sister_label(source, session, branch=None, paseo=None, gemini=None):
+def sister_label(source, session, branch=None, paseo=None, muse=None, gemini=None, *, thread_suffix=None):
     """How a sister is shown: provider plus branch, then a short ID so two
-    sisters on one branch never look alike, for example
-    "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
-    agent ID's prefix, else the end of her Gemini conversation ID (#363, stable
-    across MCP restarts), else her session's. Without a ticket she is shown by
-    a short session, plus her Paseo prefix if she has one."""
+    sisters on one branch never look alike, keeping the ID when the label is
+    clipped, for example "Yidhari Claude Code · feat/353-registry · ae9348".
+    The ID is the end of her Muse session ID (#363) if she has one, else her
+    Paseo agent ID's prefix, else the end of her Gemini conversation ID (#363),
+    else a standalone Codex thread suffix, else her session's. Without a
+    ticket, Muse, Gemini and standalone Codex sisters are shown by their
+    stable suffixes; anyone else is shown by a short session, plus her Paseo
+    prefix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
+    muse_id = muse.lower()[-SHORT_ID:] if muse else None
     gemini_id = gemini.lower()[-SHORT_ID:] if gemini else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or gemini_id or session[:SHORT_ID]
+        head, short = (f"Yidhari {source} · {branch}",
+                       muse_id or paseo_id or gemini_id or thread_suffix or session[:SHORT_ID])
+    elif muse_id:
+        head, short = f"Yidhari {source} · muse {muse_id}", None
     elif gemini_id and not paseo_id:
         head, short = f"Yidhari {source} · gemini {gemini_id}", None
+    elif thread_suffix and not paseo_id:
+        head, short = f"Yidhari {source} · thread {thread_suffix}", None
     else:
         head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
     tail = f" · {short}" if short else ""
@@ -111,7 +121,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its six fields or raise ValueError."""
+    """Check a listen request; return its seven fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -127,6 +137,11 @@ def clean_registration(request):
     channel = request.get("channel", False)
     if not isinstance(channel, bool):
         raise ValueError("channel must be true or false")
+    muse = request.get("muse")
+    if muse is not None:
+        if not isinstance(muse, str) or not MUSE_ID.fullmatch(muse):
+            raise ValueError("muse must be a Muse session ID")
+        muse = muse.lower()
     gemini = request.get("gemini")
     if gemini is not None:
         if not isinstance(gemini, str) or not GEMINI_ID.fullmatch(gemini):
@@ -136,9 +151,10 @@ def clean_registration(request):
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")) or sister_label(source, session),
+        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse),
         "paseo": paseo,
         "channel": channel,
+        "muse": muse,
         "gemini": gemini,
     }
 
@@ -151,6 +167,11 @@ def clean_update(request):
     if label:
         fields["label"] = label
     return fields
+
+
+def updated_notes(notes, key):
+    """Keep acknowledged input sources only for the current approval setting."""
+    return {had for had in notes if had[1] == key[1]} | {key}
 
 
 class SisterRegistry:
@@ -182,7 +203,7 @@ class SisterRegistry:
         handle = object()
         previous = self.sisters.get(session)
         self.sisters[session] = {
-            "info": {key: info.get(key) for key in FIELDS},  # older servers send no gemini
+            "info": {key: info.get(key) for key in FIELDS},  # older servers omit newer adapter keys
             "push": push,
             "close": close,
             "handle": handle,
@@ -233,7 +254,7 @@ class SisterRegistry:
         full note comes again each time the user changes the setting."""
         entry = self.sisters.get(session)
         if entry is not None:
-            entry["notes"] = {had for had in entry["notes"] if had[1] == key[1]} | {key}
+            entry["notes"] = updated_notes(entry["notes"], key)
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""

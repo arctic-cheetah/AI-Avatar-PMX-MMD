@@ -357,7 +357,16 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         self.stage.enqueue(self.say("Done. [relieved] All tests pass.", "happy", 0.8))
         await settle()
         self.assertEqual(self.speech.spoken, [[("Done.", "happy", 0.8),
-                                               ("All tests pass.", "relieved", 1.0)]])
+                                               ("All tests pass.", "relieved", 0.8)]])
+
+    async def test_inline_tag_takes_the_call_weight_and_explicit_strength_wins(self):
+        # #351: [mood] without :n uses the say weight; [mood:n] wins; no weight means 1.0.
+        self.stage.enqueue(self.say("[happy] Hi. [relieved:0.3] Done. [thinking] Hm.", None, 0.5))
+        self.stage.enqueue(self.say("[happy] Plain."))
+        await settle()
+        self.assertEqual(self.speech.spoken, [
+            [("Hi.", "happy", 0.5), ("Done.", "relieved", 0.3), ("Hm.", "thinking", 0.5)],
+            [("Plain.", "happy", 1.0)]])
 
     async def test_waits_behind_chat_reply(self):
         self.stage.chat_started()

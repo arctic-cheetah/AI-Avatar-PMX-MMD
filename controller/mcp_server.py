@@ -36,7 +36,7 @@ from controller.agent import (
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
-from controller.sisters import GEMINI_ID, PASEO_ID, sister_label, ticket_from_branch
+from controller.sisters import GEMINI_ID, MUSE_ID, PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -90,6 +90,11 @@ INSTRUCTIONS = (
     "Hold each expression long enough to feel natural and keep both appropriate "
     "to the emotional tone. Very short replies may use one expression. "
     "This applies within each spoken reply, not across separate replies. "
+    "Strength: [mood:0.5] sets an inline mood to half strength, for example "
+    "[soft-smile:0.5] Done. [thinking:0.4] One more check. Prefer quiet moods at "
+    "about 0.4 to 0.6 and use full strength only when the words carry it. In say, "
+    "an inline [mood] without :n uses the call's weight; in report narration it is "
+    "full strength, so write [mood:0.5]. "
     "Keep the full written report intact; put spoken expressions in spoken_text. "
     "Gestures: where they fit the words, add inline action tags to a spoken "
     "reply, each right before the words it goes with, such as [@tilt-left] "
@@ -121,7 +126,9 @@ Returns at once with "queued u-<id>" ("queued u-<id> text-only" when speech
 is off); it never waits for playback. Pass the ID to get_utterance_status to
 learn whether it played. mood is an optional
 expression for the start (any mood listed under set_mood); weight is its
-intensity from 0 to 1. Inline tags such as [relieved] change mood mid-text.
+intensity from 0 to 1. Inline tags such as [relieved] change mood mid-text;
+without a strength they use weight, and [relieved:0.5] sets their own
+(for example "[soft-smile:0.5] Done. [thinking:0.4] One more check.").
 Inline action tags such as [@tilt-left] or [@pose:<name>] start a gesture with
 the words after them (at most {max_actions} per reply; only gestures marked
 (speech) under play_action play while she speaks). Tags are never spoken.
@@ -292,12 +299,14 @@ async def push_channel(write_stream, message):
         LOG.debug("The session has ended: dropped a channel message")
 
 
-def registration(session, source, branch=None, env=None, channel=False):
+def registration(session, source, branch=None, env=None, channel=False, *, thread_suffix=None):
     """#353: the listen line that tells the bridge who this sister is."""
     env = os.environ if env is None else env
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
+    muse = env.get("MUSE_SESSION_ID")  # #363: Muse's exact session ID for this server
+    muse = muse.lower() if isinstance(muse, str) and MUSE_ID.fullmatch(muse) else None
     raw_gemini = env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID")
     gemini = raw_gemini.lower() if isinstance(raw_gemini, str) and GEMINI_ID.fullmatch(raw_gemini) else None
     return {
@@ -305,9 +314,11 @@ def registration(session, source, branch=None, env=None, channel=False):
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": sister_label(source, session, branch, paseo, gemini=gemini),
+        "label": sister_label(source, session, branch, paseo, muse=muse, gemini=gemini,
+                              thread_suffix=thread_suffix),
         "paseo": paseo,
         "channel": bool(channel),
+        "muse": muse,
         "gemini": gemini,
     }
 

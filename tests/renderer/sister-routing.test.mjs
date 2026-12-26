@@ -43,6 +43,11 @@ test('the sister list is checked and labels are capped', () => {
   }
 });
 
+test('a muse sister is a known adapter (#363)', () => {
+  const muse = { session: 'c'.repeat(16), label: 'Yidhari Muse · feat/363-x · d9d35c', ticket: '363', source: 'Muse', adapter: 'muse' };
+  assert.deepEqual(parseSisters({ type: 'sisters', chat: false, sisters: [muse] }).sisters, [muse]);
+});
+
 test('a routed reply is checked', () => {
   assert.equal(parseRouted({ type: 'routed', ref: 'r1', result: 'sent', label: 'Yidhari X', session: A }).result, 'sent');
   assert.deepEqual(parseRouted({ type: 'routed', ref: 'r1', result: 'choose', sisters: [SISTER_A] }).sisters, [SISTER_A]);
@@ -61,7 +66,7 @@ test('each result has a plain status', () => {
   assert.equal(routedStatus({ result: 'none', reason: 'gone' }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'gone', label }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'none', reason: 'no-sisters' }), 'No sister is listening · it stayed here');
-  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel, through Paseo or in Gemini`);
+  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel, through Paseo, in Muse or in Gemini`);
   assert.equal(routedStatus({ result: 'error', message: 'agent not found' }), "Couldn't send: agent not found");
 });
 

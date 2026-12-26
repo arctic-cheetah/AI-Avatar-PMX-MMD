@@ -127,8 +127,10 @@ class TagParser:
     their closing bracket. finish() discards an unfinished block.
     """
 
-    def __init__(self, catalog, actions=None):
+    def __init__(self, catalog, actions=None, default_weight=1.0):
         self.catalog = catalog
+        # #351: strength of an inline [mood] with no :n; an explicit [mood:n] wins.
+        self.default_weight = default_weight
         # Animation actions (#269): [@name] and [@pose:name], at most MAX_ACTIONS per reply.
         self.actions = default_actions() if actions is None else actions
         self.action_count = 0
@@ -167,7 +169,7 @@ class TagParser:
                 match = None if self.overflow else TAG.fullmatch(self.pending)
                 name = match and resolve_mood(self.catalog, match[1])
                 if name:
-                    weight = float(match[2]) if match[2] is not None else 1.0
+                    weight = float(match[2]) if match[2] is not None else self.default_weight
                     if math.isfinite(weight):
                         events.append(
                             {
@@ -1103,6 +1105,7 @@ async def handle_connection(socket, args, catalog):
                     "greet",
                     "wake",
                     "settings",
+                    "voice",
                     "playback",
                     "state",
                     "senses",
@@ -1172,6 +1175,28 @@ async def handle_connection(socket, args, catalog):
                     LOG.info("Speech buffering: %s", mode)
                     # One voice, one mode: every page hears the change (#279 review).
                     reply = {"type": "settings", "speechBuffering": mode}
+                    for page in list(pages):
+                        try:
+                            await page(reply)
+                        except ConnectionClosed:
+                            pass
+                    continue
+                if request["type"] == "voice":
+                    # Opt-in voice options (#314): true/false, null for the launch flag,
+                    # or no key to ask which value is in use.
+                    if speech_settings is None:
+                        continue
+                    if "questionPitchFill" not in request:
+                        await send({"type": "voice", "questionPitchFill": speech_settings.question_pitch_fill})
+                        continue
+                    value = request["questionPitchFill"]
+                    if value is None:
+                        value = bool(getattr(args, "question_pitch_fill", False))
+                    if not isinstance(value, bool):
+                        raise ValueError("Invalid voice option")
+                    speech_settings.question_pitch_fill = value
+                    LOG.info("Question pitch fill: %s", "on" if value else "off")
+                    reply = {"type": "voice", "questionPitchFill": value}
                     for page in list(pages):
                         try:
                             await page(reply)
@@ -1552,6 +1577,10 @@ def build_parser():
         help='Kokoro: give "Aww"/"Ooh" a rise-then-fall pitch contour (RVC F0 bend).',
     )
     parser.add_argument(
+        "--repair-pitch-dropouts", action="store_true",
+        help="Repair brief RMVPE pitch drops when the source supports a higher pitch. Off by default.",
+    )
+    parser.add_argument(
         "--bend-ceiling-hz",
         type=float,
         help="Limit combined upward bends to one octave and this frequency in Hz. "
@@ -1660,6 +1689,13 @@ def build_parser():
         help="Question lift in semitones (-12 to 12). A non-default value overrides the 340 Hz target.",
     )
     parser.add_argument(
+        "--question-pitch-fill",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Kokoro: give pitch to a breathy last question word that RVC's pitch detector "
+             "dropped, so its rise can act (#314; opt-in pending listening).",
+    )
+    parser.add_argument(
         "--interjection-hold",
         type=float,
         default=0.0,
@@ -1754,6 +1790,7 @@ def speech_settings(args):
         exclaim_gain=args.exclaim_gain,
         emphasis=args.emphasis and not plain,
         interjection_contours=args.interjection_contours and not plain,
+        repair_pitch_dropouts=args.repair_pitch_dropouts,
         bend_ceiling_hz=args.bend_ceiling_hz,
         interjection_bend=args.interjection_bend,
         interjection_hold=args.interjection_hold,
@@ -1767,6 +1804,7 @@ def speech_settings(args):
         hesitation_question_bend=args.hesitation_question_bend,
         affection_intensifier_bend=args.affection_intensifier_bend,
         question_rise_bend=args.question_rise_bend,
+        question_pitch_fill=args.question_pitch_fill,
         quote_voice=args.quote_voice and not plain,
         dynamic_emphasis=args.dynamic_emphasis and not plain,
         drawl_bend=args.drawl_bend,

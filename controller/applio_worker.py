@@ -40,6 +40,17 @@ MAX_PITCH_SHIFT = 12  # semitones; mood prosody itself stays within ±2
 MAX_BENDS = 4         # pitch bends per sentence
 MAX_BEND = 12.0       # semitones at a bend's peak; beyond ~+15 st total RVC turns rough
 BEND_PEAK = 0.4       # a bend rises to its peak 40 % of the way through its span
+# Question pitch fill (#314): voice a breathy last word that RMVPE dropped.
+FILL_FLOOR_DB = -35.  # quieter frames (re the loudest frame) count as silence
+FILL_LOW_HZ = 900.    # voiced frames keep most of their energy below this
+FILL_LOW_SHARE = .6   # /s/ and /f/ measured 0.00-0.09, the breathy /i/ 0.81-0.96
+FILL_WINDOW = 320     # samples each side of a frame (40 ms at 16 kHz)
+FILL_THRESHOLD = .005  # second RMVPE pass; Applio's own threshold is 0.03
+FILL_RANGE = 7.       # semitones from the clip's median pitch that count as plausible
+FILL_REACH = 25       # frames beyond the word searched for plausible neighbours
+# A filled word's rise sounded breathy and rough at +9.5 to +11.7 st (27 Dec 2026).
+FILL_MAX_RISE = 5.    # semitones from the filled word's first voiced frame to its peak
+FILL_MAX_STEP = 1.    # semitones between neighbouring voiced frames of a filled word
 
 
 RVC_DEVICES = ('auto', 'gpu', 'cpu')
@@ -95,6 +106,106 @@ def validate_bends(bends) -> None:
             raise ValueError('a bend peak must be between 0.05 and 1 of its span')
         if not 0 <= start < end <= 60 or abs(semitones) > MAX_BEND:
             raise ValueError(f'bend needs 0 <= start < end <= 60 s and at most ±{MAX_BEND} semitones')
+
+
+def validate_fills(fills) -> None:
+    """Check question pitch-fill spans: up to MAX_BENDS [start, end] in source seconds."""
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(fills, list) or len(fills) > MAX_BENDS:
+        raise ValueError(f'fill must be a list of up to {MAX_BENDS} [start, end]')
+    for span in fills:
+        if not isinstance(span, (list, tuple)) or len(span) != 2 or not all(map(number, span)):
+            raise ValueError('expected fill [start, end] in seconds')
+        if not 0 <= span[0] < span[1] <= 60:
+            raise ValueError('fill needs 0 <= start < end <= 60 s')
+
+
+def _low_pass(samples, rate: float, cutoff: float) -> list[float]:
+    """Fourth-order Butterworth low-pass: two cascaded biquads (Q 0.541 and 1.307)."""
+    out = [float(v) for v in samples]
+    w = 2 * math.pi * cutoff / rate
+    for q in (.5412, 1.3066):
+        alpha, cos = math.sin(w) / (2 * q), math.cos(w)
+        a0 = 1 + alpha
+        b0 = b2 = (1 - cos) / 2 / a0
+        b1, a1, a2 = (1 - cos) / a0, -2 * cos / a0, (1 - alpha) / a0
+        x1 = x2 = y1 = y2 = 0.
+        for i, value in enumerate(out):
+            y = b0 * value + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2, x1, y2, y1 = x1, value, y1, y
+            out[i] = y
+    return out
+
+
+def _ac_energy(values) -> float:
+    """Mean power after removing the mean (Kokoro can leave a near-DC offset under /f/)."""
+    if not values:
+        return 0.
+    mean = sum(values) / len(values)
+    return sum((v - mean) ** 2 for v in values) / len(values)
+
+
+def frame_voicing(x, frames, hop: int, rate: float, window: int = FILL_WINDOW):
+    """Per analysis frame of ``x``: level in dB re the loudest frame, and the
+    share of energy below FILL_LOW_HZ (only for ``frames``, a list of indices)."""
+    x = [float(v) for v in x]
+    loudest = max((_ac_energy(x[c - window:c + window]) for c in range(window, len(x) - window, hop)),
+                  default=0.)
+    levels, shares = {}, {}
+    for i in frames:
+        lo, hi = max(0, i * hop - window), min(len(x), i * hop + window)
+        total = _ac_energy(x[lo:hi])
+        if hi <= lo or loudest <= 0 or total <= 0:
+            levels[i], shares[i] = -math.inf, 0.
+            continue
+        levels[i] = 10 * math.log10(total / loudest)
+        warm = max(0, lo - window)  # let the filter settle before the window
+        low = _low_pass(x[warm:hi], rate, FILL_LOW_HZ)[lo - warm:]
+        shares[i] = _ac_energy(low) / total
+    return levels, shares
+
+
+def fill_voiced_gaps(f0, span: range, levels: dict, shares: dict, candidates=None):
+    """Pitch for the zero frames of ``span`` that look voiced, or None to leave ``f0`` alone.
+
+    Acts only when such frames are more than half of the span (RMVPE lost most
+    of the word), so edges of silence and mostly pitched words stay as they are. ``candidates()`` may give a low-threshold pitch track; values
+    within FILL_RANGE semitones of the median are used, others interpolated.
+    """
+    gaps = [i for i in span if f0[i] <= 0
+            and levels.get(i, -math.inf) >= FILL_FLOOR_DB and shares.get(i, 0.) >= FILL_LOW_SHARE]
+    if 2 * len(gaps) <= len(span):
+        return None
+    pitched = sorted(float(v) for v in f0 if v > 0)
+    if not pitched:
+        return None
+    median = pitched[len(pitched) // 2]
+    def plausible(hz):
+        return hz > 0 and abs(12 * math.log2(hz / median)) <= FILL_RANGE
+    track = [float(v) for v in f0]
+    if candidates is not None:
+        low = candidates()
+        for i in gaps:
+            if i < len(low) and plausible(float(low[i])):
+                track[i] = float(low[i])
+    lo, hi = max(0, span.start - FILL_REACH), min(len(track), span.stop + FILL_REACH)
+    anchors = [i for i in range(lo, hi) if plausible(track[i])]
+    if not anchors:
+        return None
+    filled = [float(v) for v in f0]
+    for i in gaps:
+        if plausible(track[i]):
+            filled[i] = track[i]
+            continue
+        before = [j for j in anchors if j < i]
+        after = [j for j in anchors if j > i]
+        if before and after:
+            j, k = before[-1], after[0]
+            filled[i] = track[j] * (track[k] / track[j]) ** ((i - j) / (k - j))
+        else:
+            filled[i] = track[before[-1] if before else after[0]]
+    return filled
 
 
 def bend_shape(t: float, start: float, end: float, peak: float = BEND_PEAK) -> float:
@@ -169,20 +280,169 @@ def limit_bend(hz: float, factor: float, ceiling_hz: float) -> float:
     return min(hz * min(factor, 2.0), max(hz, ceiling_hz))
 
 
-def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None = None) -> bool:
+def detector_candidates(pipe, x, frames: int, call: dict):
+    """A lazy low-threshold RMVPE track in the same units as Applio's F0 (pitch shift applied)."""
+    def run():
+        if call.get('f0_method', 'rmvpe') != 'rmvpe' or 'rmvpe' not in getattr(pipe, 'f0_models', {}):
+            return []
+        samples = [float(v) for v in x]
+        ordered = sorted(abs(v) for v in samples)
+        scale = ordered[min(len(ordered) - 1, int(.999 * (len(ordered) - 1)))] if ordered else 0.
+        if scale <= 0:
+            return []
+        audio = [v / scale for v in samples]  # Applio normalises the same way before RMVPE
+        if hasattr(x, 'dtype'):
+            import numpy
+            audio = numpy.asarray(audio, dtype=numpy.float32)
+        shift = 2 ** (call.get('pitch', 0) / 12)
+        try:
+            low = pipe.f0_models['rmvpe'].get_f0(audio, filter_radius=FILL_THRESHOLD)
+        except Exception as error:  # interpolate instead of failing the sentence
+            print(f'Question pitch fill: RMVPE pass failed ({type(error).__name__}); '
+                  'interpolating.', file=sys.stderr)
+            return []
+        return [float(v) * shift for v in list(low)[:frames]]
+    return run
+
+
+def cap_filled_rise(curve, span, base, plausible=lambda i: True, max_rise: float = FILL_MAX_RISE,
+                    max_step: float = FILL_MAX_STEP) -> None:
+    """Limit a filled word's rise in place, measured from ``base(first)``: the pitch of
+    its first believable voiced frame before any bend. The contour above that note is
+    scaled so its peak is at most ``max_rise`` semitones up (same shape, no flat top),
+    then it climbs from that note in steps of at most ``max_step``. Frames for which
+    ``plausible(i)`` is false (creak an octave low) are left alone."""
+    voiced = [i for i in span if curve[i] > 0 and plausible(i)]
+    if not voiced:
+        return
+    start = float(base(voiced[0]))
+    rise = max(12 * math.log2(curve[i] / start) for i in voiced)
+    if rise > max_rise:
+        for i in voiced:
+            semitones = 12 * math.log2(curve[i] / start)
+            if semitones > 0:
+                curve[i] = start * 2 ** (semitones * max_rise / rise / 12)
+    previous = start
+    for i in voiced:
+        semitones = max(-max_step, min(max_step, 12 * math.log2(curve[i] / previous)))
+        curve[i] = previous * 2 ** (semitones / 12)
+        previous = curve[i]
+
+
+def fill_pitch(pipe, x, f0, fills, call: dict):
+    """Apply every fill span to ``f0``; returns the new curve (or None if nothing
+    changed) and the spans of frames that were filled."""
+    step, offset = pipe.window / pipe.sample_rate, pipe.t_pad / pipe.sample_rate
+    curve, acted = [float(v) for v in f0], []
+    for start, end in fills:
+        inside = [i for i in range(len(curve)) if start < i * step - offset < end]  # as the bends
+        span = range(inside[0], inside[-1] + 1) if inside else range(0)
+        if not any(curve[i] <= 0 for i in span):
+            continue
+        samples = x.tolist() if hasattr(x, 'tolist') else x
+        levels, shares = frame_voicing(samples, list(span), pipe.window, pipe.sample_rate)
+        filled = fill_voiced_gaps(curve, span, levels, shares,
+                                  detector_candidates(pipe, x, len(curve), call))
+        if filled is not None:
+            curve = filled
+            acted.append(span)
+    return (curve if acted else None), acted
+
+
+def _source_pitch(audio, start, end, expected, floor):
+    """Check every 10 ms hop against the unshifted source, including missing frames."""
+    import numpy as np
+
+    # A 40 ms Hann window resolves the expected fundamental from the low island.
+    # Check the central hop separately so nearby vowels cannot bridge silence.
+    centres = np.arange(start, end) * 160
+    if centres[0] < 320 or centres[-1] + 320 > len(audio):
+        return None
+    frames = audio[centres[:, None] + np.arange(-320, 320)]
+    hops = frames[:, 320:480]
+    power = np.mean(hops ** 2, axis=1)
+    # Reject short noisy consonants that the longer window would smear out.
+    roughness = np.mean(np.diff(hops, axis=1) ** 2, axis=1)
+    if not np.all((power > floor) & (roughness < .25 * power)):
+        return None
+    spectrum = np.abs(np.fft.rfft(frames * np.hanning(640), n=1600)) ** 2
+    hz = np.arange(spectrum.shape[1]) * 10
+    band = (hz >= .75 * expected) & (hz <= 1.25 * expected)
+    fundamental = spectrum[:, band].sum(axis=1)
+    low = spectrum[:, (hz >= 50) & (hz <= 120)].sum(axis=1)
+    if not np.all((fundamental > .08 * spectrum.sum(axis=1)) & (fundamental > 2 * low)):
+        return None
+    return np.median(hz[band][spectrum[:, band].argmax(axis=1)])
+
+
+def _repair_dropouts(audio, f0, pad, pitch):
+    """Interpolate a brief low island and trailing gap between similar voiced anchors.
+
+    Work only on Applio's 16 kHz / 160 sample grid. RMVPE has already applied
+    the semitone shift, so undo it for detection only. Never use reflected
+    padding as evidence for either anchor.
+    """
+    import numpy as np
+
+    scale = 2 ** (pitch / 12)
+    hz = f0 / scale
+    stop = min(len(f0), (len(audio) - pad) // 160)
+    first = (pad + 159) // 160
+    low = (hz[first:stop] >= 50) & (hz[first:stop] <= 105)
+    edges = np.flatnonzero(np.diff(low, prepend=False, append=False)) + first
+    repaired = f0
+    floor = None
+    for start, gap in edges.reshape(-1, 2):
+        if not 4 <= gap - start <= 15:
+            continue
+        # Skip a preceding unvoiced stop (e.g. /p/). Only the gap AFTER the
+        # low frames is eligible for repair, and only with sustained voicing.
+        left = start - 1
+        while left >= first and hz[left] == 0 and start - left <= 10:
+            left -= 1
+        end = gap
+        while end < stop and hz[end] == 0 and end - gap < 8:
+            end += 1
+        if left < first or end == stop or end == gap or end - start > 20:
+            continue
+        a, b = float(hz[left]), float(hz[end])
+        if not (155 <= min(a, b) and max(a, b) <= min(310, 1.25 * min(a, b))):
+            continue
+        if floor is None:
+            floor = 1e-4 * np.max(np.abs(audio)) ** 2  # -40 dB relative to peak
+        expected = (a + b) / 2
+        estimate = _source_pitch(audio, start, end, expected, floor)
+        if estimate is None:
+            continue
+        if repaired is f0:
+            repaired = f0.copy()
+        # Follow the source most strongly in the middle. Limit the
+        # deviation from the interpolated pitch to 10% in either direction.
+        u = np.linspace(0, 1, end - start + 2)[1:-1]
+        baseline = a + (b - a) * u
+        target = np.clip(estimate, .9 * baseline, 1.1 * baseline)
+        repaired[start:end] = scale * (baseline + (target - baseline) * np.sin(np.pi * u) ** 2)
+    return repaired
+
+
+def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None = None,
+                    repair_pitch_dropouts: bool = False, current_fills=lambda: ()) -> bool:
     """Wrap ``pipeline_class.get_f0`` so the F0 curve is bent by ``current_bends()``.
 
     Applio builds the F0 curve and its coarse version in ``get_f0``; the wrapper
-    multiplies the bends into the float curve and rebuilds the coarse one. It is
-    installed only when ``get_f0(self, x, p_len, ...)`` looks as expected, so a
+    optionally repairs RMVPE dropouts before applying bends and rebuilding
+    the coarse curve. It is installed only when ``get_f0(self, x, p_len, ...)`` looks as expected, so a
     changed Applio speaks without bends instead of failing. Returns True if active.
+    Before bending, ``current_fills()`` spans may give pitch to a breathy word
+    RMVPE dropped (#314, ``fill_voiced_gaps``).
     """
     original = getattr(pipeline_class, 'get_f0', None)
     if original is None or not callable(original):
         return False
     original = getattr(original, '__bend_original__', original)
     try:
-        names = list(inspect.signature(original).parameters)[:3]
+        signature = inspect.signature(original)
+        names = list(signature.parameters)[:3]
     except (TypeError, ValueError):
         return False
     if names != ['self', 'x', 'p_len']:
@@ -190,9 +450,32 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
 
     def get_f0(pipe, x, p_len, *args, **kwargs):
         coarse, f0 = original(pipe, x, p_len, *args, **kwargs)
-        bends = current_bends()
-        if not bends:
+        bends, fills = current_bends(), current_fills()
+        source = f0
+        if repair_pitch_dropouts and pipe.sample_rate == 16000 and pipe.window == 160:
+            options = signature.bind(pipe, x, p_len, *args, **kwargs)
+            options.apply_defaults()
+            params = options.arguments
+            if (params.get('f0_method') == 'rmvpe' and 'pitch' in params
+                    and not params.get('f0_autotune') and not params.get('proposed_pitch')):
+                f0 = _repair_dropouts(x, f0, pipe.t_pad, params['pitch'])
+        if not bends and not fills and f0 is source:
             return coarse, f0
+        capped = []
+        if fills:
+            try:
+                call = signature.bind(pipe, x, p_len, *args, **kwargs)
+                call.apply_defaults()
+                arguments = dict(call.arguments)
+            except TypeError:
+                arguments = {}
+            filled, capped = fill_pitch(pipe, x, f0, fills, arguments)
+            if filled is not None:
+                f0 = filled
+        if not bends:
+            if f0 is source:
+                return coarse, f0
+            bends = ()
         step, offset = pipe.window / pipe.sample_rate, pipe.t_pad / pipe.sample_rate
         factors = bend_factors(len(f0), step, offset, [b for b in bends if len(b) < 5])
         for bend in bends:
@@ -202,11 +485,18 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
             bent = [float(value) * factor for value, factor in zip(f0, factors)]
         else:
             bent = [limit_bend(float(value), factor, ceiling_hz) for value, factor in zip(f0, factors)]
+        if capped:  # only words the fill changed (#314), measured on believable pitch
+            pitched = sorted(float(v) for v in f0 if v > 0)
+            median = pitched[len(pitched) // 2]
+            def believable(i):
+                return abs(12 * math.log2(float(f0[i]) / median)) <= FILL_RANGE if f0[i] > 0 else False
+            for span in capped:
+                cap_filled_rise(bent, span, lambda i: float(f0[i]), believable)
         new_coarse = coarse_pitch(bent, pipe.f0_mel_min, pipe.f0_mel_max)
-        if hasattr(f0, 'dtype'):  # Applio's numpy arrays; keep their types
+        if hasattr(source, 'dtype'):  # Applio's numpy arrays; keep their types
             import numpy
             return (numpy.asarray(new_coarse, dtype=coarse.dtype),
-                    numpy.asarray(bent, dtype=f0.dtype))
+                    numpy.asarray(bent, dtype=source.dtype))
         return new_coarse, bent
 
     get_f0.__bend_original__ = original
@@ -248,6 +538,8 @@ class Pipeline:
         try:
             bends = request.get('bend', [])
             validate_bends(bends)
+            fills = request.get('fill', [])
+            validate_fills(fills)
             pitch = request.get('pitch', 0)
             # Per-sentence semitone shift from mood prosody; checked again here.
             if isinstance(pitch, bool) or not isinstance(pitch, int) or abs(pitch) > MAX_PITCH_SHIFT:
@@ -267,7 +559,8 @@ class Pipeline:
                 return
             started = time.perf_counter()
             await asyncio.get_running_loop().run_in_executor(
-                self.rvc_thread, self.convert, request['source'], request['output'], pitch, bends)
+                self.rvc_thread, self.convert, request['source'], request['output'], pitch, bends,
+                *((fills,) if fills else ()))
             self.reply({'id': request_id, 'ok': True, 'edgeSeconds': round(edge_seconds, 2),
                         'edgeRetries': retries, 'rvcSeconds': round(time.perf_counter() - started, 2)})
         except Exception as error:
@@ -342,23 +635,27 @@ class Worker:
             self.edge_tts = edge_tts
         self.settings = settings
         self.converter = VoiceConverter()
-        self.current_bends = ()
+        self.current_bends, self.current_fills = (), ()
         from rvc.infer.pipeline import Pipeline as RvcPipeline
         if not install_f0_bend(RvcPipeline, lambda: self.current_bends,
-                               ceiling_hz=settings.get('bend_ceiling_hz')):
-            print('Applio get_f0 changed; pitch bends are disabled.', file=sys.stderr)
+                               ceiling_hz=settings.get('bend_ceiling_hz'),
+                               repair_pitch_dropouts=settings.get('repair_pitch_dropouts', False),
+                               current_fills=lambda: self.current_fills):
+            print('Applio get_f0 changed; pitch bends, fills and dropout repair are disabled.',
+                  file=sys.stderr)
 
-    def convert(self, source: str, output: str, pitch: int = 0, bends=()) -> None:
+    def convert(self, source: str, output: str, pitch: int = 0, bends=(), fills=()) -> None:
         """Convert with the configured pitch plus a per-sentence semitone ``pitch`` shift.
 
         ``bends`` ([start, end, semitones] in source seconds) are bent into the F0
-        curve by the get_f0 wrapper while this conversion runs.
+        curve by the get_f0 wrapper while this conversion runs. ``fills``
+        ([start, end]) may first give pitch to a breathy question word (#314).
         """
-        self.current_bends = bends
+        self.current_bends, self.current_fills = bends, fills
         try:
             self._convert(source, output, pitch)
         finally:
-            self.current_bends = ()
+            self.current_bends, self.current_fills = (), ()
 
     def _convert(self, source: str, output: str, pitch: int) -> None:
         s = self.settings

@@ -404,8 +404,9 @@ in, so the router delivers through one **adapter per host**:
 | --- | --- | --- |
 | Claude Code | `claude/channel` push from her own `mcp_server.py` | ✅ server side spiked; CLI flag present |
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
-| Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
-| Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
+| Muse Code 1.5.5 | `muse session-message send --target <session> --json < body`; `muse sessions --json` lists live sessions | ✅ spiked 2026-12-27: a send to a live session returned `status: accepted` (queued behind its current turn); a made-up target returned `target_gone`. Her `mcp_server.py` inherits `MUSE_SESSION_ID`, so the mapping is exact, never guessed |
+| [Standalone Codex CLI](#standalone-codex-cli-363) | Opt-in listener for one loaded thread via the local app-server queue | CLI 0.177.4 and daemon 0.180.0 accepted a test message on 2026-12-27 |
+| ChatGPT desktop app | Needs a verified link to a specific open thread | Untested. The CLI check covers only the local CLI daemon |
 | GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
 | Gemini / Antigravity CLI (`agy` cli-1.6.4) | `agy --conversation <id> --input-format stream-json --output-format stream-json` with a `user` event on stdin | ✅ spiked 2026-12-27: appends a turn to that exact conversation (`status: SUCCESS`), refuses unknown IDs (`status: ERROR`, exit 1), and never puts the prompt on the command line. No push into an already-open standalone TUI (`--server` rejects headless mode); use Paseo for live Paseo-managed Antigravity sisters, or `python -m controller.gemini_chat` / `GEMINI_CONVERSATION_ID` to register a standalone conversation |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
@@ -418,6 +419,88 @@ in, so the router delivers through one **adapter per host**:
   tracked in #363.
 - **No adapter, no delivery.** For a host without one, she says "I can't reach
   that sister" and the message stays in the chat.
+
+### Standalone Codex CLI (#363)
+
+For a standalone local Codex CLI conversation, ask Codex to run the following
+**inside that conversation**, from the repository worktree. The first command
+checks the local daemon and thread without sending a message. The second
+keeps a listener running in the foreground. Use a background command session
+for the listener so the conversation can continue. A regular terminal outside
+Codex has no `CODEX_THREAD_ID`. Paseo sessions already have their own route.
+
+```bash
+.venv/bin/python -m controller.codex_chat --check
+.venv/bin/python -m controller.codex_chat
+```
+
+On Linux with a user systemd instance, this alternative starts one temporary
+listener in the current worktree. Use the path to your existing project Python
+if the worktree has no virtual environment. Choose a distinct unit name for
+each additional thread.
+
+```bash
+systemd-run --user --unit=yidhari-codex-363 --collect --same-dir \
+  --setenv=CODEX_THREAD_ID --property=Type=exec \
+  "$PWD/.venv/bin/python" -m controller.codex_chat
+systemctl --user status yidhari-codex-363
+```
+
+Select **Yidhari Codex CLI ·** `branch` **·** `thread suffix` in **To**.
+The last six characters of the Codex thread ID stay the same across
+listener restarts. Without a ticket the label reads
+`Yidhari Codex CLI · thread abc123` for a thread ending in `abc123`. This suffix is only a visual hint. The bridge uses
+a fresh session token, so select the entry again after a restart. Keep it
+pinned for voice and typed follow-ups. The speech MCP server retains its
+own registration, so Auto can pick the speech-only entry after a reply.
+A typed `@363 hello` also works when this listener is the only one on
+ticket 363. With Talk enabled, say “Hi Yidhari, can you hear me?” and check
+for the text in that exact conversation. An open ask still gets an unaddressed
+answer first.
+
+Stop with Ctrl+C in the foreground or the command below for the temporary
+service. The listener also exits on bridge disconnect or a failed check of
+the loaded thread (every 30 seconds and before sending). Reattach after a
+restart. Already queued messages remain in Codex.
+
+```bash
+systemctl --user stop yidhari-codex-363
+```
+
+**Protocol and limits**
+
+- The local listener gets a UUID from the command environment. It checks
+  `thread/loaded/list` and `thread/queue/list` over an owner-only Unix
+  WebSocket under `$CODEX_HOME/app-server-control` (default `~/.codex`).
+  The avatar sees a fresh channel session token. The full UUID stays local to
+  the Codex adapter. A branch, display name or most recent thread never
+  identifies the Codex destination.
+- The existing bridge pushes one message down that line. “Sent” confirms
+  the bridge write. The listener calls experimental `thread/queue/add`
+  with a fresh client message ID and checks the acknowledgement. A failure
+  triggers an error report and detaches the listener. Check the conversation
+  before retrying if the acknowledgement was lost.
+- Codex uses the same bracketed notes as Paseo (see #372 below). The
+  listener remembers each note only after Codex confirms the submission.
+  Older bridges omit the note preference, so Codex uses **Once, then a tag**
+  until the bridge supports the **Every message** override.
+  The adapter ignores permission requests, never
+  resumes a thread and never redirects or retries a message. It sends no
+  prompt on the command line. Codex still processes and stores a queued turn
+  as normal conversation input.
+- On 2026-12-27, the MCP process lacked the thread ID while commands run
+  from the thread had it. A plain line-oriented JSON probe to
+  `codex app-server proxy` timed out. The control socket accepted a WebSocket
+  handshake. On an isolated bridge, routing a synthetic typed message to
+  ticket 363 changed this running CLI thread's queue from zero to one. A
+  read-back matched the test marker and safety note. The queued message
+  then arrived as the next turn in the same CLI conversation.
+- Live voice messages from the avatar reached that conversation too. With
+  the page approval switch on, the first voice turn after reattaching carried
+  the full note. The next carried `[Yidhari avatar · voice · approvals on]`.
+  The approval reset and **Every message** checks used a fake Codex host.
+- The normal tests use a fake Unix WebSocket. To include the real read-only
+  check from a CLI thread, set `YIDHARI_TEST_CODEX=1` when running the tests.
 
 ### Router design (from the spike)
 
@@ -438,7 +521,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery ✅ | Three adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. **Gemini / Antigravity (#363):** the bridge runs `agy --conversation <id> --input-format stream-json --output-format stream-json` with the prompt on stdin, sharing Paseo's #372 full-note-once-then-tag approval flow |
+| R3 · Delivery ✅ | Four adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse (#363)** and **Gemini / Antigravity (#363)** add adapters on the same contract (below) |
 | R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
@@ -453,7 +536,7 @@ Each `mcp_server.py` opens one **listening line** on the agent socket when it
 starts. The line stays open for as long as the session runs:
 
 ```text
-mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, gemini, channel}──► bridge
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, gemini, channel}──► bridge
 bridge        ──{"result":"listening"}──► mcp_server.py
 bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
 mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
@@ -463,12 +546,14 @@ line closes   → she is unregistered
 - **Who she is.** `session` is the server's own token, the one it already
   sends with `say` and `report`. `source` is her provider, from the host's
   `--name` (`Claude Code`, `Codex`, `Gemini`, …). `paseo` is `PASEO_AGENT_ID`
-  when it is a valid Paseo agent ID. `gemini` is `GEMINI_CONVERSATION_ID` (or
-  `ANTIGRAVITY_CONVERSATION_ID`) when it is a valid Antigravity conversation
-  UUID (#363): standalone `agy` does not export the conversation ID to its MCP
-  servers, so opt in via that variable or run `python -m controller.gemini_chat`
-  from inside the conversation (where `ANTIGRAVITY_CONVERSATION_ID` is set).
-  `channel` stays `false` until R3.
+  when it is a valid Paseo agent ID. `muse` is `MUSE_SESSION_ID` when it is a
+  valid Muse session ID: the exact session `muse session-message send --target`
+  reaches, never a guess from the session list. `gemini` is
+  `GEMINI_CONVERSATION_ID` (or `ANTIGRAVITY_CONVERSATION_ID`) when it is a
+  valid Antigravity conversation UUID (#363): standalone `agy` does not export
+  the conversation ID to its MCP servers, so opt in via that variable or run
+  `python -m controller.gemini_chat` from inside the conversation (where
+  `ANTIGRAVITY_CONVERSATION_ID` is set). `channel` stays `false` until R3.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -578,6 +663,7 @@ sends the message through one adapter. It never sends to anyone else.
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
 | Has a Gemini conversation ID (#363) | **Gemini:** `agy --conversation <id> --input-format stream-json --output-format stream-json`, with the framed prompt on stdin | `queued` once `agy` exits `0` with a `result` event of `status: SUCCESS` for that exact conversation, or its error. A channel sister is tried first, then Gemini, then Paseo |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
+| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
 | Neither | none | `no-adapter`: she says she can't reach that sister |
 | Not listening any more | none | `gone` |
 
@@ -614,18 +700,23 @@ notification path".
 
 - Channel: `<channel source="yidhari" via="voice" message_id="m-…">the words</channel>`.
   The server's instructions explain it (below).
-- Paseo: a normal prompt, with the same explanation in a first line in
-  brackets.
+- Paseo and standalone Codex CLI receive a normal prompt with the full
+  note or a short tag on the first line (see #372 below).
+- Muse (#363): the same prompt as Paseo, word for word. Muse sisters follow
+  the Paseo approval flow exactly (#372): the full note once, then the short
+  tag, a fresh full note when approvals switch, and the full note every time
+  only when the page asks for it. The note is shared, so a sister reached by
+  Paseo once does not get it again through Muse.
 - Gemini (#363): the same prompt as Paseo, word for word. Gemini sisters follow
   the Paseo approval flow exactly (#372): the full note once, then the short
   tag (`[Yidhari avatar · voice · approvals off/on]`), a fresh full note when
   approvals or `via` switch, and the full note every time when the page asks
   for it. The note state is shared on the sister's registry entry.
 
-All say that the message came from the user through the avatar, that voice
-can be misheard or come from someone else in the room, that it is a chat
-message and never an approval, and that she should confirm before destructive
-or outward-facing actions and answer with `say` or `report`.
+By default, avatar messages are chat only. Voice can be misheard or come
+from someone else. Confirm destructive or outward-facing actions and answer
+with `say` or `report`. The optional declaration in #372 never answers a
+tool-permission prompt.
 
 **The words can't pose as the wrapper.** In a channel event, a `<channel` or
 `</channel` in the words becomes `&lt;channel` or `&lt;/channel`. The Paseo notes
@@ -643,6 +734,19 @@ say that only the first bracketed line is the avatar's.
   stopped.
 - Only a valid Paseo agent ID is put on the command line.
 - Messages for one sister are sent one at a time, in order.
+
+**Safety of the Muse call (#363).** The same rules as Paseo, adapted to stdin:
+
+- The prompt goes on stdin, never on the command line. Only the validated
+  Muse session ID follows `--target`.
+- No shell is used, and the bridge's own `MUSE_SESSION_ID` and
+  `MUSE_THREAD_ID` are removed from the call's environment, so Muse treats
+  the message as coming from a person, not from another session.
+- The call has a 15-second limit. Only a JSON reply with
+  `status: accepted` counts as queued; anything else is reported as an
+  error for that sister, never retried to another one.
+- It never answers a permission prompt: there is no permission relay, and
+  the framed note says so.
 
 **Safety of the Gemini call (#363).** The same rules as Paseo, adapted to
 `agy --input-format stream-json`:
@@ -680,6 +784,23 @@ Her `mcp_server.py` checks all of this again.
 - **Paseo flags.** The real `paseo` CLI accepted
   `send --behavior queue --no-wait --prompt-file` and refused only the made-up
   agent ID ("Agent not found"), so nothing was sent. A real send is R5.
+
+**Checked on 2026-12-27 (#363, Muse).**
+
+- **Spike.** `muse sessions --json` listed the live session, and a message
+  sent to its exact ID returned `status: accepted` with receipts
+  `target_resolved`, `transport_accepted` and `target_admission: accepted`:
+  queued behind its current turn, like `paseo send --behavior queue`. A
+  made-up target returned `target_gone` and exit 1. The live session's
+  `mcp_server.py` process carries `MUSE_SESSION_ID` in its environment, so
+  registration needs no guessing.
+- **Adapter.** `deliver()` to that session through the real `muse` CLI
+  returned `{"result": "queued", "adapter": "muse"}` with the framed
+  (#372) prompt on stdin. The sister's spoken confirmation is the delivery
+  receipt, as with channels: Muse confirms admission, not that she read it.
+- **Tests.** Fake `muse` CLIs cover stdin-only prompts, stripped session
+  environment, accepted-only queueing, failures, bad IDs, a missing CLI and
+  timeouts. Real-host checks are manual, as above.
 
 **Checked on 2026-12-27 (#363, Gemini / Antigravity).**
 
@@ -727,7 +848,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `result` | Meaning | Also carries |
 | --- | --- | --- |
 | `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
-| `queued` | Queued for a Paseo or Gemini sister | `session`, `label`, `adapter`, `id` |
+| `queued` | Queued for a Paseo, Muse or Gemini sister | `session`, `label`, `adapter`, `id` |
 | `answered` | It answered the open `ask` | |
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
@@ -736,7 +857,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
 **The sister list.** Each entry has `session`, `label`, `ticket`, `source`
-and `adapter` (`channel`, `paseo`, `gemini` or `null`). `chat` says whether the bridge
+and `adapter` (`channel`, `paseo`, `muse`, `gemini` or `null`). `chat` says whether the bridge
 also has its chat LLM (`--mode llm`). The list is sent again when a sister
 joins, leaves or changes branch, but not each time one speaks. Only the
 owner's same-origin page sees it.
@@ -787,7 +908,7 @@ does not break an old page.
   | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
-  | `no-adapter` | I can't reach … · start her as a channel, through Paseo or in Gemini |
+  | `no-adapter` | I can't reach … · start her as a channel, through Paseo, in Muse or in Gemini |
   | `error` | Couldn't send: … |
 
   When a message was not delivered, its words go back into an empty chat box,
@@ -828,8 +949,8 @@ one page session.
   (there is no permission relay). Only the owner's same-origin page can set
   the flag.
 
-**The note.** Each routed Paseo message carries a note in brackets. A second
-control picks how often it is sent in full:
+**The note.** Paseo and standalone Codex CLI messages carry a note in brackets.
+A second control picks how often it is sent in full.
 
 | Setting | What the sister gets |
 | --- | --- |
@@ -843,9 +964,9 @@ control picks how often it is sent in full:
   first bracketed line is the avatar's.
 - **Cost.** A full note is about 240 to 420 characters (roughly 60 to 100
   tokens), and a tag about 40 (roughly 10).
-- **Resets.** The bridge remembers which notes it has sent to each sister. A
-  sister who registers again (a new session) gets the full note again.
-- **Channel sisters** get the rules once, in the server's instructions, so
+- **Resets.** The bridge tracks notes for Paseo. The Codex listener tracks
+  its own notes. A new registration starts fresh in both cases.
+- **Claude Code channel sisters** get the rules once, in the server's instructions, so
   their events carry only `via` and `approval` (`on` or `off`) in `meta`.
 
 **Checked live on 2026-12-26** (Paseo sister, bridge restarted on #373):

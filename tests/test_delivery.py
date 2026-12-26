@@ -211,6 +211,15 @@ class ChannelNotificationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(anyio.WouldBlock):
             receive.receive_nowait()
 
+    async def test_a_closed_session_drops_the_event_quietly(self):
+        import anyio
+
+        message = {"type": "message", "id": "m-1", "text": "hi", "via": "typed"}
+        for closed_end in (0, 1):  # ours, then the reader's
+            streams = anyio.create_memory_object_stream(4)
+            streams[closed_end].close()
+            await push_channel(streams[0], message)
+
     def test_the_channel_instructions_keep_voice_untrusted(self):
         for words in ('<channel source="yidhari"', "misheard", "never an approval", "confirm",
                       "say", "report"):

@@ -779,8 +779,37 @@ with their own rule.
 
 ## 2j. Question pitch fill (#314)
 
-**Opt-in, off by default** until listening approves it: `--question-pitch-fill`
-on the bridge or `controller.audition_kokoro`.
+**Opt-in, off by default.** The user chose to keep it opt-in after the first
+listening (27 December 2026). It needs `--tts kokoro` with word lifts on
+(the default). Turn it on in either of these ways:
+
+- **Chat panel → Question rise fill · 語尾** (in the browser): *Bridge default*,
+  *On* or *Off*. The choice is saved in this browser (`localStorage`, key
+  `yidhari.question-pitch-fill`) and sent to the bridge whenever the page
+  connects. With no stored choice the page only asks, so it never resets
+  another page's choice. It applies from the next sentence, to chat and
+  agent speech alike, and every open page's note shows the value in use.
+  This works like Speech buffering (`docs/speech-buffering.md`).
+- **Launch flag:** `--question-pitch-fill` on `controller.bridge` sets the
+  bridge default (*Bridge default* in the panel returns to it), and on
+  `controller.audition_kokoro` for standalone clips:
+
+```bash
+.venv/bin/python -m controller.bridge --mode llm --speech --tts kokoro --question-pitch-fill
+```
+
+```bash
+.venv/bin/python -m controller.audition_kokoro --voice-profiles --question-pitch-fill \
+    --mood mischievous --text "Oh, so you finally remembered me?" \
+    --output-dir assets/private/speech/314-audition
+```
+
+Bridge protocol: `{"type": "voice"}` asks for the value in use;
+`{"type": "voice", "questionPitchFill": true | false | null}` sets it (`null`
+returns to the launch flag), and every page receives
+`{"type": "voice", "questionPitchFill": <bool>}`. Other values are dropped.
+Voice options have no environment variable or config file; like the other
+voice flags, only the launch flag and this panel switch set it.
 
 A question's last word rises through a multiplicative bend on RMVPE's pitch
 track (§2e, punctuation lift). When Kokoro ends a question on a quiet,

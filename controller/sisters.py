@@ -40,7 +40,8 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
     "ci", "style", "revert", "release", "hotfix", "bugfix", "bug", "issue", "wip",
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel")
+MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse")
 UPDATABLE = ("ticket", "label")
 
 
@@ -60,13 +61,23 @@ def ticket_from_branch(branch):
 SHORT_ID = 6  # display only, never a routing key
 
 
-def sister_label(source, session, branch=None, paseo=None, *, thread_suffix=None):
-    """Show the branch and a short ID, keeping the ID when the label is clipped.
-    Standalone Codex uses a stable thread suffix. Other hosts use their
-    Paseo agent prefix or their current bridge session prefix."""
+def sister_label(source, session, branch=None, paseo=None, muse=None, *, thread_suffix=None):
+    """How a sister is shown: provider plus branch, then a short ID so two
+    sisters on one branch never look alike, keeping the ID when the label is
+    clipped, for example "Yidhari Claude Code · feat/353-registry · ae9348".
+    The ID is the end of her Muse session ID (#363) if she has one, else her
+    Paseo agent ID's prefix, else a standalone Codex thread suffix, else her
+    session's: Muse wins, as in deliver(). Without a ticket, a Muse sister is
+    shown by her Muse suffix and a standalone Codex sister by her thread
+    suffix, both stable across restarts; anyone else is shown by a short
+    session, plus her Paseo prefix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
+    muse_id = muse.lower()[-SHORT_ID:] if muse else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or thread_suffix or session[:SHORT_ID]
+        head, short = (f"Yidhari {source} · {branch}",
+                       muse_id or paseo_id or thread_suffix or session[:SHORT_ID])
+    elif muse_id:
+        head, short = f"Yidhari {source} · muse {muse_id}", None
     elif thread_suffix and not paseo_id:
         head, short = f"Yidhari {source} · thread {thread_suffix}", None
     else:
@@ -105,7 +116,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its six fields or raise ValueError."""
+    """Check a listen request; return its seven fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -121,13 +132,19 @@ def clean_registration(request):
     channel = request.get("channel", False)
     if not isinstance(channel, bool):
         raise ValueError("channel must be true or false")
+    muse = request.get("muse")
+    if muse is not None:
+        if not isinstance(muse, str) or not MUSE_ID.fullmatch(muse):
+            raise ValueError("muse must be a Muse session ID")
+        muse = muse.lower()
     return {
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")) or sister_label(source, session),
+        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse),
         "paseo": paseo,
         "channel": channel,
+        "muse": muse,
     }
 
 
@@ -175,7 +192,7 @@ class SisterRegistry:
         handle = object()
         previous = self.sisters.get(session)
         self.sisters[session] = {
-            "info": {key: info[key] for key in FIELDS},
+            "info": {key: info.get(key) for key in FIELDS},  # older servers send no muse
             "push": push,
             "close": close,
             "handle": handle,

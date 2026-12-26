@@ -404,7 +404,7 @@ in, so the router delivers through one **adapter per host**:
 | --- | --- | --- |
 | Claude Code | `claude/channel` push from her own `mcp_server.py` | ✅ server side spiked; CLI flag present |
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
-| Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
+| Muse Code 1.5.5 | `muse session-message send --target <session> --json < body`; `muse sessions --json` lists live sessions | ✅ spiked 2026-12-27: a send to a live session returned `status: accepted` (queued behind its current turn); a made-up target returned `target_gone`. Her `mcp_server.py` inherits `MUSE_SESSION_ID`, so the mapping is exact, never guessed |
 | [Standalone Codex CLI](#standalone-codex-cli-363) | Opt-in listener for one loaded thread via the local app-server queue | CLI 0.177.4 and daemon 0.180.0 accepted a test message on 2026-12-27 |
 | ChatGPT desktop app | Needs a verified link to a specific open thread | Untested. The CLI check covers only the local CLI daemon |
 | GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
@@ -520,7 +520,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
+| R3 · Delivery ✅ | Three adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse (#363)** adds a third adapter on the same contract (below) |
 | R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
@@ -535,7 +535,7 @@ Each `mcp_server.py` opens one **listening line** on the agent socket when it
 starts. The line stays open for as long as the session runs:
 
 ```text
-mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, channel}──► bridge
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, channel}──► bridge
 bridge        ──{"result":"listening"}──► mcp_server.py
 bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
 mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
@@ -545,7 +545,9 @@ line closes   → she is unregistered
 - **Who she is.** `session` is the server's own token, the one it already
   sends with `say` and `report`. `source` is her provider, from the host's
   `--name` (`Claude Code`, `Codex`, …). `paseo` is `PASEO_AGENT_ID` when it is
-  a valid Paseo agent ID. `channel` stays `false` until R3.
+  a valid Paseo agent ID. `muse` is `MUSE_SESSION_ID` when it is a valid Muse
+  session ID: the exact session `muse session-message send --target` reaches,
+  never a guess from the session list. `channel` stays `false` until R3.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -654,6 +656,7 @@ sends the message through one adapter. It never sends to anyone else.
 | --- | --- | --- |
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
+| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
 | Neither | none | `no-adapter`: she says she can't reach that sister |
 | Not listening any more | none | `gone` |
 
@@ -692,6 +695,11 @@ notification path".
   The server's instructions explain it (below).
 - Paseo and standalone Codex CLI receive a normal prompt with the full
   note or a short tag on the first line (see #372 below).
+- Muse (#363): the same prompt as Paseo, word for word. Muse sisters follow
+  the Paseo approval flow exactly (#372): the full note once, then the short
+  tag, a fresh full note when approvals switch, and the full note every time
+  only when the page asks for it. The note is shared, so a sister reached by
+  Paseo once does not get it again through Muse.
 
 By default, avatar messages are chat only. Voice can be misheard or come
 from someone else. Confirm destructive or outward-facing actions and answer
@@ -715,6 +723,19 @@ say that only the first bracketed line is the avatar's.
 - Only a valid Paseo agent ID is put on the command line.
 - Messages for one sister are sent one at a time, in order.
 
+**Safety of the Muse call (#363).** The same rules as Paseo, adapted to stdin:
+
+- The prompt goes on stdin, never on the command line. Only the validated
+  Muse session ID follows `--target`.
+- No shell is used, and the bridge's own `MUSE_SESSION_ID` and
+  `MUSE_THREAD_ID` are removed from the call's environment, so Muse treats
+  the message as coming from a person, not from another session.
+- The call has a 15-second limit. Only a JSON reply with
+  `status: accepted` counts as queued; anything else is reported as an
+  error for that sister, never retried to another one.
+- It never answers a permission prompt: there is no permission relay, and
+  the framed note says so.
+
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
 Her `mcp_server.py` checks all of this again.
@@ -731,6 +752,23 @@ Her `mcp_server.py` checks all of this again.
 - **Paseo flags.** The real `paseo` CLI accepted
   `send --behavior queue --no-wait --prompt-file` and refused only the made-up
   agent ID ("Agent not found"), so nothing was sent. A real send is R5.
+
+**Checked on 2026-12-27 (#363, Muse).**
+
+- **Spike.** `muse sessions --json` listed the live session, and a message
+  sent to its exact ID returned `status: accepted` with receipts
+  `target_resolved`, `transport_accepted` and `target_admission: accepted`:
+  queued behind its current turn, like `paseo send --behavior queue`. A
+  made-up target returned `target_gone` and exit 1. The live session's
+  `mcp_server.py` process carries `MUSE_SESSION_ID` in its environment, so
+  registration needs no guessing.
+- **Adapter.** `deliver()` to that session through the real `muse` CLI
+  returned `{"result": "queued", "adapter": "muse"}` with the framed
+  (#372) prompt on stdin. The sister's spoken confirmation is the delivery
+  receipt, as with channels: Muse confirms admission, not that she read it.
+- **Tests.** Fake `muse` CLIs cover stdin-only prompts, stripped session
+  environment, accepted-only queueing, failures, bad IDs, a missing CLI and
+  timeouts. Real-host checks are manual, as above.
 
 Nothing calls `deliver()` yet. R4 connects it to the page.
 
@@ -761,7 +799,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `result` | Meaning | Also carries |
 | --- | --- | --- |
 | `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
-| `queued` | Queued for a Paseo sister | `session`, `label`, `adapter`, `id` |
+| `queued` | Queued for a Paseo or Muse sister | `session`, `label`, `adapter`, `id` |
 | `answered` | It answered the open `ask` | |
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
@@ -770,7 +808,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
 **The sister list.** Each entry has `session`, `label`, `ticket`, `source`
-and `adapter` (`channel`, `paseo` or `null`). `chat` says whether the bridge
+and `adapter` (`channel`, `paseo`, `muse` or `null`). `chat` says whether the bridge
 also has its chat LLM (`--mode llm`). The list is sent again when a sister
 joins, leaves or changes branch, but not each time one speaks. Only the
 owner's same-origin page sees it.
@@ -821,7 +859,7 @@ does not break an old page.
   | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
-  | `no-adapter` | I can't reach … · start her as a channel or through Paseo |
+  | `no-adapter` | I can't reach … · start her as a channel, through Paseo or in Muse |
   | `error` | Couldn't send: … |
 
   When a message was not delivered, its words go back into an empty chat box,

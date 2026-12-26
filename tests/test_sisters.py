@@ -24,6 +24,7 @@ from controller.mcp_server import agent_cwd, listen_forever, registration, sessi
 TOKEN_A = "a" * 16
 TOKEN_B = "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
+MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
 
 
 class TicketFromBranchTests(unittest.TestCase):
@@ -65,14 +66,14 @@ class CleanRegistrationTests(unittest.TestCase):
     def test_a_good_registration_is_kept(self):
         self.assertEqual(clean_registration(self.good()), {
             "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
-            "paseo": PASEO_ID, "channel": False,
+            "paseo": PASEO_ID, "channel": False, "muse": None,
         })
 
     def test_optional_fields_may_be_missing(self):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
                                 "label": "Yidhari Coding agent · session aaaaaa",
-                                "paseo": None, "channel": False})
+                                "paseo": None, "channel": False, "muse": None})
 
     def test_a_project_ticket_is_accepted_in_capitals(self):
         self.assertEqual(clean_registration(self.good(ticket="web-77"))["ticket"], "WEB-77")
@@ -81,6 +82,7 @@ class CleanRegistrationTests(unittest.TestCase):
         for bad in (
             {"session": "nope"}, {"session": None}, {"ticket": "abc"}, {"ticket": "0"},
             {"ticket": "1234567"}, {"ticket": "A-1"}, {"ticket": "OPS-"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
+            {"muse": "not-a-uuid"}, {"muse": 7},
             {"label": "x" * 81}, {"source": 3},
         ):
             with self.assertRaises(ValueError, msg=bad):
@@ -176,7 +178,7 @@ class RegistrationPayloadTests(unittest.TestCase):
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
                                    "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
-                                   "paseo": PASEO_ID, "channel": False})
+                                   "paseo": PASEO_ID, "channel": False, "muse": None})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})
@@ -205,6 +207,40 @@ class RegistrationPayloadTests(unittest.TestCase):
         self.assertEqual(payload["label"], "Yidhari Codex · session aaaaaa · ae9348")
         self.assertEqual(registration(TOKEN_A, "Codex", branch="master", env={})["label"],
                          "Yidhari Codex · session aaaaaa")
+
+    def test_a_muse_session_id_is_registered_from_the_environment(self):
+        # #363: Muse sets MUSE_SESSION_ID for her MCP server; it is the exact target.
+        payload = registration(TOKEN_A, "Muse", branch="feat/363-muse-live",
+                               env={"MUSE_SESSION_ID": MUSE_ID.upper()})
+        self.assertEqual(payload["muse"], MUSE_ID)
+        self.assertEqual(clean_registration(payload)["muse"], MUSE_ID)
+        self.assertEqual(payload["label"], "Yidhari Muse · feat/363-muse-live · d9d35c")
+
+    def test_a_ticketless_muse_sister_is_named_by_her_muse_suffix(self):
+        payload = registration(TOKEN_A, "Muse", branch="master", env={"MUSE_SESSION_ID": MUSE_ID})
+        self.assertEqual(payload["label"], "Yidhari Muse · muse d9d35c")
+
+    def test_muse_wins_the_label_when_she_also_has_paseo(self):
+        # deliver() tries muse before paseo, so the shown ID is the muse one.
+        payload = registration(TOKEN_A, "Muse", branch="feat/363-x",
+                               env={"MUSE_SESSION_ID": MUSE_ID, "PASEO_AGENT_ID": PASEO_ID})
+        self.assertTrue(payload["label"].endswith(" · d9d35c"), payload["label"])
+
+    def test_the_default_label_uses_the_muse_id_when_none_is_sent(self):
+        info = clean_registration({"tool": "listen", "session": TOKEN_A, "source": "Muse",
+                                     "muse": MUSE_ID})
+        self.assertEqual(info["label"], "Yidhari Muse · muse d9d35c")
+
+    def test_an_older_server_without_a_muse_field_still_registers(self):
+        registry = SisterRegistry()
+        info = {"session": TOKEN_A, "source": "Muse", "ticket": None, "label": "Yidhari Muse",
+                "paseo": None, "channel": False}  # no "muse" key, as before #363
+        registry.register(info, lambda m: None)
+        self.assertIsNone(registry.list()[0]["muse"])
+
+    def test_a_malformed_muse_id_is_left_out(self):
+        payload = registration(TOKEN_A, "Muse", branch=None, env={"MUSE_SESSION_ID": "$(rm -rf ~)"})
+        self.assertIsNone(payload["muse"])
 
     def test_a_malformed_paseo_id_is_left_out(self):
         payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})

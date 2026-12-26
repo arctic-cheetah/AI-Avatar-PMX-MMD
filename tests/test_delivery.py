@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from controller.delivery import MAX_MESSAGE, PaseoError, clean_message, deliver, framed, run_paseo
+from controller.delivery import MAX_MESSAGE, MuseError, PaseoError, clean_message, deliver, framed, run_muse, run_paseo
 from controller.mcp_server import (
     CHANNEL_INSTRUCTIONS,
     channel_enabled,
@@ -21,11 +21,13 @@ from controller.sisters import SisterRegistry, clean
 
 A, B = "a" * 16, "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
+MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
 
 
-def info(session, paseo=None, channel=False):
+def info(session, paseo=None, channel=False, muse=None):
     return {"session": session, "source": "Claude Code", "ticket": "353",
-            "label": "Yidhari Claude Code · feat/353-x", "paseo": paseo, "channel": channel}
+            "label": "Yidhari Claude Code · feat/353-x", "paseo": paseo, "channel": channel,
+            "muse": muse}
 
 
 class CleanMessageTests(unittest.TestCase):
@@ -78,6 +80,9 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
 
     async def send_paseo(self, agent_id, prompt):
         self.sent.append((agent_id, prompt))
+
+    async def send_muse(self, session_id, prompt):
+        self.sent.append((session_id, prompt))
 
     def add(self, session, **kwargs):
         self.registry.register(info(session, **kwargs), self.lines[session].append)
@@ -174,6 +179,32 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         self.assertEqual([r["result"] for r in await asyncio.gather(*tasks)], ["queued", "gone"])
         self.assertEqual(len(self.sent), 1)
+
+    async def test_a_muse_sister_gets_the_paseo_prompt_queued(self):
+        # #363: Muse follows the Paseo approval flow, note once then a tag.
+        self.add(A, muse=MUSE_ID, paseo=PASEO_ID)
+        self.add(B, muse=MUSE_ID.replace("a", "b"))
+        first = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo,
+                              send_muse=self.send_muse, approval=True)
+        second = await deliver(self.registry, A, "again", "voice", send_paseo=self.send_paseo,
+                               send_muse=self.send_muse, approval=True)
+        self.assertEqual((first["result"], first["adapter"]), ("queued", "muse"))
+        self.assertEqual((second["result"], second["adapter"]), ("queued", "muse"))
+        self.assertEqual(self.sent, [(MUSE_ID, framed("hello", "voice", True)),
+                                     (MUSE_ID, "[Yidhari avatar · voice · approvals on]\n\nagain")])
+        self.assertEqual(self.lines[B], [])
+
+    async def test_a_muse_failure_is_reported_not_rerouted(self):
+        self.add(A, muse=MUSE_ID)
+        self.add(B, channel=True)
+
+        async def failing(session_id, prompt):
+            raise MuseError("target_gone")
+
+        result = await deliver(self.registry, A, "hello", "voice", send_muse=failing)
+        self.assertEqual((result["result"], result["adapter"]), ("error", "muse"))
+        self.assertIn("target_gone", result["message"])
+        self.assertEqual(self.lines[B], [])
 
     async def test_a_paseo_failure_is_reported_not_rerouted(self):
         self.add(A, paseo=PASEO_ID)
@@ -276,6 +307,95 @@ class RunPaseoTests(unittest.IsolatedAsyncioTestCase):
         self.paseo.write_text("#!/bin/sh\nexec sleep 5\n")
         with self.assertRaises(PaseoError) as caught:
             await run_paseo(PASEO_ID, "hi", paseo=str(self.paseo), timeout=0.2)
+        self.assertIn("time", str(caught.exception))
+
+
+FAKE_MUSE = """#!/bin/sh
+out="$(dirname "$0")/record.json"
+prompt="$(dirname "$0")/prompt.txt"
+cat > "$prompt"
+python3 -I - "$out" "$prompt" "$@" <<'PY'
+import json, os, sys
+out, prompt, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+json.dump({"args": args, "prompt": open(prompt).read(),
+           "session_env": os.environ.get("MUSE_SESSION_ID"),
+           "thread_env": os.environ.get("MUSE_THREAD_ID")}, open(out, "w"))
+PY
+[ -n "$FAIL" ] && { echo "session-message target is unavailable" >&2; printf '{"status":"target_gone"}\\n'; exit 1; }
+[ -n "$NOACCEPT" ] && { printf '{"status":"busy"}\\n'; exit 0; }
+[ -n "$NOJSON" ] && { printf 'starting up\\n'; exit 0; }
+[ -n "$MISMATCH" ] && { printf '{"status":"accepted","target_session_id":"00000000-0000-0000-0000-000000000000"}\\n'; exit 0; }
+[ -n "$BADSTATUS" ] && { python3 -c 'import json; print(json.dumps({"status": "busy\\u0000" + "x" * 300}))'; exit 0; }
+printf '{"schema_version":1,"status":"accepted","target_session_id":"%s"}\\n' "$4"
+exit 0
+"""
+
+
+class RunMuseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.muse = Path(self.root.name) / "muse"
+        self.muse.write_text(FAKE_MUSE)
+        self.muse.chmod(0o700)
+        self.record = Path(self.root.name) / "record.json"
+
+    async def test_the_prompt_goes_on_stdin_not_on_the_command_line(self):
+        env = {**os.environ, "MUSE_SESSION_ID": MUSE_ID, "MUSE_THREAD_ID": MUSE_ID}
+        await run_muse(MUSE_ID, "-rf secret words", muse=str(self.muse), env=env)
+        record = json.loads(self.record.read_text())
+        self.assertEqual(record["args"], ["session-message", "send", "--target", MUSE_ID, "--json"])
+        self.assertNotIn("-rf secret words", " ".join(record["args"]))
+        self.assertEqual(record["prompt"], "-rf secret words")
+        self.assertIsNone(record["session_env"])
+        self.assertIsNone(record["thread_env"])
+
+    async def test_only_an_accepted_reply_counts_as_queued(self):
+        env = {**os.environ, "NOACCEPT": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("busy", str(caught.exception))
+
+    async def test_non_json_on_exit_0_says_it_did_not_confirm(self):
+        env = {**os.environ, "NOJSON": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("did not confirm acceptance", str(caught.exception))
+
+    async def test_a_status_for_another_target_is_refused(self):
+        env = {**os.environ, "MISMATCH": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("another session", str(caught.exception))
+
+    async def test_a_messy_status_is_cleaned_and_capped(self):
+        env = {**os.environ, "BADSTATUS": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        message = str(caught.exception)
+        self.assertNotIn("\x00", message)
+        self.assertLessEqual(len(message), 120)
+
+    async def test_a_failure_raises_with_muses_message(self):
+        env = {**os.environ, "FAIL": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("target", str(caught.exception))
+
+    async def test_a_missing_muse_raises(self):
+        with self.assertRaises(MuseError):
+            await run_muse(MUSE_ID, "hi", muse=str(Path(self.root.name) / "nope"))
+
+    async def test_only_a_muse_session_id_reaches_the_command_line(self):
+        for bad in ("--help", "", MUSE_ID + " --now", None):
+            with self.assertRaises(MuseError, msg=bad):
+                await run_muse(bad, "hi", muse=str(self.muse))
+        self.assertFalse(self.record.exists())
+
+    async def test_a_hung_muse_times_out(self):
+        self.muse.write_text("#!/bin/sh\ncat >/dev/null\nexec sleep 5\n")
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), timeout=0.2)
         self.assertIn("time", str(caught.exception))
 
 

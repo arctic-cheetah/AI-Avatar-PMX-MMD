@@ -10,14 +10,16 @@ from pathlib import Path
 from unittest import mock
 
 from controller.delivery import (
-    GeminiError,
     MAX_MESSAGE,
+    CopilotError,
+    GeminiError,
     MuseError,
     PaseoError,
     clean_message,
     deliver,
     framed,
     note_tag,
+    run_copilot,
     run_gemini,
     run_muse,
     run_paseo,
@@ -35,13 +37,14 @@ from controller.sisters import SisterRegistry, clean
 A, B = "a" * 16, "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
 MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
+COPILOT_ID = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
 GEMINI_ID = "5a55d0d2-8201-46cd-9328-2ecaed958812"
 
 
-def info(session, paseo=None, channel=False, muse=None, gemini=None):
+def info(session, paseo=None, channel=False, muse=None, copilot=None, gemini=None):
     return {"session": session, "source": "Claude Code", "ticket": "353",
             "label": "Yidhari Claude Code · feat/353-x", "paseo": paseo, "channel": channel,
-            "muse": muse, "gemini": gemini}
+            "muse": muse, "copilot": copilot, "gemini": gemini}
 
 
 class CleanMessageTests(unittest.TestCase):
@@ -97,6 +100,9 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.sent.append((agent_id, prompt))
 
     async def send_muse(self, session_id, prompt):
+        self.sent.append((session_id, prompt))
+
+    async def send_copilot(self, session_id, prompt):
         self.sent.append((session_id, prompt))
 
     async def send_gemini(self, conversation_id, prompt):
@@ -223,6 +229,75 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["result"], result["adapter"]), ("error", "muse"))
         self.assertIn("target_gone", result["message"])
         self.assertEqual(self.lines[B], [])
+
+    async def test_a_copilot_sister_gets_the_paseo_prompt_queued(self):
+        # #363: Copilot follows the same flow, note once then a tag.
+        self.add(A, copilot=COPILOT_ID)
+        self.add(B, copilot=COPILOT_ID.replace("a", "b"))
+        first = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo,
+                              send_copilot=self.send_copilot, approval=True)
+        second = await deliver(self.registry, A, "again", "voice", send_paseo=self.send_paseo,
+                               send_copilot=self.send_copilot, approval=True)
+        self.assertEqual((first["result"], first["adapter"]), ("queued", "copilot"))
+        self.assertEqual((second["result"], second["adapter"]), ("queued", "copilot"))
+        self.assertEqual(self.sent, [(COPILOT_ID, framed("hello", "voice", True)),
+                                     (COPILOT_ID, "[Yidhari avatar · voice · approvals on]\n\nagain")])
+        self.assertEqual(self.lines[B], [])
+
+    async def test_paseo_wins_over_copilot_when_both_are_present(self):
+        # #392 review: a Paseo-managed Copilot sister is reachable live through
+        # Paseo, whereas standalone copilot --resume cannot touch a live chat.
+        from controller.delivery import sisters_frame
+
+        self.add(A, copilot=COPILOT_ID, paseo=PASEO_ID)
+        result = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo,
+                               send_copilot=self.send_copilot)
+        self.assertEqual((result["result"], result["adapter"]), ("queued", "paseo"))
+        self.assertEqual([s[0] for s in self.sent], [PASEO_ID])
+        self.assertEqual(sisters_frame(self.registry, chat=False)["sisters"][0]["adapter"], "paseo")
+
+    async def test_a_copilot_failure_is_reported_not_rerouted(self):
+        self.add(A, copilot=COPILOT_ID)
+        self.add(B, channel=True)
+
+        async def failing(session_id, prompt):
+            raise CopilotError("session not found")
+
+        result = await deliver(self.registry, A, "hello", "voice", send_copilot=failing)
+        self.assertEqual((result["result"], result["adapter"]), ("error", "copilot"))
+        self.assertIn("session not found", result["message"])
+        self.assertEqual(self.lines[B], [])
+
+    async def test_a_live_copilot_session_reports_live_not_queued(self):
+        # #363: a session a copilot-runtime holds cannot take --resume, so a
+        # live check answers honestly instead of running a turn that must fail.
+        self.add(A, copilot=COPILOT_ID)
+        result = await deliver(self.registry, A, "hello", "voice", send_copilot=self.send_copilot,
+                               copilot_live=lambda session: True)
+        self.assertEqual((result["result"], result["adapter"]), ("live", "copilot"))
+        self.assertTrue(result["id"].startswith("m-"))
+        self.assertEqual(self.sent, [])  # no headless turn was started
+
+    async def test_a_live_check_inside_the_lock_keeps_messages_in_order(self):
+        # The check runs where the send would: after waiting for its turn.
+        self.add(A, copilot=COPILOT_ID)
+        calls = []
+
+        async def slow(session_id, prompt):
+            calls.append("sent")
+            await asyncio.sleep(0.05)
+
+        def live_check(session):
+            calls.append("checked")
+            return len(calls) > 2  # live only by the time the second send asks
+
+        first = asyncio.create_task(deliver(self.registry, A, "one", "voice",
+                                            send_copilot=slow, copilot_live=live_check))
+        second = asyncio.create_task(deliver(self.registry, A, "two", "voice",
+                                             send_copilot=slow, copilot_live=live_check))
+        results = await asyncio.gather(first, second)
+        self.assertEqual([result["result"] for result in results], ["queued", "live"])
+        self.assertEqual(calls, ["checked", "sent", "checked"])
 
     async def test_a_paseo_failure_is_reported_not_rerouted(self):
         self.add(A, paseo=PASEO_ID)
@@ -491,6 +566,86 @@ class RunMuseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("time", str(caught.exception))
 
 
+FAKE_COPILOT = """#!/bin/sh
+out="$(dirname "$0")/record.json"
+python3 -I - "$out" "$@" <<'PY'
+import json, os, stat, sys
+out, args = sys.argv[1], sys.argv[2:]
+path = args[args.index("-p") + 1].lstrip("@")
+json.dump({"args": args, "prompt": open(path).read(),
+           "mode": oct(stat.S_IMODE(os.stat(path).st_mode)), "path": path,
+           "session_env": os.environ.get("COPILOT_SESSION_ID")}, open(out, "w"))
+PY
+[ -n "$FAIL" ] && { echo "session not found" >&2; exit 1; }
+exit 0
+"""
+
+
+class RunCopilotTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.copilot = Path(self.root.name) / "copilot"
+        self.copilot.write_text(FAKE_COPILOT)
+        self.copilot.chmod(0o700)
+        self.record = Path(self.root.name) / "record.json"
+
+    async def test_the_prompt_goes_in_a_private_file_not_on_the_command_line(self):
+        # #363: `-p @file` attaches the file and follows the prompt inside it,
+        # so only "@path" ever shows in the process list (spiked 2026-12-27).
+        env = {**os.environ, "COPILOT_SESSION_ID": "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+        await run_copilot(COPILOT_ID, "-rf secret words", copilot=str(self.copilot), env=env)
+        record = json.loads(self.record.read_text())
+        self.assertEqual(record["args"][:3], ["--resume", COPILOT_ID, "-p"])
+        self.assertTrue(record["args"][3].startswith("@"))
+        self.assertNotIn("-rf secret words", " ".join(record["args"]))
+        self.assertEqual(record["prompt"], "-rf secret words")
+        self.assertEqual(record["mode"], "0o600")
+        self.assertIsNone(record["session_env"])
+        self.assertFalse(Path(record["path"]).exists())
+
+    async def test_a_failure_raises_with_copilots_message(self):
+        env = {**os.environ, "FAIL": "1"}
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot), env=env)
+        self.assertIn("session not found", str(caught.exception))
+
+    async def test_a_missing_copilot_raises(self):
+        with self.assertRaises(CopilotError):
+            await run_copilot(COPILOT_ID, "hi", copilot=str(Path(self.root.name) / "nope"))
+
+    async def test_only_a_copilot_session_id_reaches_the_command_line(self):
+        for bad in ("--help", "", COPILOT_ID + " --now", None):
+            with self.assertRaises(CopilotError, msg=bad):
+                await run_copilot(bad, "hi", copilot=str(self.copilot))
+        self.assertFalse(self.record.exists())
+
+    async def test_a_hung_copilot_times_out(self):
+        self.copilot.write_text("#!/bin/sh\nexec sleep 5\n")
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot), timeout=0.2)
+        self.assertIn("time", str(caught.exception))
+
+    async def test_a_session_in_use_error_says_the_chat_is_live(self):
+        # A hold can appear between the page's live check and the resume:
+        # translate the runtime's error instead of showing it raw.
+        self.copilot.write_text(
+            "#!/bin/sh\necho \"Couldn't send: SessionInUseError: session in use\" >&2\nexit 1\n")
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot))
+        self.assertIn("live", str(caught.exception))
+
+    async def test_a_session_in_use_error_past_200_chars_still_says_live(self):
+        # #392 review: noisy CLI preambles must not push SessionInUseError past
+        # the 200-char display truncation before we recognize it.
+        preamble = "warning: update check notice " * 10  # > 200 chars
+        self.copilot.write_text(
+            f"#!/bin/sh\necho \"{preamble}SessionInUseError: session in use\" >&2\nexit 1\n")
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot))
+        self.assertIn("live", str(caught.exception))
+
+
 FAKE_AGY = """#!/bin/sh
 out="$(dirname "$0")/record.json"
 exec python3 -I -c '
@@ -660,7 +815,6 @@ class RunGeminiTests(unittest.IsolatedAsyncioTestCase):
             await run_gemini(GEMINI_ID, "hi", agy=str(self.agy), timeout=0.2)
         self.assertIn("time", str(caught.exception))
 
-
 class ChannelDetectionTests(unittest.TestCase):
     FLAG = "--dangerously-load-development-channels"
 
@@ -687,6 +841,24 @@ class ChannelDetectionTests(unittest.TestCase):
     def test_registration_says_whether_she_is_a_channel(self):
         self.assertTrue(registration(A, "Claude Code", branch=None, env={}, channel=True)["channel"])
         self.assertFalse(registration(A, "Claude Code", branch=None, env={})["channel"])
+
+    def test_registration_carries_a_copilot_session_id_only_when_it_is_valid(self):
+        # #363: COPILOT_SESSION_ID is the opt-in a user or wrapper sets so the
+        # bridge can resume exactly this session; it is never guessed.
+        got = registration(A, "Copilot", branch=None,
+                           env={"COPILOT_SESSION_ID": COPILOT_ID})
+        self.assertEqual(got["copilot"], COPILOT_ID)
+        for env in ({}, {"COPILOT_SESSION_ID": "not-a-uuid"},
+                    {"COPILOT_SESSION_ID": COPILOT_ID + "0"}):
+            self.assertIsNone(registration(A, "Copilot", branch=None, env=env)["copilot"], env)
+
+    def test_explicit_detect_copilot_runs_even_with_explicit_env(self):
+        # #392 review: passing env={...} with detect_copilot=True must not
+        # silently switch autodetection off.
+        with mock.patch("controller.mcp_server.copilot_session_id", return_value=COPILOT_ID) as detect:
+            got = registration(A, "Copilot", branch=None, env={}, detect_copilot=True)
+        self.assertEqual(got["copilot"], COPILOT_ID)
+        detect.assert_called_once()
 
 
 class ChannelNotificationTests(unittest.IsolatedAsyncioTestCase):

@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 import unicodedata
+from pathlib import Path
 
 from controller.utterances import SESSION_ID
 
@@ -41,9 +43,48 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# A Copilot resumeId is a UUID too (#363); COPILOT_SESSION_ID opts in.
+COPILOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 # Antigravity / Gemini conversation IDs are UUIDs too (#363).
 GEMINI_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "gemini")
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot", "gemini")
+
+# A running copilot-runtime claims its session with inuse.<pid>.hold in the
+# session's dir; while the holder lives, the CLI refuses to resume it (#363).
+COPILOT_SESSION_STATE = Path.home() / ".copilot" / "session-state"
+INUSE_HOLD = re.compile(r"inuse\.(\d+)\.hold$")
+
+
+def pid_alive(pid):
+    """True while that process exists; a dead hold does not claim a session."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # owned by someone else: it exists
+    except OSError:
+        return False
+    return True
+
+
+def copilot_session_live(session_id, state_root=None, alive=pid_alive):
+    """#363: is a copilot-runtime holding this session open right now?
+
+    True means `copilot --resume` would fail with SessionInUseError: delivery
+    answers "live" instead of starting a headless turn that cannot run."""
+    if not isinstance(session_id, str) or not COPILOT_ID.fullmatch(session_id):
+        return False
+    root = Path(state_root) if state_root is not None else COPILOT_SESSION_STATE
+    try:
+        holds = list((root / session_id.lower()).iterdir())
+    except OSError:
+        return False
+    for hold in holds:
+        match = INUSE_HOLD.match(hold.name)
+        if match and alive(int(match.group(1))):
+            return True
+    return False
 UPDATABLE = ("ticket", "label")
 
 
@@ -121,7 +162,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its eight fields or raise ValueError."""
+    """Check a listen request; return its nine fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -142,6 +183,11 @@ def clean_registration(request):
         if not isinstance(muse, str) or not MUSE_ID.fullmatch(muse):
             raise ValueError("muse must be a Muse session ID")
         muse = muse.lower()
+    copilot = request.get("copilot")
+    if copilot is not None:
+        if not isinstance(copilot, str) or not COPILOT_ID.fullmatch(copilot):
+            raise ValueError("copilot must be a Copilot session ID")
+        copilot = copilot.lower()
     gemini = request.get("gemini")
     if gemini is not None:
         if not isinstance(gemini, str) or not GEMINI_ID.fullmatch(gemini):
@@ -155,6 +201,7 @@ def clean_registration(request):
         "paseo": paseo,
         "channel": channel,
         "muse": muse,
+        "copilot": copilot,
         "gemini": gemini,
     }
 

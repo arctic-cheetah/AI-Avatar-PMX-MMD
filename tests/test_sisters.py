@@ -67,7 +67,7 @@ class CleanRegistrationTests(unittest.TestCase):
     def test_a_good_registration_is_kept(self):
         self.assertEqual(clean_registration(self.good()), {
             "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
-            "paseo": PASEO_ID, "channel": False, "muse": None, "gemini": None,
+            "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None,
         })
 
     def test_a_gemini_conversation_id_is_kept_in_lower_case(self):
@@ -78,7 +78,7 @@ class CleanRegistrationTests(unittest.TestCase):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
                                 "label": "Yidhari Coding agent · session aaaaaa",
-                                "paseo": None, "channel": False, "muse": None, "gemini": None})
+                                "paseo": None, "channel": False, "muse": None, "copilot": None, "gemini": None})
 
     def test_a_project_ticket_is_accepted_in_capitals(self):
         self.assertEqual(clean_registration(self.good(ticket="web-77"))["ticket"], "WEB-77")
@@ -88,6 +88,7 @@ class CleanRegistrationTests(unittest.TestCase):
             {"session": "nope"}, {"session": None}, {"ticket": "abc"}, {"ticket": "0"},
             {"ticket": "1234567"}, {"ticket": "A-1"}, {"ticket": "OPS-"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
             {"muse": "not-a-uuid"}, {"muse": 7},
+            {"copilot": "not-a-uuid"}, {"copilot": 7},
             {"gemini": "not-a-uuid"}, {"gemini": 7},
             {"label": "x" * 81}, {"source": 3},
         ):
@@ -184,7 +185,7 @@ class RegistrationPayloadTests(unittest.TestCase):
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
                                    "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
-                                   "paseo": PASEO_ID, "channel": False, "muse": None, "gemini": None})
+                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})
@@ -598,6 +599,41 @@ class ServeLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         state = await self.run_server(drive)
         self.assertEqual(state["stopped"], 1)  # awaited before the server returns
+
+
+class CopilotSessionLiveTests(unittest.TestCase):
+    """#363: a session dir a live process holds cannot take `copilot --resume`."""
+
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.session = Path(self.root.name) / "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+
+    def test_no_state_or_session_dir_means_not_live(self):
+        from controller.sisters import copilot_session_live
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name) / "none"))
+        self.session.mkdir()
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+
+    def test_only_a_live_hold_counts(self):
+        from controller.sisters import copilot_session_live
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.session.mkdir()
+        (self.session / "inuse.999999.hold").write_text("copilot-runtime")
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+        (self.session / f"inuse.{os.getpid()}.hold").write_text("copilot-runtime")
+        self.assertTrue(copilot_session_live(session_id, state_root=Path(self.root.name)))
+
+    def test_other_files_and_bad_ids_are_ignored(self):
+        from controller.sisters import copilot_session_live
+        self.session.mkdir()
+        (self.session / "inuse.hold").write_text("copilot-runtime")  # no pid
+        (self.session / f"inuse.{os.getpid()}.hold.bak").write_text("copilot-runtime")
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+        for bad in ("../..", "", "not-a-session"):
+            self.assertFalse(copilot_session_live(bad, state_root=Path(self.root.name)), bad)
 
 
 if __name__ == "__main__":

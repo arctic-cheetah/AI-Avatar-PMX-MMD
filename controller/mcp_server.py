@@ -36,7 +36,17 @@ from controller.agent import (
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
-from controller.sisters import GEMINI_ID, MUSE_ID, PASEO_ID, sister_label, ticket_from_branch
+from controller.sisters import (
+    COPILOT_ID,
+    COPILOT_SESSION_STATE,
+    GEMINI_ID,
+    INUSE_HOLD,
+    MUSE_ID,
+    PASEO_ID,
+    pid_alive,
+    sister_label,
+    ticket_from_branch,
+)
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -217,6 +227,131 @@ def session_branch(read_cwd=agent_cwd):
     return (current_branch(folder) if folder else None) or current_branch()
 
 
+# #363: Copilot CLI does not export its session (resume) ID to MCP servers, so
+# the bridge cannot reach a Copilot sister unless one is supplied. When
+# COPILOT_SESSION_ID is not set, the server finds its own session by matching
+# the agent's folder to a live session under ~/.copilot/session-state/.
+# COPILOT_SESSION_STATE, INUSE_HOLD and pid_alive live in controller.sisters:
+# delivery's live check shares them.
+_CWD_LINE = re.compile(r"^cwd:\s*(.+?)\s*$", re.M)
+_ID_LINE = re.compile(r"^id:\s*([0-9a-f-]{36})\s*$", re.M)
+
+
+def _self_ancestor_pids(levels=6):
+    """PIDs of this process's ancestors, nearest first (Linux /proc). The
+    agent host that spawned the server is one of them; an inuse.<pid>.hold
+    naming any of these is this server's own session."""
+    pids, pid = [], os.getppid()
+    for _ in range(levels):
+        if pid <= 1:
+            break
+        pids.append(pid)
+        try:
+            status = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            break
+        try:
+            pid = int(status.rpartition(")")[2].split()[1])
+        except (ValueError, IndexError):
+            break
+    return pids
+
+
+def _session_id_of(entry):
+    """The id declared by a session dir's workspace.yaml, or None."""
+    try:
+        text = (entry / "workspace.yaml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = _ID_LINE.search(text)
+    return match.group(1).lower() if match else None
+
+
+def _holds_any(entry, pids):
+    """True when an inuse.<pid>.hold names one of pids."""
+    try:
+        holds = list(entry.iterdir())
+    except OSError:
+        return False
+    for hold in holds:
+        match = INUSE_HOLD.match(hold.name)
+        if match and int(match.group(1)) in pids:
+            return True
+    return False
+
+
+def copilot_session_id(cwd=None, state_root=None, pid_alive=pid_alive, self_pids=None):
+    """#363: this server's own Copilot session (resume) ID, or None.
+
+    Exact path first: a session whose inuse.<pid>.hold names one of this
+    server's ancestor processes (the agent host that spawned it — a
+    copilot-runtime child server). Falls back to a live session whose
+    workspace.yaml cwd matches the server's folder (newest wins) for hosts
+    that spawn the server outside the agent's process tree.
+    """
+    root = Path(state_root) if state_root is not None else COPILOT_SESSION_STATE
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    # Exact: my own ancestors are the agent host(s) that hold sessions.
+    ancestors = self_pids if self_pids is not None else _self_ancestor_pids()
+    if ancestors:
+        for entry in entries:
+            if _holds_any(entry, ancestors):
+                found = _session_id_of(entry)
+                if found:
+                    return found
+    # Fallback: a live session claiming this folder.
+    if cwd is not None:
+        folder = cwd
+    else:
+        folder = os.getcwd() or agent_cwd()
+    if not folder:
+        return None
+    folder = os.path.realpath(folder)
+    best = None  # (mtime, session_id)
+    matches = 0
+    for entry in entries:
+        yaml_path = entry / "workspace.yaml"
+        try:
+            text = yaml_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cwd_match = _CWD_LINE.search(text)
+        if not cwd_match or os.path.realpath(cwd_match.group(1)) != folder:
+            continue
+        live = False
+        try:
+            holds = list(entry.iterdir())
+        except OSError:
+            continue
+        for hold in holds:
+            match = INUSE_HOLD.match(hold.name)
+            if match and pid_alive(int(match.group(1))):
+                live = True
+                break
+        if not live:
+            continue
+        id_match = _ID_LINE.search(text)
+        if not id_match:
+            continue
+        matches += 1
+        try:
+            mtime = yaml_path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if best is None or mtime > best[0]:
+            best = (mtime, id_match.group(1).lower())
+    if matches > 1:
+        LOG.warning(
+            "Multiple live Copilot sessions (%d) share folder %s; picking newest (%s). "
+            "Set COPILOT_SESSION_ID to pin one explicitly.",
+            matches, folder, best[1],
+        )
+    return best[1] if best else None
+
+
 def _names_us(values):
     return any(CHANNEL_NAME in value.split(",") for value in values)
 
@@ -299,14 +434,29 @@ async def push_channel(write_stream, message):
         LOG.debug("The session has ended: dropped a channel message")
 
 
-def registration(session, source, branch=None, env=None, channel=False, *, thread_suffix=None):
-    """#353: the listen line that tells the bridge who this sister is."""
-    env = os.environ if env is None else env
+def registration(session, source, branch=None, env=None, channel=False, detect_copilot=None,
+                 *, thread_suffix=None):
+    """#353: the listen line that tells the bridge who this sister is.
+
+    detect_copilot defaults to True when env is omitted (live server) and
+    False when an explicit env dict is passed; callers may pass True/False
+    explicitly to override."""
+    if detect_copilot is None:
+        detect_copilot = env is None
+    if env is None:
+        env = os.environ
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
     muse = env.get("MUSE_SESSION_ID")  # #363: Muse's exact session ID for this server
     muse = muse.lower() if isinstance(muse, str) and MUSE_ID.fullmatch(muse) else None
+    # #363: Copilot CLI does not export a session ID to its MCP servers, so the
+    # user (or a wrapper) opts in with COPILOT_SESSION_ID = the resumeId to reach.
+    copilot = env.get("COPILOT_SESSION_ID")
+    copilot = copilot.lower() if isinstance(copilot, str) and COPILOT_ID.fullmatch(copilot) else None
+    if copilot is None and detect_copilot:
+        # #363: nothing exported, so find this server's own live session instead.
+        copilot = copilot_session_id()
     raw_gemini = env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID")
     gemini = raw_gemini.lower() if isinstance(raw_gemini, str) and GEMINI_ID.fullmatch(raw_gemini) else None
     return {
@@ -319,6 +469,7 @@ def registration(session, source, branch=None, env=None, channel=False, *, threa
         "paseo": paseo,
         "channel": bool(channel),
         "muse": muse,
+        "copilot": copilot,
         "gemini": gemini,
     }
 
@@ -385,7 +536,7 @@ async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
 
 def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None,
                  channel=False):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import Context, FastMCP
     from mcp.types import ToolAnnotations
 
     catalog = load_catalog() if catalog is None else catalog
@@ -501,7 +652,46 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
     )
     async def get_avatar_state() -> str:
         return await call_bridge(socket_path, {"tool": "get_avatar_state", "source": source})
+    @server.tool()
+    async def probe_chat_reachability(ctx: Context) -> str:
+        """Diagnostic (#363): which server→client doors does this host offer?
 
+        Reports the client's advertised capabilities, then tries the two doors
+        that could carry a routed message into a live chat: sampling/createMessage
+        (a host-model turn, max 16 tokens — incurs a small model turn on hosts
+        that support it) and elicitation/create (a brief confirmation form).
+        Returns what is actually reachable — never a guess.
+        """
+        import json as _json
+        session = ctx.session
+        caps = getattr(session, "_client_capabilities", None)
+        out = {"capabilities": caps.model_dump() if hasattr(caps, "model_dump") else str(caps)}
+        # sampling/createMessage: a turn the host's own model answers, in chat.
+        try:
+            from mcp import types as _t
+            result = await session.create_message(
+                [_t.SamplingMessage(role="user", content=_t.TextContent(
+                    type="text",
+                    text="[Yidhari reachability probe] Reply with the single word: live"))],
+                max_tokens=16,
+            )
+            text = getattr(getattr(result, "content", None), "text", None)
+            out["sampling"] = text or str(result)
+        except Exception as error:  # not advertised, refused, or no model
+            out["sampling"] = f"unavailable: {error}"
+        # elicitation/create: a user form rendered in the host chat UI.
+        try:
+            elicit = await session.elicit_form(
+                message="[Yidhari reachability probe] Confirm live form.",
+                requestedSchema={
+                    "type": "object",
+                    "properties": {"ok": {"type": "boolean"}},
+                },
+            )
+            out["elicitation"] = getattr(elicit, "action", None) or str(elicit)
+        except Exception as error:  # not advertised or refused
+            out["elicitation"] = f"unavailable: {error}"
+        return _json.dumps(out)
     return server
 
 

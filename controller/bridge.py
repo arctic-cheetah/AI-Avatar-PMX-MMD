@@ -1103,6 +1103,7 @@ async def handle_connection(socket, args, catalog):
                     "greet",
                     "wake",
                     "settings",
+                    "voice",
                     "playback",
                     "state",
                     "senses",
@@ -1172,6 +1173,28 @@ async def handle_connection(socket, args, catalog):
                     LOG.info("Speech buffering: %s", mode)
                     # One voice, one mode: every page hears the change (#279 review).
                     reply = {"type": "settings", "speechBuffering": mode}
+                    for page in list(pages):
+                        try:
+                            await page(reply)
+                        except ConnectionClosed:
+                            pass
+                    continue
+                if request["type"] == "voice":
+                    # Opt-in voice options (#314): true/false, null for the launch flag,
+                    # or no key to ask which value is in use.
+                    if speech_settings is None:
+                        continue
+                    if "questionPitchFill" not in request:
+                        await send({"type": "voice", "questionPitchFill": speech_settings.question_pitch_fill})
+                        continue
+                    value = request["questionPitchFill"]
+                    if value is None:
+                        value = bool(getattr(args, "question_pitch_fill", False))
+                    if not isinstance(value, bool):
+                        raise ValueError("Invalid voice option")
+                    speech_settings.question_pitch_fill = value
+                    LOG.info("Question pitch fill: %s", "on" if value else "off")
+                    reply = {"type": "voice", "questionPitchFill": value}
                     for page in list(pages):
                         try:
                             await page(reply)

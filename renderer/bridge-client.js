@@ -6,6 +6,7 @@ import { ChatHistory } from './chat-history.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
+import { voiceConnectFrame, voiceFrame } from './voice-options.js';
 import { UTTERANCE_ID } from './utterance-tracker.js';
 import { sensesFrame, stateFrame } from './avatar-state.js';
 import { MAX_LABEL, chooseTarget, parseRouted, parseSisters, routeFrame, routeProblem, routedStatus, typedAddress, undelivered } from './sister-routing.js';
@@ -136,7 +137,7 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
-  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true,
+  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, questionPitchFill = () => null, onVoice, history = new ChatHistory(), win = globalThis, bridge = true,
   createLiveTalk = (deps) => new LiveTalk(deps), voiceAvailable = null }) {
   const button = document.querySelector('#bridge-start');
   const status = document.querySelector('#bridge-status');
@@ -625,6 +626,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
+      // Question rise fill (#314): likewise a stored choice, or a query.
+      socket.send(voiceConnectFrame(questionPitchFill()));
       // #322: a new connection starts with the self-state sense off; say where it is.
       onConnected?.();
       // Page-open greeting (#72): once here, and the gate in main.js keeps it
@@ -755,6 +758,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // The speech buffering mode the bridge is now using (#278).
             if (!BUFFERING_MODES.includes(event.speechBuffering)) throw new Error('Invalid settings');
             onSettings?.({ speechBuffering: event.speechBuffering }); break;
+          case 'voice':
+            // Opt-in voice options the bridge is now using (#314).
+            if (typeof event.questionPitchFill !== 'boolean') throw new Error('Invalid voice');
+            onVoice?.({ questionPitchFill: event.questionPitchFill }); break;
           case 'reset':
             // The bridge has forgotten every turn; clear what the user sees to match.
             busy = false; reply = null; replySource = ''; replyTurn = null; greetingLine = null; turns.clear();
@@ -915,6 +922,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     /** Send a new speech buffering choice (#278); it applies from the next reply. */
     setSpeechBuffering(mode) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(settingsFrame(mode));
+    },
+    /** Switch the question rise fill (#314): true, false or null for the launch flag. */
+    setQuestionPitchFill(value) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(voiceFrame(value));
     },
     /** Enable the replay buttons only while speech is idle and no reply is streaming. */
     setReplayEnabled(enabled) {

@@ -148,3 +148,33 @@ test('without the bridge the button stays disabled', (t) => {
   const { button } = open(t, { bridge: false });
   assert.equal(button.disabled, true);
 });
+
+// Review follow-ups on #359.
+test('a wake that arrives while she is replying nods instead of showing a line the bridge would drop', (t) => {
+  const actions = [];
+  const { live, frames, page, moods } = open(t, { onAction: (ref, from) => actions.push([ref, from]) });
+  page.receive({ type: 'start' });
+  const before = page.log().children.length;
+  live.deps.onWake({ address: null, request: '' });
+  assert.equal(page.log().children.length, before, 'no greeting bubble');
+  assert.deepEqual(moods, []);
+  assert.equal(frames().filter((frame) => frame.type === 'wake').length, 0);
+  assert.deepEqual(actions, [['nod-yes', 'chat']]);
+});
+
+test('live talk cannot start while push-to-talk has the microphone', async (t) => {
+  let deny;
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'navigator', old); else delete globalThis.navigator; });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: {
+    getUserMedia: () => new Promise((_, reject) => { deny = () => reject(new Error('denied')); }),
+  } } });
+  const { page, button, live } = open(t);
+  page.nodes.get('#chat-mic').emit('click'); // the permission prompt is open
+  assert.equal(button.disabled, true);
+  button.emit('click');
+  assert.deepEqual(live.calls, []);
+  deny();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.disabled, false, 'free again once push-to-talk is idle');
+});

@@ -156,9 +156,8 @@ test('"oh" on its own is not a greeting for a mention', () => {
   assert.equal(woke('Oh no'), null);
 });
 
-test('a stray possessive at the very end is still a call', () => {
+test('a stray possessive at the very end is still a call after a greeting', () => {
   assert.deepEqual(woke("Hi Yidhari's."), { address: null, request: '' });
-  assert.deepEqual(woke("Yidhari's!"), { address: null, request: '' });
   assert.equal(woke("Hi Yidhari's back!"), null);
 });
 
@@ -175,4 +174,8 @@ test('words near her nickname never wake her', () => {
   for (const text of ['Hi Hidari!', 'Hidari.', 'Hi Idharia', 'Idhari is sleeping', 'Hi Iidhari', 'Hi Kidhari']) {
     assert.equal(woke(text), null, text);
   }
+});
+
+test('a bare possessive answers "whose?" and does not wake her (#361 review)', () => {
+  for (const text of ["Yidhari's.", "Yidhari's!", 'Yidhari’s', "Oh, Yidhari's.", "Idhari's."]) assert.equal(woke(text), null, text);
 });

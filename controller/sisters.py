@@ -12,12 +12,15 @@ and nothing in a registration can name another session or another host.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 import time
 import unicodedata
 
 from controller.utterances import SESSION_ID
 
+LOG = logging.getLogger(__name__)
 MAX_SISTERS = 16  # listening lines held at once; a seventeenth is refused
 MAX_LABEL = 80  # characters in a sister's label, such as Yidhari-353
 MAX_SOURCE = 40  # characters of agent name, as on chat bubbles
@@ -75,8 +78,10 @@ def sister_label(source, session, branch=None, paseo=None, *, thread_suffix=None
 
 
 def clean(text):
-    """Drop control and format characters, then collapse whitespace."""
-    kept = "".join(char for char in text if not unicodedata.category(char).startswith("C"))
+    """Drop control and format characters, then collapse whitespace. Line breaks
+    and tabs are control characters too, but they separate words."""
+    kept = "".join(char for char in text
+                   if char.isspace() or not unicodedata.category(char).startswith("C"))
     return " ".join(kept.split())
 
 
@@ -151,10 +156,14 @@ class SisterRegistry:
 
     def _changed(self):
         for callback in list(self.watchers):
-            callback()
+            try:
+                callback()
+            except Exception:  # one page's trouble is not another's, nor the registry's
+                LOG.exception("A sister list watcher failed")
 
-    def register(self, info, push):
-        """Hold a cleaned registration; return the handle that removes it."""
+    def register(self, info, push, close=None):
+        """Hold a cleaned registration; return the handle that removes it.
+        close() ends this line when a newer line for the same session replaces it."""
         session = info["session"]
         if session not in self.sisters and len(self.sisters) >= MAX_SISTERS:
             raise ValueError(f"at most {MAX_SISTERS} sisters can listen at once")
@@ -163,11 +172,16 @@ class SisterRegistry:
         self.sisters[session] = {
             "info": {key: info[key] for key in FIELDS},
             "push": push,
+            "close": close,
             "handle": handle,
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
-            "notes": set(),  # #372: the full notes she has had, by (via, approval)
+            # One message at a time, in order, kept across a reconnect (delivery.py).
+            "lock": previous["lock"] if previous else asyncio.Lock(),
+            "notes": set(),  # #372: the full notes she has had, by (via, approval), for one approval
         }
+        if previous and previous["close"] is not None:
+            previous["close"]()  # else it would stay open without counting towards the cap
         self._changed()
         return handle
 
@@ -193,15 +207,21 @@ class SisterRegistry:
                     entry["info"][key] = fields[key]
             self._changed()
 
+    def lock(self, session):
+        """Held while a message is on its way to a listening sister, so the next waits."""
+        return self.sisters[session]["lock"]
+
     def has_note(self, session, key):
         """#372: has she had the full note for this (via, approval) yet?"""
         entry = self.sisters.get(session)
         return entry is not None and key in entry["notes"]
 
     def add_note(self, session, key):
+        """Remember it. Notes for the other approval setting are forgotten, so the
+        full note comes again each time the user changes the setting."""
         entry = self.sisters.get(session)
         if entry is not None:
-            entry["notes"].add(key)
+            entry["notes"] = {had for had in entry["notes"] if had[1] == key[1]} | {key}
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""
@@ -284,7 +304,9 @@ def resolve(address, sisters, pinned=None, asking=False):
         return {"route": "none", "reason": "gone"}
     spoken = [entry for entry in sisters if entry["last_spoke"] is not None]
     if spoken:
-        return _one(max(spoken, key=lambda entry: entry["last_spoke"]))
+        latest = max(entry["last_spoke"] for entry in spoken)
+        spoken = [entry for entry in spoken if entry["last_spoke"] == latest]
+        return _one(spoken[0]) if len(spoken) == 1 else _choose(spoken)
     if len(sisters) == 1:
         return _one(sisters[0])
     if sisters:

@@ -8,7 +8,7 @@ import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.j
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
 import { UTTERANCE_ID } from './utterance-tracker.js';
 import { sensesFrame, stateFrame } from './avatar-state.js';
-import { MAX_LABEL, chooseTarget, parseRouted, parseSisters, routeFrame, routedStatus, typedAddress, undelivered } from './sister-routing.js';
+import { MAX_LABEL, chooseTarget, parseRouted, parseSisters, routeFrame, routeProblem, routedStatus, typedAddress, undelivered } from './sister-routing.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -155,6 +155,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   let sisters = [];
   let chatAvailable = true;
   const routing = new Map();
+  /** The sister picked in To, kept so she can be shown as gone. */
+  let pickedSister = null;
   let routeCount = 0;
   updatePicker();  // hidden until a sister listens
   // Injected by tests; the browser checks for a recorder (🎤 Talk) or an AudioWorklet (live talk).
@@ -413,14 +415,26 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     chatInput.style.overflowY = capped ? 'auto' : 'hidden';
   }
 
-  /** #353: the To picker, rebuilt from the bridge's sister list; a picked sister stays picked. */
-  function updatePicker() {
+  /**
+   * #353: the To picker, rebuilt from the bridge's sister list. A picked sister
+   * stays picked, even once she has gone: her messages then come back with
+   * "gone" instead of quietly going to someone else.
+   */
+  function updatePicker(next = sisters) {
+    const listed = [...next, ...sisters];
+    sisters = next;
+    if (approvalRow) approvalRow.hidden = sisters.length === 0;
+    if (sisters.length === 0) setApproval(false);  // never left on without its switch (#372)
     if (typeof chatTo?.replaceChildren !== 'function') return;  // a page without the picker still routes @57
     const previous = chatTo.value;
+    pickedSister = listed.find((sister) => sister.session === previous)
+      ?? (pickedSister?.session === previous ? pickedSister : null);
+    const gone = pickedSister && !sisters.includes(pickedSister) ? pickedSister : null;
     const options = [
       ...(chatAvailable ? [['chat', '💬 Chat']] : []),
       ['auto', '🧭 Auto'],
       ...sisters.map((sister) => [sister.session, sister.label]),
+      ...(gone ? [[gone.session, `⚠️ Gone · ${gone.label}`]] : []),
     ];
     chatTo.replaceChildren(...options.map(([value, text]) => {
       const option = document.createElement('option');
@@ -428,10 +442,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       option.textContent = text;
       return option;
     }));
-    chatTo.hidden = sisters.length === 0;
-    if (approvalRow) approvalRow.hidden = sisters.length === 0;
+    chatTo.hidden = sisters.length === 0 && !gone;
     chatTo.value = options.some(([value]) => value === previous) ? previous : (chatAvailable ? 'chat' : 'auto');
   }
+
+  chatTo?.addEventListener?.('change', () => updatePicker());  // picking someone else drops a gone sister
 
   /** #372: true while the user has declared approval via voice and text. */
   function approving() {
@@ -454,16 +469,33 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       : 'Approvals off · messages are chat only';
   });
 
+  /**
+   * The words to put back in the box if nobody gets them. A spoken address is
+   * written as @57, so sending again cannot reach someone else.
+   */
+  function returnedText(shown, via, address) {
+    return via === 'voice' && address ? `@${address} ${shown}` : shown;
+  }
+
   /** #353: send a message to a sister through the bridge's router; your bubble shows first. */
   function routePrompt(shown, text, via, address, pinned) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
+    const problem = routeProblem(text, address);
+    if (problem) {
+      // The bridge drops such a frame without a reply, so say it here and keep the words.
+      chatInput.value = shown;
+      fitChatInput();
+      status.textContent = `${problem} · it stayed here`;
+      return true;
+    }
     onActivity?.();
     show({ who: 'you', text: shown });
     chatInput.value = '';
     fitChatInput({ reset: true });
     const ref = `r${++routeCount}`;
-    routing.set(ref, { text: shown, address });
-    socket.send(routeFrame({ ref, text, via, address, pinned, approval: approving(),
+    routing.set(ref, { text: returnedText(shown, via, address), address });
+    // A sister picked to settle "Which of me?" replaces the address, which the bridge would let win.
+    socket.send(routeFrame({ ref, text, via, address: pinned ? null : address, pinned, approval: approving(),
       note: noteSelect?.value === 'every' ? 'every' : 'once' }));
     status.textContent = address ? `Sending to ticket ${address}…` : 'Sending to a sister…';
     return true;
@@ -482,8 +514,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     }
     if (!(pendingAsk && !address)) {
       const picked = !chatTo || chatTo.hidden ? null : chatTo.value;
-      const target = chooseTarget({ address, picked, sisters });
-      if (target.route) return text ? routePrompt(prompt, text, via, address, target.pinned) : false;
+      const target = chooseTarget({ address, picked, sisters, asking: Boolean(pendingAsk) });
+      if (target.route) return routePrompt(prompt, text, via, address, target.pinned);
     }
     if (!canSend()) return false;
     onActivity?.();
@@ -510,7 +542,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       }
     },
     onStatus: (text) => { status.textContent = text; },
-    onState: () => { updateMic(); onActivity?.(); },
+    onState: () => { updateMic(); updateLive(); onActivity?.(); },
   });
 
   function updateMic() {
@@ -526,6 +558,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   /** #352: her fixed reply to "Hi Yidhari!", shown like the page-open greeting and spoken by the bridge. */
   function wakeGreeting() {
     if (socket?.readyState !== WebSocket.OPEN) return;
+    if (busy) {
+      // The bridge drops a wake line over a reply, so only nod: she heard you.
+      onAction?.('nod-yes', 'chat');
+      return;
+    }
     const reply = wakeReply(wakes++);
     const body = addLine('yidhari');
     body.textContent = reply.text;
@@ -557,7 +594,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   function updateLive() {
     const state = liveTalk.state;
     const live = state !== 'off';
-    chatLive.disabled = !liveSupported() || (!live && socket?.readyState !== WebSocket.OPEN);
+    chatLive.disabled = !liveSupported() || (!live && (voice.state !== 'idle' || socket?.readyState !== WebSocket.OPEN));
     chatLive.setAttribute('aria-pressed', String(live));
     chatLive.classList.toggle('live', live);
     chatLive.textContent = {
@@ -609,6 +646,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       if (liveTalk.state !== 'off') liveTalk.stop();
       updateLive();
       onDisconnect?.();
+      routing.clear();  // their replies went with the connection
+      setApproval(false);  // #372: approvals never carry over to a new connection
       status.textContent = 'Disconnected · retrying…';
       // onExpression('neutral', 1);
       setTimeout(connect, 2000);
@@ -720,15 +759,15 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // The bridge has forgotten every turn; clear what the user sees to match.
             busy = false; reply = null; replySource = ''; replyTurn = null; greetingLine = null; turns.clear();
             setPendingAsk(null); chatLog.replaceChildren(); history.clear(); onReset?.(); onFinish();
+            routing.clear();
             setApproval(false);  // #372: a new chat starts with approvals off
             button.disabled = false; setChatEnabled(true);
             status.textContent = 'New chat · ready'; break;
           case 'sisters': {
             // #353: who is listening now; the To picker follows.
             const list = parseSisters(event);
-            sisters = list.sisters;
             chatAvailable = list.chat;
-            updatePicker(); break;
+            updatePicker(list.sisters); break;
           }
           case 'routed': {
             const routed = parseRouted(event);
@@ -823,8 +862,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   updateMic();
   chatLive.title = liveSupported() ? '' : 'Live talk needs microphone and AudioWorklet support in this browser';
   chatLive.addEventListener('click', () => {
-    if (liveTalk.state === 'off') liveTalk.start();
-    else liveTalk.stop();
+    if (liveTalk.state !== 'off') liveTalk.stop();
+    else if (voice.state === 'idle') liveTalk.start();  // one recorder at a time
   });
   updateLive();
   // #105: rebuild the log saved before a refresh. Display only: no speech,

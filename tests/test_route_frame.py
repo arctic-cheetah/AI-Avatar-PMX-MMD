@@ -6,11 +6,12 @@ import asyncio
 import json
 import unittest
 from argparse import Namespace
+from unittest import mock
 
 from controller.agent import AgentRouter, Stage
 from controller.bridge import ORIGIN, handle_connection, load_catalog
-from controller.delivery import route_message, sisters_frame
-from controller.sisters import SisterRegistry
+from controller.delivery import MAX_ROUTING, route_message, sisters_frame
+from controller.sisters import SisterRegistry, resolve
 
 CATALOG = load_catalog()
 A, B = "a" * 16, "b" * 16
@@ -23,13 +24,14 @@ def info(session, ticket, paseo=None, channel=False):
 
 
 class FakeStage:
-    def __init__(self, asks=()):
+    def __init__(self, asks=(), takes=True):
+        self.takes = takes
         self.asks = {ask: object() for ask in asks}
         self.answers = []
 
     def answer(self, ask_id, text):
         self.answers.append((ask_id, text))
-        return True
+        return self.takes
 
 
 class RouteMessageTests(unittest.IsolatedAsyncioTestCase):
@@ -95,6 +97,27 @@ class RouteMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage.answers, [("ask1", "yes please")])
         self.assertEqual(self.lines[A], [])
 
+    async def test_an_ask_that_closed_first_was_not_answered(self):
+        # Review #368: it can time out just before the words arrive.
+        reply = await self.route(FakeStage(asks=["ask1"], takes=False), text="yes please")
+        self.assertEqual(reply["result"], "gone")
+
+    async def test_two_sisters_who_spoke_at_the_same_moment_ask_which(self):
+        # Review #365: a tie is ambiguous, so nothing is sent on a guess.
+        self.add(A, "352", channel=True)
+        self.add(B, "353", channel=True)
+        self.registry.spoke(A)
+        self.registry.spoke(B)  # this registry's clock stands still
+        reply = await self.route(text="hi")
+        self.assertEqual(reply["result"], "choose")
+        self.assertEqual([s["session"] for s in reply["sisters"]], [A, B])
+        self.assertEqual((self.lines[A], self.lines[B]), ([], []))
+
+    def test_an_earlier_speaker_is_not_part_of_the_tie(self):
+        sisters = [{**info(session, "1"), "last_spoke": spoke}
+                   for session, spoke in ((A, 1.0), (B, 2.0), ("c" * 16, 2.0))]
+        self.assertEqual([s["session"] for s in resolve(None, sisters)["sisters"]], [B, "c" * 16])
+
     async def test_an_address_still_wins_over_an_open_ask(self):
         self.add(A, "352", channel=True)
         stage = FakeStage(asks=["ask1"])
@@ -105,6 +128,10 @@ class RouteMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_bad_route_frame_is_refused(self):
         for bad in ({"text": ""}, {"text": 3}, {"text": "hi", "via": "email"},
                     {"text": "hi", "address": "abc"}, {"text": "hi", "address": 57},
+                    # Review #365: spaces and empty values never reach the resolver.
+                    {"text": "hi", "address": " "}, {"text": "hi", "address": " 57 "},
+                    {"text": "hi", "address": "57\n"}, {"text": "hi", "address": ""},
+                    {"text": "hi", "pinned": ""},
                     {"text": "hi", "pinned": "nope"}, {"text": "hi", "ref": "x" * 40},
                     {"text": "hi", "ref": "a b"}, {"text": "x" * 4001}):
             with self.assertRaises(ValueError, msg=bad):
@@ -158,6 +185,46 @@ class BubbleLabelTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RouteFrameOverWebSocketTests(unittest.IsolatedAsyncioTestCase):
+    async def page(self, frames, count):
+        """Send route frames from one page; return the first count routed replies."""
+        from websockets.asyncio.client import connect
+        from websockets.asyncio.server import serve as ws_serve
+
+        args = Namespace(mode="agent", agent_router=AgentRouter(CATALOG))
+        replies = []
+        async with ws_serve(lambda ws: handle_connection(ws, args, CATALOG),
+                            "127.0.0.1", 0, origins=[ORIGIN]) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            async with connect(url, origin=ORIGIN) as ws:
+                for ref in frames:
+                    await ws.send(json.dumps({"type": "route", "ref": ref, "text": "hi", "via": "typed"}))
+                while len(replies) < count:
+                    frame = json.loads(await asyncio.wait_for(ws.recv(), 2))
+                    if frame.get("type") == "routed":
+                        replies.append(frame)
+        return replies
+
+    async def test_a_failure_in_routing_is_answered(self):
+        # Review #368: else the page waits for ever on that message.
+        with mock.patch("controller.delivery.route_message", side_effect=RuntimeError("boom")), \
+                self.assertLogs("controller.bridge", "ERROR"):
+            (reply,) = await self.page(["r1"], 1)
+        self.assertEqual((reply["ref"], reply["result"]), ("r1", "error"))
+        self.assertNotIn("boom", reply["message"])  # details stay in the log
+
+    async def test_a_page_can_only_have_so_many_messages_on_the_way(self):
+        started = []
+
+        async def stuck(request, registry, stage):
+            started.append(request["ref"])
+            await asyncio.Event().wait()
+
+        refs = [f"r{i}" for i in range(MAX_ROUTING + 1)]
+        with mock.patch("controller.delivery.route_message", stuck):
+            (reply,) = await self.page(refs, 1)
+        self.assertEqual((reply["ref"], reply["result"]), (refs[-1], "error"))
+        self.assertEqual(started, refs[:-1])
+
     async def test_the_page_routes_a_message_to_a_listening_sister(self):
         from websockets.asyncio.client import connect
         from websockets.asyncio.server import serve as ws_serve

@@ -5,6 +5,8 @@
  */
 
 export const MAX_LABEL = 80;
+/** The bridge's limit for one routed message (MAX_MESSAGE in controller/delivery.py), in characters. */
+export const MAX_ROUTED_TEXT = 4000;
 const SESSION = /^[0-9a-f]{16,32}$/;
 const REF = /^[A-Za-z0-9_-]{1,32}$/;
 const TICKET = /^(?:[A-Za-z]{2,10}-)?[1-9]\d{0,5}$/;
@@ -18,6 +20,18 @@ export function typedAddress(text) {
   const match = TYPED_ADDRESS.exec(text);
   if (!match) return null;
   return { address: match[1].toUpperCase(), text: text.slice(match[0].length).trim() };
+}
+
+/**
+ * Why the bridge would drop this message without a reply, or null if it would
+ * take it. Like the bridge, control and format characters do not count.
+ */
+export function routeProblem(text, address = null) {
+  if (address !== null && !TICKET.test(address)) return `"${address}" is not a ticket number`;
+  const kept = text.replace(/\p{C}/gu, '').trim();
+  if (!kept) return 'There is nothing to send';
+  if ([...kept].length > MAX_ROUTED_TEXT) return `That is too long for a sister (at most ${MAX_ROUTED_TEXT} characters)`;
+  return null;
 }
 
 /**
@@ -71,7 +85,11 @@ export function routedStatus(reply, { address = null } = {}) {
     case 'sent': return `Sent to ${who} · she'll answer when she sees it`;
     case 'queued': return `Queued for ${who} · after her current turn`;
     case 'answered': return 'Answer sent';
-    case 'choose': return 'Which of me? Pick a sister in To and press Send';
+    case 'choose': {
+      const names = (reply.sisters ?? []).map((sister) => sister.label).join(', ');
+      return names ? `Which of me? ${names} · pick one in To and press Send`
+        : 'Which of me? Pick a sister in To and press Send';
+    }
     case 'no-adapter': return `I can't reach ${who} · start her as a channel or through Paseo`;
     case 'gone': return 'That sister has gone · it stayed here';
     case 'error': return `Couldn't send: ${reply.message || 'unknown error'}`;
@@ -87,12 +105,24 @@ export function undelivered(reply) {
   return !['sent', 'queued', 'answered'].includes(reply.result);
 }
 
+/** The bridge's rule: 57 fits tickets 57 and OPS-57; OPS-57 fits only OPS-57. */
+function fits(address, ticket) {
+  return ticket === address || (/^\d+$/.test(address) && Boolean(ticket?.endsWith(`-${address}`)));
+}
+
 /**
- * Who gets a message. An address always routes; then the To picker decides:
- * a sister (pinned), Auto (routed if anyone listens) or Chat.
+ * Who gets a message. An address always routes. When several sisters are on
+ * that ticket, the one picked in To settles it (the answer to "Which of me?"),
+ * but not while an ask is open: the bridge would take a message without its
+ * address as the answer. Without an address the To picker decides: a sister
+ * (pinned), Auto (routed if anyone listens) or Chat.
  */
-export function chooseTarget({ address, picked, sisters }) {
-  if (address) return { route: true, pinned: null };
+export function chooseTarget({ address, picked, sisters, asking = false }) {
+  if (address) {
+    const matches = asking ? [] : sisters.filter((sister) => fits(address, sister.ticket));
+    const chosen = matches.length > 1 && matches.some((sister) => sister.session === picked);
+    return { route: true, pinned: chosen ? picked : null };
+  }
   if (picked === 'chat') return { route: false };
   if (picked && picked !== 'auto') return { route: true, pinned: picked };
   return sisters.length ? { route: true, pinned: null } : { route: false };

@@ -440,6 +440,7 @@ avatar-yidhari/
 | [setup.md](docs/setup.md)                                         | Install Applio on GPU: AMD ROCm or NVIDIA CUDA          |
 | [running-the-bridge.md](docs/running-the-bridge.md)               | Full bridge guide and troubleshooting                   |
 | [testing-kokoro.md](docs/testing-kokoro.md)                       | Kokoro setup, audition commands and measurements        |
+| [pronunciation.md](docs/pronunciation.md)                         | How a mispronounced word is corrected, with diagrams    |
 | [voice-input.md](docs/voice-input.md)                             | Mic → local Whisper STT: setup, measurements, security |
 | [talk-with-yidhari.md](docs/talk-with-yidhari.md)                 | Design: live mic, "Hi Yidhari!" wake, sister routing (#352, #353) |
 | [conversation-history.md](docs/conversation-history.md)           | Chat memory, context budget, New chat and reconnects   |

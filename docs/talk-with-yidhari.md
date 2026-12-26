@@ -76,19 +76,34 @@ off ──start──► starting ──mic open──► waiting ──wake phr
 - **Wake.** `onWake({ address, request })` asks the page to greet back. If the
   wake phrase carries a request ("Hi Yidhari, what's the time?"), it is sent at
   once as the message, with no listening window.
+- **No cancel window.** A request in the wake phrase is sent as soon as it is
+  transcribed, and she nods. A delay would slow every hands-free message, so
+  the safeguards are elsewhere: your bubble shows the words first, live talk is
+  off by default, and a sister is told that the message is by voice and "not an
+  approval" (approvals are off by default, #372). To stop a message, tell the
+  sister or stop her in her own session.
 - **Message.** `onMessage({ text, request, address })`: `text` is your full
   words, `request` the part after her name (the same as `text` for a
   follow-up), and `address` the ticket from the wake phrase.
-- **Follow-up window.** 15 s (`FOLLOW_UP_MS`), long enough to answer while driving or cleaning (8 s until 26 Dec 2026). It is paused while she speaks,
-  so it starts when her greeting ends. When it runs out, she goes back to
-  waiting, and the status line says so.
+- **Follow-up window.** 15 s (`FOLLOW_UP_MS`), long enough to answer while driving or cleaning (8 s until 26 Dec 2026). It starts when her greeting ends.
+  It is paused from your first word until your words are transcribed, so a
+  late follow-up is not cut off. A noise too short to be a word only pauses it.
+  If your words were not caught, you get at least 5 s (`REPEAT_MS`) to say them
+  again. When it runs out, she goes back to waiting, and the status line says so.
 - **Muted while she speaks.** `setSpeaking(true)` throws away any utterance in
   progress and ignores frames until `setSpeaking(false)`, so she never hears or
-  wakes herself.
-- **Audio.** Each utterance goes to `/stt` as 16 kHz WAV, whatever the
-  microphone's rate. Transcriptions run one at a time, in order.
+  wakes herself. For 300 ms after that (`ECHO_MS`), sound cannot start an
+  utterance, so the room's echo is not taken for speech. It is still kept as
+  pre-roll, so a quick answer keeps its first word.
+- **Audio.** Each utterance goes to `/stt` as 16 kHz WAV. A slower microphone,
+  such as an 8 kHz Bluetooth headset, keeps its own rate in the WAV.
+  Transcriptions run one at a time, in order.
+- **Suspended audio.** The audio context is made during the click, before the
+  permission prompt, and resumed if needed. If the browser still keeps it
+  suspended after 2 s, live talk turns off and the status line asks you to
+  click again.
 - **Stop.** Releases the microphone at once. Results that arrive after a stop
-  are ignored. A stop while the permission prompt is open releases the
+  are ignored, and utterances still waiting are not transcribed. A stop while the permission prompt is open releases the
   microphone as soon as it is granted.
 - **Errors.** A denied microphone uses the same messages as 🎤 Talk. A failed
   transcription is reported in the status line, and live talk keeps listening.
@@ -107,8 +122,8 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
   `🔴 Live · say “Hi Yidhari”` or `🔴 Live · listening`, with a red background
   and `aria-pressed="true"`, so colour is never the only cue. Clicking again,
   or a bridge disconnect, turns it off and releases the microphone.
-- **🎤 Talk is disabled while live talk is on**, so two recorders never share
-  the microphone.
+- **🎤 Talk is disabled while live talk is on**, and live talk while 🎤 Talk is
+  in use, so two recorders never share the microphone.
 - **The wake greeting** is one of four fixed lines, taking turns, each with a
   quiet mood and a speech-safe gesture (`WAKE_REPLIES` in
   [live-talk.js](../renderer/live-talk.js)). The page shows it like the
@@ -118,7 +133,7 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
     speech-safe gesture.
   - Unlike the page-open greeting, it may come again, but not over a chat
     reply, not over another greeting, and not within 1.5 s (`WAKE_INTERVAL`)
-    of the last one.
+    of the last one. During a chat reply she only nods.
 - **A request in the wake phrase skips the greeting.** "Hi Yidhari, what's the
   time?" goes straight to the chat path, and she gives a small nod
   (`nod-yes`) so you can see she heard you.
@@ -184,8 +199,8 @@ mic samples ──► levelDb (dBFS RMS) ──► UtteranceDetector ──► s
 
 How it behaves:
 
-- **Noise floor.** It falls at once when the room gets quieter and creeps up at
-  2 dB/s. A steady fan or hum at the start is learnt during calibration.
+- **Noise floor.** It falls at up to 20 dB/s when the room gets quieter and
+  creeps up at 2 dB/s, so one silent frame cannot wipe it. A steady fan or hum at the start is learnt during calibration.
 - **A hum that starts later** is first taken for speech and cut at the 30 s
   limit. Its level then becomes the floor, so it is not recorded again.
 - **Audio format.** 16 kHz, 16-bit mono WAV: 30 s is about 0.96 MB, within the
@@ -210,7 +225,9 @@ How it behaves:
   Japanese or Mandarin accent (added 26 Dec 2026). "Hidari" (左, left) and
   "Idharia" never match.
 - **Honorifics** are part of her name: "Hi Yidhari-chan!", "Ohayou, Yidhari-san."
-  A possessive ("Yidhari's voice") is not a call.
+  A possessive ("Yidhari's voice") is not a call, and nor is "Yidhari's." on
+  its own, which answers "whose?". After a greeting, a stray "'s" at the very
+  end still counts ("Hi Yidhari's.").
 - **Whole name only.** The match runs after the STT worker's name-spelling fix,
   so `Yidari` and `Yiddhari` arrive as "Yidhari". Real words such as
   "yet, hurry", "Yiddish" and "Yidharis" never match.
@@ -264,11 +281,13 @@ worker runs it. Each clip was padded like the live path (300 ms pre-roll and
 - **Wake clips:** 36 = 6 Kokoro voices × "Hi Yidhari!", "Hey Yidhari.",
   "Yidhari!", "Hi Yee-dah-ree!", "Ohayou, Yidhari!" and "Hi Yidhari, what's the
   time?".
-- **Controls:** 36 = 4 voices × "Hi there!", "Hey, I'm hungry.", "Hi Daria!",
-  "Turn left, hidari.", "Hello, how are you?" and "Hiya!", plus 3 s each of
-  silence, hiss, hum and clicks.
-- **Calls:** 4 clips of "Yidhari, can you run the tests?"; another 8 sentences
-  mention her name.
+- **Controls:** 36, none of which should wake her:
+  - 24 = 4 voices × "Hi there!", "Hey, I'm hungry.", "Hi Daria!", "Turn left,
+    hidari.", "Hello, how are you?" and "Hiya!";
+  - 8 = 4 voices × two mentions of her name: "Thanks Yidhari, that was helpful."
+    and "I think Yidhari is right about the logs.";
+  - 4 noise clips of 3 s: silence, hiss, hum and clicks.
+- **Calls:** 4 = 4 voices × "Yidhari, can you run the tests?".
 
 | Setting | Wake clips that wake her | Calls | False wakes on controls |
 | --- | ---: | ---: | ---: |
@@ -293,6 +312,11 @@ worker runs it. Each clip was padded like the live path (300 ms pre-roll and
   ("Hi Yidhari's.").
 - **Still missed:** "O.H.Yidhari." (one clip). Kokoro's English voices can't
   say "ohayou" well, so this clip is a weak test.
+- **An 8 kHz microphone** (27 Dec 2026, the 36 wake clips lowered to 8 kHz):
+  30 / 36 wake her when the WAV says 8 kHz, but only 16 / 36 when it wrongly
+  says 16 kHz, as it did before.
+- **Stray "'s".** In the same run, Whisper added it once, after a greeting
+  ("Hi Yidhari's."), and never to her name on its own.
 - **Not yet measured on a real microphone.** The user's own voice is the next
   check. If it still misses, try `--stt-model small.en`. It is about 2.5×
   slower and was not better on these clips.
@@ -320,6 +344,9 @@ input  m  ──route(m)──────► exactly one s ∈ S, or nobody (an
 | Two or more sisters match | She asks "Which of me?" and lists them; nothing is sent until you choose |
 | Nothing matches, or that sister has gone | She says so; the message is never sent to a different sister |
 
+- **A name beats an open `ask`.** The message goes to the named sister, and the
+  question stays open until it is answered or times out. Which sister owns the
+  question, and what else may answer it, is #377.
 - **Labels are not identity.** A display name such as `Yidhari-57` helps you
   address a sister, but routing uses the session token. See #345.
 - **One router for every input.** Spoken follow-ups and the typed chat box go
@@ -347,8 +374,9 @@ What was verified:
   `capabilities.experimental == {"claude/channel": {}}` and received
   `{"method": "notifications/claude/channel", "params": {"content": …, "meta": {…}}}`.
   This worked both during a tool call and from a background task with no
-  request in flight. The background push writes straight to the stdio
-  `write` stream.
+  request in flight. The push goes through the SDK's stdio `write` stream, which
+  one writer task drains, so frames can't mix on stdout. Checked on 27 Dec 2026
+  with the real server: 200 pushes during 50 tool-list calls all parsed, in order.
 - **Not yet verified:** a real Claude Code session receiving it. That needs a
   session started by the user with the development flag (below).
 
@@ -519,7 +547,8 @@ line closes   → she is unregistered
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
   every sister working in a worktree was labelled with the main checkout's
   branch (`feat/353-label-agent-id`). When the parent's folder can't be read
-  (outside Linux, or the parent has gone), the server's own folder is used.
+  (outside Linux, or the parent has gone), or has no branch (a deleted worktree,
+  or not a repository), the server's own folder is used.
   The parent's folder is read again at each branch check, so moving her agent
   to a worktree that changes the process folder (such as `EnterWorktree`) is
   followed. A shell `cd` inside her session is not followed, because it doesn't
@@ -558,12 +587,20 @@ line closes   → she is unregistered
   an `update` when the ticket changes. An update can only change the ticket and
   label, and an empty label keeps the one she has.
 - **Reconnects.** If the bridge is not running or restarts, the server tries
-  again every 2 seconds. A new line for the same session replaces the old one.
-  The old line closing late does not remove the new one.
+  again every 2 seconds. That includes a bridge that closes the line, or says
+  nothing for 10 seconds, before it answers. Only a refusal waits 60 seconds. A
+  new line for the same session replaces the old one and closes it. The old line
+  closing late does not remove the new one.
+- **When she starts listening.** Only after her host has finished the MCP
+  handshake, so no message is pushed into a session that isn't ready.
 - **Who spoke last.** A `say` or `report` with a session marks that sister as
-  the last to speak. R2 uses this for an unaddressed reply.
+  the last to speak, once her words have been sent to the page. A call that got
+  `busy`, `skipped` or `no renderer` does not count. R2 uses this for an
+  unaddressed reply.
 - **Limits.** At most 16 sisters listen at once. Each line is still limited to
-  256 KiB, and the socket's owner-only and peer-uid checks apply to it.
+  256 KiB, and the socket's owner-only and peer-uid checks apply to it. A push
+  to a line that is closing, or has over 256 KiB unread, fails instead of being
+  lost or buffered.
 - **Untrusted fields.** The bridge checks every field. A bad session, ticket,
   Paseo ID, source or `channel` value refuses the line with
   `{"result":"error: …"}` and closes it. Control characters are removed from
@@ -595,7 +632,8 @@ The rules, in order:
 2. **An open `ask`** takes a message that names nobody.
 3. **A pinned sister** takes it. If she has gone, the answer is `none`,
    reason `gone`. It never falls through to another sister.
-4. **The sister who spoke last** takes it.
+4. **The sister who spoke last** takes it. If two spoke at the same moment →
+   `choose` from those.
 5. **The only sister listening** takes it.
 6. **Several sisters, and none has spoken yet** → `choose` from all of them.
 7. **No sister listening** → `none`, reason `no-sisters`.
@@ -626,11 +664,15 @@ checks for itself:
 1. `YIDHARI_CHANNEL=1` turns it on and `YIDHARI_CHANNEL=0` turns it off.
 2. Otherwise it reads its own parent processes (up to four levels, Linux
    only). It is a channel if a `claude` command line has
-   `--dangerously-load-development-channels` or `--channels` with
-   `server:yidhari`.
+   `--dangerously-load-development-channels` with `server:yidhari`.
+   `--channels server:yidhari` alone does not count: Claude Code (2.1.358) says
+   "server: entries need --dangerously-load-development-channels", and would drop
+   her events in silence.
 
 Only then does it declare `claude/channel`, add the channel instructions and
-register with `"channel": true`. A normal session declares nothing new.
+register with `"channel": true`. A normal session declares nothing new, so she is
+reached through Paseo, or the page says `no-adapter`. With `YIDHARI_CHANNEL=1`
+you vouch for the flag yourself: without it, `sent` messages are lost.
 
 **The probe also found** that Claude Code first tries the newer
 `server/discover` handshake (protocol 2026-07-28) and falls back to
@@ -652,6 +694,10 @@ from someone else. Confirm destructive or outward-facing actions and answer
 with `say` or `report`. The optional declaration in #372 never answers a
 tool-permission prompt.
 
+**The words can't pose as the wrapper.** In a channel event, a `<channel` or
+`</channel` in the words becomes `&lt;channel` or `&lt;/channel`. The Paseo notes
+say that only the first bracketed line is the avatar's.
+
 **Safety of the Paseo call.**
 
 - The text goes in a private temporary file (`0600`), never on the command
@@ -660,10 +706,14 @@ tool-permission prompt.
 - No shell is used.
 - The bridge's own `PASEO_AGENT_ID` is removed from the call's environment, so
   Paseo treats the message as coming from a person.
-- The call has a 15-second limit.
+- The call has a 15-second limit. If the page goes away first, the call is
+  stopped.
+- Only a valid Paseo agent ID is put on the command line.
+- Messages for one sister are sent one at a time, in order.
 
-**Limits.** A message is at most 4,000 characters, and control characters are
-removed. `via` is `voice` or `typed`.
+**Limits.** A message is at most 4,000 characters. Line breaks and tabs become
+spaces, and other control characters are removed. `via` is `voice` or `typed`.
+Her `mcp_server.py` checks all of this again.
 
 **Checked on 2026-12-26.**
 
@@ -700,6 +750,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
   `_` or `-`). It comes back in the reply, so the page can mark the right
   bubble.
 - A bad frame is dropped. The page stays connected.
+- A page can have 8 messages on their way at once. The next one gets `error`.
 
 **The routed reply.** `result` is one of:
 
@@ -711,8 +762,8 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
 | `no-adapter` | That sister has no way in | `session`, `label` |
-| `gone` | She left while it was being sent | `session`, `label` |
-| `error` | The message or Paseo failed | `message` |
+| `gone` | She left while it was being sent, or the `ask` closed just before | `session`, `label` (not for an `ask`) |
+| `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
 **The sister list.** Each entry has `session`, `label`, `ticket`, `source`
 and `adapter` (`channel`, `paseo` or `null`). `chat` says whether the bridge
@@ -741,6 +792,9 @@ does not break an old page.
   Its default is Chat in `--mode llm`, otherwise Auto. While it shows, the
   chat bar widens from 560 to 720 pixels, so the message box keeps its room.
   Long labels end in "…".
+- **A picked sister who leaves** stays picked, shown as "⚠️ Gone · …". Messages
+  to her come back with "That sister has gone", until you pick someone else or
+  she returns. They never go to another sister or to the chat.
 - **Addressing by name.**
   - Typing `@57 …` or `@OPS-57 …` sends the rest of the message to that
     ticket, whatever the picker says.
@@ -759,7 +813,7 @@ does not break an old page.
   | `sent` | Sent to Yidhari Claude Code · feat/353-registry · she'll answer when she sees it |
   | `queued` | Queued for … · after her current turn |
   | `answered` | Answer sent |
-  | `choose` | Which of me? Pick a sister in To and press Send |
+  | `choose` | Which of me? (the matching sisters' labels) · pick one in To and press Send |
   | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
@@ -768,6 +822,15 @@ does not break an old page.
 
   When a message was not delivered, its words go back into an empty chat box,
   so you can pick a sister and press Send again.
+  - When several sisters are on ticket 57, the one picked in To gets the
+    `@57 …` message. While an `ask` is open the address is sent as it is, since
+    the bridge would take a message without one as the answer.
+  - A spoken address comes back as `@57 …`, so sending it again cannot reach
+    someone else.
+- **Refused on the page.** The bridge drops a bad frame without a reply. So an
+  empty message, one over 4,000 characters or a bad ticket stays in the box,
+  and the status line says why.
+- **Disconnect or New chat** forgets messages still waiting for a result.
 - **Sisters' bubbles** show their label, for example
   "Yidhari Claude Code · feat/353-registry", instead of
   "Yidhari · for Claude Code".
@@ -780,7 +843,8 @@ one page session.
 
 - **The switch.** Under the chat box toolbar, shown while a sister is
   listening: ☑️ **Declare approval via voice and text**. It is off by default,
-  and it turns off again on page reload and on **New chat**. While it is on,
+  and it turns off again on page reload, on **New chat**, when the last sister
+  leaves and when the bridge disconnects. While it is on,
   the chat bar is outlined and the status line says so.
 - **Typed messages** may approve an action the sister proposed.
 - **Voice messages** may approve one only after a **read-back**:
@@ -799,14 +863,16 @@ A second control picks how often it is sent in full.
 
 | Setting | What the sister gets |
 | --- | --- |
-| **Once, then a tag** (default) | One full note per combination of input source and approval state in a listener session. Later messages with that combination carry a tag such as `[Yidhari avatar · voice · approvals on]` |
+| **Once, then a tag** (default) | The full note with her first voice message and her first typed one, and both again each time the approval setting changes. Otherwise a tag such as `[Yidhari avatar · voice · approvals on]` |
 | **Every message** | The full note every time |
 
 - **Why the tag still names the state.** A long session can lose the first
   note when its context is compacted. The tag still says where the message
   came from and whether approvals are on.
-- **Cost.** A full note is about 300 characters (roughly 70 tokens), and a
-  tag about 40 (roughly 10).
+- **A copied tag in the words** doesn't count: each full note says that only the
+  first bracketed line is the avatar's.
+- **Cost.** A full note is about 240 to 420 characters (roughly 60 to 100
+  tokens), and a tag about 40 (roughly 10).
 - **Resets.** The bridge tracks notes for Paseo. The Codex listener tracks
   its own notes. A new registration starts fresh in both cases.
 - **Claude Code channel sisters** get the rules once, in the server's instructions, so

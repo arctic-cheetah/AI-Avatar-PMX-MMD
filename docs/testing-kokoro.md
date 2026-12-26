@@ -680,6 +680,8 @@ that the live retest sounded like “honey” and the “tunny” pronunciation 
 Both earlier pitch-limiter takes sounded like Yidhari to the listener, with
 no preference expressed for either ceiling setting.
 
+For how this works, with diagrams, see [pronunciation.md](pronunciation.md).
+
 Some whole words come out of espeak wrong. `PRONUNCIATIONS` in
 `controller/kokoro_worker.py` maps a lower-case word to the phonemes chosen by
 listening. The worker swaps them in, keeping the word's punctuation and quotes,
@@ -687,15 +689,61 @@ whenever the phoneme words line up with the text, with or without other voice
 options (like the "Aww" and hum fixes, §2e and §2g). Entries are American, so
 British voices (`b…`) keep espeak's own phonemes.
 
+espeak sometimes joins small words ("in the" → `ɪnðə`), and then the words no
+longer line up. In those sentences the worker looks for espeak's exact reading
+of the entry, stored beside the new one, and swaps only that (#375). In 240 test
+sentences espeak never moved the stress inside an entry (27 December 2026). A
+word glued to another by a hyphen or slash ("Yidhari/Idhari") is not matched. A
+dash is fine when speaking live, where punctuation cadence (§2c) makes it a comma.
+
 | Word | espeak | Heard | Now |
 | --- | --- | --- | --- |
 | comparison(s) | `kəmpˈæɹɪsən` | r cut short ("cat" vowel; Kokoro gives `æ` and `ɹ` 2 frames each) | `kəmpˈɛɹːɪsən` |
+| Idhari('s) | `aɪdhˈɑːɹɹi` | "Eid Hari" ("eye" vowel) | `iːdhˈɑːɹɹi` |
+| read-only | `ɹˈɛdˈoʊnli` after *is*, *has* … | "red-only" | `ɹˈiːdˈoʊnli` |
 
 Listening (15 Nov 2026): of `kəmpˈæɹɪsən`, `kəmpˈɛɹɪsən`, `kəmpˈɛɹəsən`,
 `kəmpˈæɹːɪsən` and `kəmpˈɛɹːɪsən`, the last ("care" vowel and a length mark)
 was just right. Clips: `assets/private/speech/comparison/`. Other `æɹ` words
 ("carry", "marry", "garrison", "parish") have the same short r and are left
 for listening.
+
+**"Idhari" (26 December 2026, #375).** The nickname is said "eedhari", like
+Yidhari (`jɪdhˈɑːɹɹi`) without the y. Of `iːdhˈɑːɹɹi` (A), `ɪdhˈɑːɹɹi` (B),
+`iːdˈɑːɹi` (C) and `iːdˈɑːɹɹi` (D), the listener chose A as the best: it matches
+the pronunciation of the full name. Clips: `assets/private/speech/375/`.
+
+**"read" and "lead" (27 December 2026, #375).** The listener first said both
+sound wrong, without saying how. After hearing the clips, before and after RVC,
+they said both sound correct. For "I read the sentence and it was funny." they
+said it should be *red*, so a past-tense "read" now has a rule (see Heteronyms
+below). They called the clips made with the finished rule, including
+"reed-only", perfect. The softened r and "a lead pipe" (still "leed") were left as they are.
+What the investigation found:
+
+- *Sense.* espeak does say `ɹˈɛd` after *have*, *I've* and *was*, but gives
+  `ɹˈiːd` for a plain past tense ("I read it, and I agree", "I read it
+  yesterday"). It said "It is read-only" as `ɹˈɛdˈoʊnli`, "red-only". "lead" is
+  always `lˈiːd`, so "a lead pipe" is wrong, but every saved spoken line using
+  "lead" in a sentence meant `lˈiːd`.
+- *RVC.* It moves `ɹ` part of the way towards `l`. A low third formant (F3) is
+  what makes an r. Its floor (20th percentile around the consonant, LPC) rose
+  in all four r clips, while l hardly moved:
+
+| Clip | Sound | Kokoro F3 | After RVC |
+| --- | --- | --- | --- |
+| "I'll read the action…" | ɹ | 2480 Hz | 2923 Hz |
+| "a reed to test" | ɹ | 2280 Hz | 2780 Hz |
+| "I read it" as *reed* | ɹ | 2318 Hz | 2927 Hz |
+| "I read it" as *red* | ɹ | 2280 Hz | 2809 Hz |
+| "I'll lead the action…" | l | 3110 Hz | 3135 Hz |
+| "a lead to test" | l | 3117 Hz | 3195 Hz |
+
+  Whisper (`small.en`) still told "read" and "lead" apart in every matched pair,
+  before and after RVC, so the r is softened rather than lost. An index rate of
+  0 or 0.3 (live: 0.7) or protect 0.2 (live: 0.5) did not bring F3 back down
+  (2694–3000 Hz), so there is no simple settings fix. This is one take per clip;
+  F3 is hard to measure in a high voice.
 
 ### Heteronyms (#313)
 
@@ -710,6 +758,7 @@ imperative and in set phrases.
 | --- | --- | --- |
 | live / lives | `lɪv(z)` (verb) | after a subject pronoun, or a noun subject when a word such as *longer*, *there*, *on*, *in* follows; after *to*, *let's* and helper verbs (*can*, *will*, *do*, *don't* …); after *who*, *that*, *where*, *only*; *Live* opening a clause before *your*, *a*, *and*, *it*, *the*, *with*; the set phrases *long live* (opening the clause) and *live and let live* |
 | live / lives | `laɪv(z)` (adjective) | after *go*/*going*/*went*, *is*/*are*/*be*/*'m*/*'re*/*'s* (not *let's*), *a*/*an*/*the*; in a clause opening with *is*/*are* ("Are you live?"), unless *where*, *who*, *that* or *which* comes first ("Is this where you live?") |
+| read | `ɹɛd` (past) | after *he*/*she*; after *I*/*we*/*they* when the sentence has another past word (*was*, *said*, *felt* …); after those or *you* with a past time (*yesterday*, *ago*, *last night*); never after a helper verb or *to*, and, except after *he*/*she*, not with a habit word (*every*, *always*, *often* …) |
 
 Adverbs such as *still*, *just*, *always*, *never* come before both readings, so
 the rule looks at the word before them ("The stream is still live", "Cats still
@@ -721,10 +770,11 @@ When no rule applies (for example "Cats live.", "Live music", "Nine lives") the
 worker keeps espeak's guess, so what was right stays right. "Lives" opening a
 sentence is the plural noun and is never treated as an imperative. Only
 espeak's own `lɪv`/`laɪv` spellings are swapped, keeping its stress mark and the
-punctuation around the word, and only when the phoneme words line up with the
-text (espeak sometimes runs words together, such as "in the" → `ɪnðə`). The
+punctuation around the word. When espeak runs words together ("in the" →
+`ɪnðə`), the words are found by their sound, in order, and only if there are as
+many of those sounds as words (#375). The
 vowels are the same in American and British English, so the rule applies to
-both. Further heteronyms (*read*, *lead*, *wind*, *tear*) are new table entries
+both. Further heteronyms (*lead*, *wind*, *tear*) are new table entries
 with their own rule.
 
 ## 3. Test on the avatar

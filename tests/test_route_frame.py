@@ -17,12 +17,13 @@ CATALOG = load_catalog()
 A, B = "a" * 16, "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
 MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
+GEMINI_ID = "5a55d0d2-8201-46cd-9328-2ecaed958812"
 
 
-def info(session, ticket, paseo=None, channel=False, muse=None):
+def info(session, ticket, paseo=None, channel=False, muse=None, gemini=None):
     return {"session": session, "source": "Claude Code", "ticket": ticket,
             "label": f"Yidhari Claude Code · feat/{ticket}-x", "paseo": paseo, "channel": channel,
-            "muse": muse}
+            "muse": muse, "gemini": gemini}
 
 
 class FakeStage:
@@ -79,6 +80,19 @@ class RouteMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((reply["result"], reply["adapter"]), ("queued", "muse"))
         self.assertEqual([s[0] for s in sent], [MUSE_ID])
         self.assertEqual(self.sent, [])  # muse wins over paseo, as in deliver()
+
+    async def test_a_gemini_sister_is_queued_through_route_message(self):
+        # #394 review: cover route_message(..., send_gemini=...) end to end.
+        self.add(A, "363", gemini=GEMINI_ID)
+        sent = []
+        async def send_gemini(conversation_id, prompt):
+            sent.append((conversation_id, prompt))
+        reply = await route_message({"type": "route", "ref": "r1", "via": "typed", "text": "hi",
+                                     "address": "363"}, self.registry, FakeStage(),
+                                    send_paseo=self.send_paseo, send_gemini=send_gemini)
+        self.assertEqual((reply["result"], reply["adapter"]), ("queued", "gemini"))
+        self.assertEqual([s[0] for s in sent], [GEMINI_ID])
+        self.assertEqual(self.sent, [])
 
     async def test_two_matches_ask_which_and_send_nothing(self):
         self.add(A, "57", channel=True)

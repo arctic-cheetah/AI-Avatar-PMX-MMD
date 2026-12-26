@@ -25,6 +25,7 @@ TOKEN_A = "a" * 16
 TOKEN_B = "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
 MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
+GEMINI_ID = "5a55d0d2-8201-46cd-9328-2ecaed958812"
 
 
 class TicketFromBranchTests(unittest.TestCase):
@@ -66,14 +67,18 @@ class CleanRegistrationTests(unittest.TestCase):
     def test_a_good_registration_is_kept(self):
         self.assertEqual(clean_registration(self.good()), {
             "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
-            "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None,
+            "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None,
         })
+
+    def test_a_gemini_conversation_id_is_kept_in_lower_case(self):
+        info = clean_registration(self.good(gemini=GEMINI_ID.upper()))
+        self.assertEqual(info["gemini"], GEMINI_ID)
 
     def test_optional_fields_may_be_missing(self):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
                                 "label": "Yidhari Coding agent · session aaaaaa",
-                                "paseo": None, "channel": False, "muse": None, "copilot": None})
+                                "paseo": None, "channel": False, "muse": None, "copilot": None, "gemini": None})
 
     def test_a_project_ticket_is_accepted_in_capitals(self):
         self.assertEqual(clean_registration(self.good(ticket="web-77"))["ticket"], "WEB-77")
@@ -84,6 +89,7 @@ class CleanRegistrationTests(unittest.TestCase):
             {"ticket": "1234567"}, {"ticket": "A-1"}, {"ticket": "OPS-"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
             {"muse": "not-a-uuid"}, {"muse": 7},
             {"copilot": "not-a-uuid"}, {"copilot": 7},
+            {"gemini": "not-a-uuid"}, {"gemini": 7},
             {"label": "x" * 81}, {"source": 3},
         ):
             with self.assertRaises(ValueError, msg=bad):
@@ -179,7 +185,7 @@ class RegistrationPayloadTests(unittest.TestCase):
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
                                    "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
-                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None})
+                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})
@@ -232,6 +238,12 @@ class RegistrationPayloadTests(unittest.TestCase):
                                      "muse": MUSE_ID})
         self.assertEqual(info["label"], "Yidhari Muse · muse d9d35c")
 
+    def test_the_default_label_uses_the_gemini_id_when_none_is_sent(self):
+        # #394 review: omitting label in listen keeps the stable gemini suffix.
+        info = clean_registration({"tool": "listen", "session": TOKEN_A, "source": "Gemini",
+                                   "gemini": GEMINI_ID})
+        self.assertEqual(info["label"], "Yidhari Gemini · gemini 958812")
+
     def test_an_older_server_without_a_muse_field_still_registers(self):
         registry = SisterRegistry()
         info = {"session": TOKEN_A, "source": "Muse", "ticket": None, "label": "Yidhari Muse",
@@ -246,6 +258,22 @@ class RegistrationPayloadTests(unittest.TestCase):
     def test_a_malformed_paseo_id_is_left_out(self):
         payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})
         self.assertIsNone(payload["paseo"])
+
+    def test_a_gemini_conversation_id_from_env_registers_and_stabilises_her_label(self):
+        for var in ("GEMINI_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+            with self.subTest(var=var):
+                payload = registration(TOKEN_A, "Gemini", branch="feat/363-gemini-channel",
+                                       env={var: GEMINI_ID.upper()})
+                self.assertEqual(payload["gemini"], GEMINI_ID)
+                self.assertEqual(payload["label"], "Yidhari Gemini · feat/363-gemini-channel · 958812")
+                no_ticket = registration(TOKEN_A, "Gemini", branch="master", env={var: GEMINI_ID})
+                self.assertEqual(no_ticket["label"], "Yidhari Gemini · gemini 958812")
+        bad = registration(TOKEN_A, "Gemini", branch="master",
+                           env={"GEMINI_CONVERSATION_ID": "$(rm -rf ~)"})
+        self.assertIsNone(bad["gemini"])
+        both = registration(TOKEN_A, "Gemini", branch="feat/363-gemini-channel",
+                            env={"PASEO_AGENT_ID": PASEO_ID, "GEMINI_CONVERSATION_ID": GEMINI_ID})
+        self.assertTrue(both["label"].endswith(" · ae9348"))
 
 
 

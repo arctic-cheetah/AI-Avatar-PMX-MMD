@@ -45,7 +45,9 @@ PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 # A Copilot resumeId is a UUID too (#363); COPILOT_SESSION_ID opts in.
 COPILOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot")
+# Antigravity / Gemini conversation IDs are UUIDs too (#363).
+GEMINI_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot", "gemini")
 
 # A running copilot-runtime claims its session with inuse.<pid>.hold in the
 # session's dir; while the holder lives, the CLI refuses to resume it (#363).
@@ -102,23 +104,26 @@ def ticket_from_branch(branch):
 SHORT_ID = 6  # display only, never a routing key
 
 
-def sister_label(source, session, branch=None, paseo=None, muse=None, *, thread_suffix=None):
+def sister_label(source, session, branch=None, paseo=None, muse=None, gemini=None, *, thread_suffix=None):
     """How a sister is shown: provider plus branch, then a short ID so two
     sisters on one branch never look alike, keeping the ID when the label is
     clipped, for example "Yidhari Claude Code · feat/353-registry · ae9348".
     The ID is the end of her Muse session ID (#363) if she has one, else her
-    Paseo agent ID's prefix, else a standalone Codex thread suffix, else her
-    session's: Muse wins, as in deliver(). Without a ticket, a Muse sister is
-    shown by her Muse suffix and a standalone Codex sister by her thread
-    suffix, both stable across restarts; anyone else is shown by a short
-    session, plus her Paseo prefix if she has one."""
+    Paseo agent ID's prefix, else the end of her Gemini conversation ID (#363),
+    else a standalone Codex thread suffix, else her session's. Without a
+    ticket, Muse, Gemini and standalone Codex sisters are shown by their
+    stable suffixes; anyone else is shown by a short session, plus her Paseo
+    prefix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
     muse_id = muse.lower()[-SHORT_ID:] if muse else None
+    gemini_id = gemini.lower()[-SHORT_ID:] if gemini else None
     if ticket_from_branch(branch):
         head, short = (f"Yidhari {source} · {branch}",
-                       muse_id or paseo_id or thread_suffix or session[:SHORT_ID])
+                       muse_id or paseo_id or gemini_id or thread_suffix or session[:SHORT_ID])
     elif muse_id:
         head, short = f"Yidhari {source} · muse {muse_id}", None
+    elif gemini_id and not paseo_id:
+        head, short = f"Yidhari {source} · gemini {gemini_id}", None
     elif thread_suffix and not paseo_id:
         head, short = f"Yidhari {source} · thread {thread_suffix}", None
     else:
@@ -157,7 +162,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its eight fields or raise ValueError."""
+    """Check a listen request; return its nine fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -183,15 +188,21 @@ def clean_registration(request):
         if not isinstance(copilot, str) or not COPILOT_ID.fullmatch(copilot):
             raise ValueError("copilot must be a Copilot session ID")
         copilot = copilot.lower()
+    gemini = request.get("gemini")
+    if gemini is not None:
+        if not isinstance(gemini, str) or not GEMINI_ID.fullmatch(gemini):
+            raise ValueError("gemini must be a Gemini conversation ID")
+        gemini = gemini.lower()
     return {
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse),
+        "label": _label(request.get("label")) or sister_label(source, session, paseo=paseo, muse=muse, gemini=gemini),
         "paseo": paseo,
         "channel": channel,
         "muse": muse,
         "copilot": copilot,
+        "gemini": gemini,
     }
 
 
@@ -239,7 +250,7 @@ class SisterRegistry:
         handle = object()
         previous = self.sisters.get(session)
         self.sisters[session] = {
-            "info": {key: info.get(key) for key in FIELDS},  # older servers send no muse
+            "info": {key: info.get(key) for key in FIELDS},  # older servers omit newer adapter keys
             "push": push,
             "close": close,
             "handle": handle,

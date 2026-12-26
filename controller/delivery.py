@@ -1,12 +1,14 @@
 """Delivery (#353 R3): send a routed message to the one sister R2 picked.
 
-Four adapters. A sister started as a Claude Code channel gets the message
+Five adapters. A sister started as a Claude Code channel gets the message
 down her listening line, and her mcp_server.py turns it into a channel event.
 A sister with a Paseo agent ID gets it through `paseo send`, queued behind
 her current turn. A Muse sister (#363) gets the same framed prompt through
 `muse session-message send`, on stdin, also queued. A Copilot sister (#363)
 gets it as a new turn on her session through `copilot --resume <id> -p @file`.
-A message is never sent to any other sister.
+A Gemini / Antigravity sister (#363) gets the same framed prompt on stdin
+through `agy --conversation <id> --input-format stream-json`. A message is
+never sent to any other sister.
 Docs: docs/talk-with-yidhari.md (R3 · Delivery).
 """
 
@@ -19,10 +21,12 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import tempfile
 
 from controller.sisters import (
     COPILOT_ID,
+    GEMINI_ID,
     MUSE_ID,
     PASEO_ID,
     TICKET,
@@ -39,10 +43,13 @@ MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
 COPILOT_TIMEOUT = 120.0  # seconds for one `copilot -p` turn, which runs a model
-# Explicit dispatch order (#363 / #392 review): live native doors first
-# (Claude Code channel, live Muse queue, live Paseo-managed queue), then idle
-# standalone Copilot --resume (which cannot reach a live chat).
-ADAPTER_ORDER = ("channel", "muse", "paseo", "copilot")
+GEMINI_TIMEOUT = 120.0  # seconds for one `agy --conversation <id>` turn
+MAX_GEMINI_LINE = 1024 * 1024  # cap a single stream-json line while streaming stdout
+MAX_STDERR_BYTES = 4096  # cap buffered stderr while draining a subprocess
+# Explicit dispatch order (#363 / #392 / #394 review): live native doors first
+# (Claude Code channel, live Muse queue, live Paseo-managed queue), then
+# standalone headless adapters (Copilot --resume, Gemini agy --conversation).
+ADAPTER_ORDER = ("channel", "muse", "paseo", "copilot", "gemini")
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
@@ -89,6 +96,10 @@ class CopilotError(Exception):
     """`copilot --resume <id> -p` could not be queued."""
 
 
+class GeminiError(Exception):
+    """`agy --conversation <id>` could not deliver the message."""
+
+
 def clean_message(text, via):
     """Check a routed message; return (text, via) or raise ValueError."""
     if via not in VIA:
@@ -116,11 +127,82 @@ def note_tag(via, approval):
     return f"[Yidhari avatar · {via} · approvals {'on' if approval else 'off'}]"
 
 
-async def _stop(process):
-    """Kill a queued-adapter call and wait for it, whether or not it has just ended."""
+async def _stop(process, *, group=False):
+    """Stop a queued-adapter call and wait for it, whether or not it has just ended.
+    When group=True (started with start_new_session=True), signal the whole process
+    group with SIGTERM first and fall back to SIGKILL so child tools are reaped."""
+    if group and process.returncode is None and hasattr(os, "killpg"):
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(process.wait(), 0.5)
+            return
+        except asyncio.TimeoutError:
+            pass
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(process.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError):
         process.kill()
     await process.wait()
+
+
+async def _read_bounded(stream, limit=MAX_STDERR_BYTES):
+    """Drain a subprocess stream without unbounded memory growth."""
+    chunks = bytearray()
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            return bytes(chunks)
+        remaining = limit - len(chunks)
+        if remaining > 0:
+            chunks.extend(chunk[:remaining])
+
+
+async def _read_gemini_result(stream):
+    """Stream NDJSON stdout line-by-line, parsing only lines that mention a
+    terminal result event so verbose turns stay flat in memory and CPU."""
+    result = None
+    buf = bytearray()
+    oversized = False
+
+    def handle(line):
+        nonlocal result
+        if b'"result"' not in line:
+            return
+        try:
+            event = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            return
+        if (isinstance(event, dict) and event.get("event") == "result"
+                and isinstance(event.get("result"), dict)):
+            result = event["result"]
+
+    while True:
+        chunk = await stream.read(65536)
+        if not chunk:
+            if buf and not oversized:
+                handle(bytes(buf))
+            return result
+        start = 0
+        while True:
+            nl = chunk.find(b"\n", start)
+            if nl == -1:
+                piece = chunk[start:]
+                if not oversized:
+                    if len(buf) + len(piece) > MAX_GEMINI_LINE:
+                        buf.clear()
+                        oversized = True
+                    else:
+                        buf.extend(piece)
+                break
+            piece = chunk[start:nl]
+            if not oversized:
+                if len(buf) + len(piece) <= MAX_GEMINI_LINE:
+                    buf.extend(piece)
+                    handle(bytes(buf))
+                buf.clear()
+            oversized = False
+            start = nl + 1
 
 
 async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOUT):
@@ -260,10 +342,86 @@ async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILO
             pass
 
 
+async def run_gemini(conversation_id, prompt, agy=None, env=None, timeout=GEMINI_TIMEOUT):
+    """Deliver a prompt to one Gemini / Antigravity conversation (#363). The
+    prompt travels on stdin as a stream-json user event, never on the command
+    line, and no shell or --dangerously-skip-permissions flag is used. Only a
+    terminal result event with status "SUCCESS" for that exact conversation
+    counts as delivered."""
+    if not isinstance(conversation_id, str) or not GEMINI_ID.fullmatch(conversation_id):
+        raise GeminiError("not a Gemini conversation ID")  # it goes on the command line
+    target = conversation_id.lower()
+    agy = agy or shutil.which("agy")
+    if not agy:
+        raise GeminiError("agy is not installed")
+    env = dict(os.environ if env is None else env)
+    for key in list(env):
+        if key in ("GEMINI_CONVERSATION_ID", "PASEO_AGENT_ID") or key.startswith("ANTIGRAVITY_"):
+            env.pop(key, None)  # never inherit another session's ID, Paseo agent or CSRF token
+    payload = (json.dumps({"event": "user", "message": {"content": prompt}},
+                          ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            agy, "--conversation", target, "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env=env, start_new_session=True,
+        )
+    except OSError as error:
+        raise GeminiError(f"cannot run agy ({error.strerror or error})") from None
+
+    async def drive():
+        if process.stdin is not None:
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                process.stdin.write(payload)
+                await process.stdin.drain()
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+        res, err_bytes = await asyncio.gather(
+            _read_gemini_result(process.stdout),
+            _read_bounded(process.stderr),
+        )
+        await process.wait()
+        return res, err_bytes
+
+    try:
+        result, err = await asyncio.wait_for(drive(), timeout)
+    except asyncio.TimeoutError:
+        await _stop(process, group=True)
+        raise GeminiError(f"agy did not answer in time ({timeout:g} s)") from None
+    except BaseException:  # cancelled: the page went away
+        await _stop(process, group=True)
+        raise
+    stderr_detail = clean(err.decode("utf-8", errors="replace"))[:200]
+    if isinstance(result, dict):
+        returned = result.get("conversation_id")
+        if isinstance(returned, str) and returned and returned.lower() != target:
+            raise GeminiError("agy replied for another conversation")
+        if process.returncode == 0 and result.get("status") == "SUCCESS":
+            if not isinstance(returned, str) or returned.lower() != target:
+                raise GeminiError("agy replied without a matching conversation ID")
+            return
+        detail = clean(str(result.get("error") or ""))[:200]
+        raw_status = result.get("status")
+        status = clean(str(raw_status))[:100] if raw_status is not None else ""
+        if detail:
+            raise GeminiError(detail)
+        if status and status != "SUCCESS":
+            raise GeminiError(f"agy said {status}")
+        if stderr_detail:
+            raise GeminiError(stderr_detail)
+        raise GeminiError(f"agy exited with {process.returncode}")
+    if stderr_detail:
+        raise GeminiError(stderr_detail)
+    if process.returncode != 0:
+        raise GeminiError(f"agy exited with {process.returncode}")
+    raise GeminiError("agy returned no result")
+
+
 async def _queued(registry, session, target, sender, error, adapter, text, via,
                   approval, note, message_id, live=None):
-    """The Paseo approval flow (#372), shared by Paseo, Muse and Copilot: the
-    full framed note once, then a short tag, one message at a time in order.
+    """The Paseo approval flow (#372), shared by Paseo, Muse, Copilot and Gemini:
+    the full framed note once, then a short tag, one message at a time in order.
     live (only Copilot passes one) says the session is held by a running host:
     --resume cannot touch it, so the message stays undelivered but honestly."""
     key = (via, bool(approval))
@@ -284,7 +442,7 @@ async def _queued(registry, session, target, sender, error, adapter, text, via,
 
 
 async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=run_muse,
-                  send_copilot=run_copilot, approval=False, note="once",
+                  send_copilot=run_copilot, send_gemini=run_gemini, approval=False, note="once",
                   copilot_live=copilot_session_live):
     """Send one message to that sister. Returns {"result": sent | queued |
     live | no-adapter | gone | error, ...}; it never tries another sister.
@@ -318,6 +476,9 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
         return await _queued(registry, session, sister["copilot"], send_copilot, CopilotError,
                              "copilot", text, via, approval, note, message_id,
                              live=copilot_live)
+    if sister.get("gemini"):
+        return await _queued(registry, session, sister["gemini"], send_gemini, GeminiError,
+                             "gemini", text, via, approval, note, message_id)
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
@@ -343,7 +504,8 @@ def parse_route(request):
 
 
 async def route_message(request, registry, stage, send_paseo=run_paseo, send_muse=run_muse,
-                        send_copilot=run_copilot, copilot_live=copilot_session_live):
+                        send_copilot=run_copilot, send_gemini=run_gemini,
+                        copilot_live=copilot_session_live):
     """#353 R4: resolve a route frame to one sister and deliver it there.
     Returns the routed frame for the page; raises ValueError for a bad frame."""
     route = parse_route(request)
@@ -360,7 +522,8 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
         return {**reply, "result": "none", "reason": answer["reason"]}
     result = await deliver(registry, answer["session"], route["text"], route["via"],
                            send_paseo=send_paseo, send_muse=send_muse, send_copilot=send_copilot,
-                           approval=route["approval"], note=route["note"], copilot_live=copilot_live)
+                           send_gemini=send_gemini, approval=route["approval"], note=route["note"],
+                           copilot_live=copilot_live)
     return {**reply, **result, "session": answer["session"], "label": answer["label"]}
 
 

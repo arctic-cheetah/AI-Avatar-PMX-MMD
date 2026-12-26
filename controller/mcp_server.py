@@ -39,6 +39,7 @@ from controller.delivery import clean_message
 from controller.sisters import (
     COPILOT_ID,
     COPILOT_SESSION_STATE,
+    GEMINI_ID,
     INUSE_HOLD,
     MUSE_ID,
     PASEO_ID,
@@ -456,17 +457,20 @@ def registration(session, source, branch=None, env=None, channel=False, detect_c
     if copilot is None and detect_copilot:
         # #363: nothing exported, so find this server's own live session instead.
         copilot = copilot_session_id()
+    raw_gemini = env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID")
+    gemini = raw_gemini.lower() if isinstance(raw_gemini, str) and GEMINI_ID.fullmatch(raw_gemini) else None
     return {
         "tool": "listen",
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": sister_label(source, session, branch, paseo, muse=muse,
+        "label": sister_label(source, session, branch, paseo, muse=muse, gemini=gemini,
                               thread_suffix=thread_suffix),
         "paseo": paseo,
         "channel": bool(channel),
         "muse": muse,
         "copilot": copilot,
+        "gemini": gemini,
     }
 
 

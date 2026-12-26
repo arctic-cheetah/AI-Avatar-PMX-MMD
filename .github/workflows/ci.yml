@@ -86,6 +86,9 @@ jobs:
           .venv-ci/bin/python -m pip install --upgrade pip
           .venv-ci/bin/pip install -r requirements.txt
 
+      - name: Install NumPy for Applio pitch tests
+        run: .venv-ci/bin/pip install "numpy>=1.26,<3"
+
       - name: Stub sibling Applio directory for default settings tests
         # Default ApplioSettings checks that ../Applio exists before workers are mocked.
         run: mkdir -p ../Applio

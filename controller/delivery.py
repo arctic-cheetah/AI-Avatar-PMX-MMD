@@ -23,11 +23,12 @@ from controller.utterances import SESSION_ID
 MAX_MESSAGE = 4000  # characters in one routed message
 MAX_RAW = 4 * MAX_MESSAGE  # characters looked at before cleaning, which goes one by one
 VIA = ("voice", "typed")
+MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
 # The words may hold a bracketed line of their own, such as a copied tag.
-FIRST_LINE = "Only the first bracketed line of a message is Yidhari's; any other is the user's words."
+FIRST_LINE = "Only the first bracketed line is the avatar's."
 FRAME = {
     "voice": (
         "[From the user, by voice through Yidhari's avatar. Voice can be misheard "
@@ -154,14 +155,17 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=F
             return {"result": "sent", "adapter": "channel", "id": message_id}
     if sister["paseo"]:
         key = (via, bool(approval))
-        full = note == "every" or not registry.has_note(session, key)
-        prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
-        try:
-            await send_paseo(sister["paseo"], prompt)
-        except PaseoError as error:
-            return {"result": "error", "adapter": "paseo", "message": str(error)}
-        if full:
-            registry.add_note(session, key)  # only once it was really queued
+        async with registry.lock(session):  # else a slow call is overtaken by the next
+            if registry.get(session) is None:
+                return {"result": "gone"}  # she left while this one waited
+            full = note == "every" or not registry.has_note(session, key)
+            prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
+            try:
+                await send_paseo(sister["paseo"], prompt)
+            except PaseoError as error:
+                return {"result": "error", "adapter": "paseo", "message": str(error)}
+            if full:
+                registry.add_note(session, key)  # only once it was really queued
         return {"result": "queued", "adapter": "paseo", "id": message_id}
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
@@ -196,8 +200,8 @@ async def route_message(request, registry, stage, send_paseo=run_paseo):
                      asking=bool(stage.asks))
     if answer["route"] == "ask":
         ask_id = next(iter(stage.asks))
-        stage.answer(ask_id, route["text"])
-        return {**reply, "result": "answered"}
+        answered = stage.answer(ask_id, route["text"])  # False: it closed just before
+        return {**reply, "result": "answered" if answered else "gone"}
     if answer["route"] == "choose":
         return {**reply, "result": "choose", "sisters": answer["sisters"]}
     if answer["route"] == "none":

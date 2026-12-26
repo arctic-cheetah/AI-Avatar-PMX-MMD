@@ -12,6 +12,7 @@ and nothing in a registration can name another session or another host.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -175,6 +176,8 @@ class SisterRegistry:
             "handle": handle,
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
+            # One message at a time, in order, kept across a reconnect (delivery.py).
+            "lock": previous["lock"] if previous else asyncio.Lock(),
             "notes": set(),  # #372: the full notes she has had, by (via, approval), for one approval
         }
         if previous and previous["close"] is not None:
@@ -203,6 +206,10 @@ class SisterRegistry:
                 if key in fields:
                     entry["info"][key] = fields[key]
             self._changed()
+
+    def lock(self, session):
+        """Held while a message is on its way to a listening sister, so the next waits."""
+        return self.sisters[session]["lock"]
 
     def has_note(self, session, key):
         """#372: has she had the full note for this (via, approval) yet?"""
@@ -297,7 +304,9 @@ def resolve(address, sisters, pinned=None, asking=False):
         return {"route": "none", "reason": "gone"}
     spoken = [entry for entry in sisters if entry["last_spoke"] is not None]
     if spoken:
-        return _one(max(spoken, key=lambda entry: entry["last_spoke"]))
+        latest = max(entry["last_spoke"] for entry in spoken)
+        spoken = [entry for entry in spoken if entry["last_spoke"] == latest]
+        return _one(spoken[0]) if len(spoken) == 1 else _choose(spoken)
     if len(sisters) == 1:
         return _one(sisters[0])
     if sisters:

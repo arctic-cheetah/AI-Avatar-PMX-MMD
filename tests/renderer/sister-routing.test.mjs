@@ -73,3 +73,10 @@ test('who gets a message: an address, then the picker, then chat', () => {
   // A picked sister who has gone is still asked for, so the bridge can say she has gone.
   assert.deepEqual(chooseTarget({ address: null, picked: B, sisters: [SISTER_A], chat: false }), { route: true, pinned: B });
 });
+
+test('#372: the route frame carries approval and an every-message note only when set', () => {
+  assert.deepEqual(JSON.parse(routeFrame({ ref: 'r3', text: 'yes', via: 'voice', approval: true, note: 'every' })),
+    { type: 'route', ref: 'r3', text: 'yes', via: 'voice', approval: true, note: 'every' });
+  assert.deepEqual(JSON.parse(routeFrame({ ref: 'r4', text: 'hi', via: 'typed', approval: false, note: 'once' })),
+    { type: 'route', ref: 'r4', text: 'hi', via: 'typed' });
+});

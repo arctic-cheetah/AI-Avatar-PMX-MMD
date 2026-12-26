@@ -20,12 +20,18 @@ export function typedAddress(text) {
   return { address: match[1].toUpperCase(), text: text.slice(match[0].length).trim() };
 }
 
-/** One message for the bridge to route: only the fields that are set. */
-export function routeFrame({ ref, text, via, address = null, pinned = null }) {
+/**
+ * One message for the bridge to route: only the fields that are set. approval
+ * (#372) is the user's "Declare approval via voice and text"; note 'every' sends
+ * the full note each time instead of once, then a tag.
+ */
+export function routeFrame({ ref, text, via, address = null, pinned = null, approval = false, note = 'once' }) {
   return JSON.stringify({
     type: 'route', ref, text, via,
     ...(address ? { address } : {}),
     ...(pinned ? { pinned } : {}),
+    ...(approval === true ? { approval: true } : {}),
+    ...(note === 'every' ? { note: 'every' } : {}),
   });
 }
 

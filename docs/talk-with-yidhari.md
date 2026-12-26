@@ -674,6 +674,46 @@ does not break an old page.
   "Yidhari Claude Code · feat/353-registry", instead of
   "Yidhari · for Claude Code".
 
+### Declaring approval by voice and text (#372)
+
+By default, a routed message is "a chat message, not an approval". For
+hands-free work, such as driving or cleaning, the user can switch that off for
+one page session.
+
+- **The switch.** Under the chat box toolbar, shown while a sister is
+  listening: ☑️ **Declare approval via voice and text**. It is off by default,
+  and it turns off again on page reload and on **New chat**. While it is on,
+  the chat bar is outlined and the status line says so.
+- **Typed messages** may approve an action the sister proposed.
+- **Voice messages** may approve one only after a **read-back**:
+  1. the sister says the exact action aloud with `say`;
+  2. she hears a clear spoken "yes" in reply, then acts.
+
+  An unclear "yes", or one that doesn't follow the read-back, means she asks
+  again. Voice can be misheard, or come from a passenger, the radio or a
+  video.
+- **Unchanged:** voice and chat never answer a host's tool-permission prompt
+  (there is no permission relay). Only the owner's same-origin page can set
+  the flag.
+
+**The note.** Each routed Paseo message carries a note in brackets. A second
+control picks how often it is sent in full:
+
+| Setting | What the sister gets |
+| --- | --- |
+| **Once, then a tag** (default) | The full note with the first message to her, and again whenever `via` or the approval state changes. Otherwise a tag such as `[Yidhari avatar · voice · approvals on]` |
+| **Every message** | The full note every time |
+
+- **Why the tag still names the state.** A long session can lose the first
+  note when its context is compacted. The tag still says where the message
+  came from and whether approvals are on.
+- **Cost.** A full note is about 300 characters (roughly 70 tokens), and a
+  tag about 40 (roughly 10).
+- **Resets.** The bridge remembers which notes it has sent to each sister. A
+  sister who registers again (a new session) gets the full note again.
+- **Channel sisters** get the rules once, in the server's instructions, so
+  their events carry only `via` and `approval` (`on` or `off`) in `meta`.
+
 ### R5 · End to end (delivery checked 2026-12-26)
 
 Both adapters were checked with real sessions. A scratch bridge on a private

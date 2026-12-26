@@ -575,7 +575,7 @@ sends the message through one adapter. It never sends to anyone else.
 
 | Sister | Adapter | What the bridge reports |
 | --- | --- | --- |Copilot, then Paseo |
-| Has a Copilot session ID (#363) | **Copilot:** `copilot --resume <session-id> -p @<file>`, a headless turn appended to that session | `queued` once the run exits cleanly, or its error. It does not appear in a live interactive window
+| Has a Copilot session ID (#363) | **Copilot:** `copilot --resume <session-id> -p @<file>`, a headless turn appended to that session | `queued` once the run exits cleanly, or its error. It does not appear in a live interactive window. **Only reachable while the session is idle** — see SessionInUseError below
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
 | Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
@@ -676,8 +676,24 @@ say that only the first bracketed line is the avatar's.
   add.
 - **Not a live window.** `--resume` appends to the session's history; it does
   not appear in a Copilot chat already open in VS Code. The server
-  self-registers its resumeId from `~/.copilot/session-state/` (matching
-  `cwd` + live hold); `COPILOT_SESSION_ID` overrides for detached sessions.
+  self-registers its resumeId from `~/.copilot/session-state/` (ancestor-hold
+  match, else `cwd` + live hold, newest wins); `COPILOT_SESSION_ID` overrides
+  for detached sessions.
+
+- **`SessionInUseError` — idle sessions only (verified 2026-12-27).** A live
+  Copilot chat holds its session exclusively. `inuse.<pid>.hold` in the
+  session dir names the owner `copilot-runtime` PID; the CLI refuses
+  `--resume`/`--session-id`/`--continue` on any session whose holder is still
+  alive, because two processes would interleave writes to `events.jsonl`.
+  This is a **correctness lock, not a bug** — there is no flag to bypass it,
+  `copilot sessions` has only `import`/`list`, and `--connect` targets remote
+  (GitHub-hosted) sessions. Consequence: a Copilot sister is deliverable only
+  while her chat is closed or idle. A session held open in a live window —
+  including the very chat the user is typing in — returns
+  `{"result":"error","adapter":"copilot","message":"SessionInUseError …"}`.
+  For that live chat the inbound door is the VS Code host's own UI, which is
+  exactly what the user is already using.
+
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
 Her `mcp_server.py` checks all of this again.

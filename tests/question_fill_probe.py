@@ -36,8 +36,9 @@ def measure(detector, path, start, end):
     word = f0[(times > start) & (times < end)]
     voiced = word[word > 0]
     rise = 12 * math.log2(voiced.max() / voiced[0]) if len(voiced) else 0.
+    step = max((abs(12 * math.log2(b / a)) for a, b in zip(word, word[1:]) if a > 0 and b > 0), default=0.)
     return {'voiced': int(len(voiced)), 'frames': int(len(word)), 'riseSt': round(float(rise), 2),
-            'hz': np.round(voiced).tolist()}
+            'maxStepSt': round(float(step), 2), 'hz': np.round(voiced).tolist()}
 
 
 def main():

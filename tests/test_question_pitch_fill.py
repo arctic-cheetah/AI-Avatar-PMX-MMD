@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from controller.applio_worker import (Pipeline, coarse_pitch, install_f0_bend, validate_bends,
-                                      validate_fills)
+from controller.applio_worker import (FILL_MAX_RISE, FILL_MAX_STEP, Pipeline, coarse_pitch, install_f0_bend,
+                                      validate_bends, validate_fills)
 from controller.bridge import build_parser, speech_settings
 from controller.kokoro_worker import validate_paces, validate_spans
 from controller.speech import ROOT, ApplioSettings, ApplioWorker, Segment, synthesise
@@ -85,12 +85,30 @@ class FillTests(unittest.TestCase):
         self.assertEqual(coarse, coarse_pitch(hz, MEL_MIN, MEL_MAX))
         return hz
 
-    def test_breathy_word_gets_pitch_and_reaches_the_question_target(self):
+    def test_breathy_word_gets_pitch_and_a_capped_rise(self):
         hz = self.convert(tone(.4, 200, .03), [list(WORD)])  # about 24 dB below the lead-in
         word = hz[120:160]
         self.assertGreaterEqual(sum(v > 0 for v in word), 36)
-        self.assertAlmostEqual(max(word), 340., places=3)
-        self.assertGreater(12 * math.log2(max(word) / [v for v in word if v][0]), 6)
+        # The listener heard +9.5 to +11.7 st on a filled word as breathy and rough (27 Dec 2026).
+        rise = 12 * math.log2(max(word) / [v for v in word if v][0])
+        self.assertEqual(FILL_MAX_RISE, 5.)
+        self.assertLessEqual(rise, FILL_MAX_RISE + 1e-6)
+        self.assertGreater(rise, 4.)  # still a clear rise
+
+    def test_a_filled_rise_climbs_in_small_steps(self):
+        for detector in (None, Detector()):
+            with self.subTest(detector=bool(detector)):
+                hz = self.convert(tone(.4, 200, .03), [list(WORD)], detector=detector, pitch=1)
+                word = [v for v in hz[120:160] if v]
+                steps = [abs(12 * math.log2(b / a)) for a, b in zip(word, word[1:])]
+                self.assertLessEqual(max(steps), FILL_MAX_STEP + 1e-6)
+                self.assertLessEqual(FILL_MAX_STEP, 1.)
+
+    def test_the_cap_leaves_unfilled_questions_at_their_target(self):
+        def pitched(frame):
+            return word_lost(frame) or (200. if 120 <= frame < 160 else 0.)
+        hz = self.convert(tone(.4, 200, .2), [list(WORD)], pitched=pitched)
+        self.assertAlmostEqual(max(hz[120:160]), 340., places=3)  # +9.2 st, no fill, no cap
 
     def test_plausible_detector_frames_are_used_and_false_ones_are_not(self):
         detector = Detector()
@@ -229,7 +247,8 @@ class RealModelTests(unittest.TestCase):
         result = self.measure('me.json')
         self.assertEqual(result['off']['voiced'], 0)
         self.assertGreaterEqual(result['on']['voiced'], 12)
-        self.assertGreaterEqual(result['on']['riseSt'], 6)
+        self.assertGreaterEqual(result['on']['riseSt'], 2)
+        self.assertLessEqual(result['on']['riseSt'], FILL_MAX_RISE + .5)  # RVC tracks within half a semitone
 
     def test_working_questions_are_byte_identical(self):
         for name in ('already.json', 'know.json', 'miss.json'):

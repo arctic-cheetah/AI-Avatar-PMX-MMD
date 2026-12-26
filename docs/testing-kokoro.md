@@ -680,6 +680,8 @@ that the live retest sounded like “honey” and the “tunny” pronunciation 
 Both earlier pitch-limiter takes sounded like Yidhari to the listener, with
 no preference expressed for either ceiling setting.
 
+For how this works, with diagrams, see [pronunciation.md](pronunciation.md).
+
 Some whole words come out of espeak wrong. `PRONUNCIATIONS` in
 `controller/kokoro_worker.py` maps a lower-case word to the phonemes chosen by
 listening. The worker swaps them in, keeping the word's punctuation and quotes,

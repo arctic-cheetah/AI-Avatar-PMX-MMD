@@ -4,7 +4,8 @@
 > the follow-up are unit-tested, but not yet tried on a real microphone (F5).
 > Sister routing,
 > [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), has a
-> delivery route (Claude Code channels, checked on the server side) and a design. Tracked in
+> delivery route (Claude Code channels, checked on the server side), a design
+> and its first feature, the sister registry (R1). Tracked in
 > [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352).
 
 Today, voice input is push-to-talk: click **🎤 Talk**, speak, click **■ Stop**
@@ -400,7 +401,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 
 | Feature | What it does |
 | --- | --- |
-| R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself. The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
+| R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself. The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
 | R3 · Delivery | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
@@ -410,6 +411,41 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 `PASEO_WORKSPACE_ID`) in the agent's environment. `mcp_server.py` inherits it
 from its host, so it can register "reach me through Paseo agent X" without the
 user doing anything. This session, for example, runs under Paseo.
+
+### R1 · The sister registry (built)
+
+Each `mcp_server.py` opens one **listening line** on the agent socket when it
+starts. The line stays open for as long as the session runs:
+
+```text
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, channel}──► bridge
+bridge        ──{"result":"listening"}──► mcp_server.py
+bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
+mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
+line closes   → she is unregistered
+```
+
+- **Who she is.** `session` is the server's own token, the one it already
+  sends with `say` and `report`. `ticket` comes from the git branch
+  (`feat/353-registry` → `353`; `master` or `feat/v2-router` → none), and
+  `label` is then `Yidhari-353`. `paseo` is `PASEO_AGENT_ID` when it is a
+  valid Paseo agent ID. `channel` stays `false` until R3.
+- **Branch changes.** The server checks its branch every 30 seconds and sends
+  an `update` when the ticket changes. An update can only change the ticket and
+  label.
+- **Reconnects.** If the bridge is not running or restarts, the server tries
+  again every 2 seconds. A new line for the same session replaces the old one.
+  The old line closing late does not remove the new one.
+- **Who spoke last.** A `say` or `report` with a session marks that sister as
+  the last to speak. R2 uses this for an unaddressed reply.
+- **Limits.** At most 16 sisters listen at once. Each line is still limited to
+  256 KiB, and the socket's owner-only and peer-uid checks apply to it.
+- **Untrusted fields.** The bridge checks every field. A bad session, ticket,
+  Paseo ID, source or `channel` value refuses the line with
+  `{"result":"error: …"}` and closes it. Control characters are removed from
+  labels.
+- **Nothing is delivered yet.** Messages pushed down the line are only logged
+  until R3.
 
 ### Try the spike yourself
 

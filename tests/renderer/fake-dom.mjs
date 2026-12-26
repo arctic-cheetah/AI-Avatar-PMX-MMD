@@ -114,7 +114,7 @@ class FakeElement {
   set outerHTML(_) { throw new Error("outerHTML must not be assigned"); }
   insertAdjacentHTML() { throw new Error("insertAdjacentHTML must not be used"); }
   addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
-  emit(type) { for (const listener of this.listeners[type] ?? []) listener(); }
+  emit(type, event = { preventDefault() {} }) { for (const listener of this.listeners[type] ?? []) listener(event); }
   removeEventListener() {}
   setPointerCapture() {}
   focus() {}

@@ -6,7 +6,8 @@ the r sounded cut short. Of five candidates, kəmpˈɛɹːɪsən ("care" vowel, 
 "Idhari" (#375, 26 Dec 2026): espeak's aɪdhˈɑːɹɹi was heard as "Eid Hari". Of four candidates,
 iːdhˈɑːɹɹi ("eedhari", like Yidhari without the y) was the best.
 
-Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words around it.
+Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words around it, and
+"read" (#375) is ɹɛd when the sentence shows it is the past.
 """
 import importlib.util
 import unittest
@@ -17,13 +18,16 @@ import test_contours  # the module, not its TestCase class, so its tests do not 
 
 
 # espeak's own phonemes (Kokoro's Tokenizer().phonemize, 26 Dec 2026) → with the table (#375).
-IDHARI_CASES = [
+TABLE_CASES = [
     ("Hi, I'm Idhari.", 'hˈaɪ, aɪm aɪdhˈɑːɹɹi.', 'hˈaɪ, aɪm iːdhˈɑːɹɹi.'),
     ('Idhari, are you there?', 'aɪdhˈɑːɹɹi, ɑːɹ juː ðˈɛɹ?', 'iːdhˈɑːɹɹi, ɑːɹ juː ðˈɛɹ?'),
     ("Idhari's voice", 'aɪdhˈɑːɹɹiz vˈɔɪs', 'iːdhˈɑːɹɹiz vˈɔɪs'),
     ('Idhari’s voice', 'aɪdhˈɑːɹɹiz vˈɔɪs', 'iːdhˈɑːɹɹiz vˈɔɪs'),
     # espeak joins "in the"/"on the", so the phonemes have fewer words than the text
     ('Idhari is in the chat.', 'aɪdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.', 'iːdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.'),
+    ('It is read-only.', 'ɪɾ ɪz ɹˈɛdˈoʊnli.', 'ɪɾ ɪz ɹˈiːdˈoʊnli.'),
+    ('Make it read-only.', 'mˌeɪk ɪt ɹˈiːdˈoʊnli.', 'mˌeɪk ɪt ɹˈiːdˈoʊnli.'),
+    ('The file is read-only in the app.', 'ðə fˈaɪl ɪz ɹˈɛdˈoʊnli ɪnðɪ ˈæp.', 'ðə fˈaɪl ɪz ɹˈiːdˈoʊnli ɪnðɪ ˈæp.'),
     ('A comparison on the page.', 'ɐ kəmpˈæɹɪsən ɔnðə pˈeɪdʒ.', 'ɐ kəmpˈɛɹːɪsən ɔnðə pˈeɪdʒ.'),
 ]
 
@@ -64,8 +68,8 @@ class PronunciationTableTests(unittest.TestCase):
                 self.assertTrue(needs_respelling(text))
                 self.assertEqual(respell_phonemes(text, phonemes), expected)
 
-    def test_the_nickname_is_said_eedhari(self):
-        for text, phonemes, expected in IDHARI_CASES:
+    def test_table_words_are_fixed_in_sentences(self):
+        for text, phonemes, expected in TABLE_CASES:
             with self.subTest(text=text):
                 self.assertTrue(needs_respelling(text))
                 self.assertEqual(respell_phonemes(text, phonemes), expected)
@@ -179,6 +183,37 @@ STREAMING_LIVE = [
     ("Let's go live!", 'lˈɛts ɡˌoʊ lˈaɪv!', 'lˈɛts ɡˌoʊ lˈaɪv!'),
 ]
 
+
+# espeak's phonemes (27 Dec 2026) → what the rule must give (#375). espeak says ɹˈiːd for a plain past tense.
+READ_CASES = [
+    # another past word, a past time, or he/she without "reads"
+    ('I read the sentence and it was funny.', 'aɪ ɹˈiːd ðə sˈɛntəns ænd ɪt wʌz fˈʌni.',
+     'aɪ ɹˈɛd ðə sˈɛntəns ænd ɪt wʌz fˈʌni.'),
+    ('I read it yesterday.', 'aɪ ɹˈiːd ɪt jˈɛstɚdˌeɪ.', 'aɪ ɹˈɛd ɪt jˈɛstɚdˌeɪ.'),
+    ('You read it yesterday.', 'juː ɹˈiːd ɪt jˈɛstɚdˌeɪ.', 'juː ɹˈɛd ɪt jˈɛstɚdˌeɪ.'),
+    ('We just read it last night.', 'wiː dʒˈʌst ɹˈiːd ɪt lˈæst nˈaɪt.', 'wiː dʒˈʌst ɹˈɛd ɪt lˈæst nˈaɪt.'),
+    ('When I read the docs, I was confused.', 'wˌɛn aɪ ɹˈiːd ðə dˈɑːks, aɪ wʌz kənfjˈuːzd.',
+     'wˌɛn aɪ ɹˈɛd ðə dˈɑːks, aɪ wʌz kənfjˈuːzd.'),
+    ('She read the log.', 'ʃiː ɹˈiːd ðə lˈɔɡ.', 'ʃiː ɹˈɛd ðə lˈɔɡ.'),
+    ('He never read it.', 'hiː nˈɛvɚ ɹˈiːd ɪt.', 'hiː nˈɛvɚ ɹˈɛd ɪt.'),
+    # espeak joins "in the": the one "read" is found by its sound
+    ('I read the review in the chat, and it was kind.', 'aɪ ɹˈiːd ðə ɹᵻvjˈuː ɪnðə tʃˈæt, ænd ɪt wʌz kˈaɪnd.',
+     'aɪ ɹˈɛd ðə ɹᵻvjˈuː ɪnðə tʃˈæt, ænd ɪt wʌz kˈaɪnd.'),
+    # espeak already right, or no clear clue: unchanged
+    ('I read it, and I agree.', 'aɪ ɹˈiːd ɪt, ænd aɪ ɐɡɹˈiː.', None),
+    ('I read every day.', 'aɪ ɹˈiːd ˈɛvɹi dˈeɪ.', None),
+    ('I read every day when it was sunny.', 'aɪ ɹˈiːd ˈɛvɹi dˈeɪ wɛn ɪt wʌz sˈʌni.', None),
+    ('Did she read the log?', 'dˈɪd ʃiː ɹˈiːd ðə lˈɔɡ?', None),
+    ('Did you read it yesterday?', 'dˈɪd juː ɹˈiːd ɪt jˈɛstɚdˌeɪ?', None),
+    ('Can he read it?', 'kæn hiː ɹˈiːd ɪt?', None),
+    ("I didn't read it yesterday.", 'aɪ dˈɪdnt ɹˈiːd ɪt jˈɛstɚdˌeɪ.', None),
+    ('I want to read what was said.', 'aɪ wˈɔnt tə ɹˈiːd wʌt wʌz sˈɛd.', None),
+    ("I'll read what was said.", 'aɪl ɹˈiːd wʌt wʌz sˈɛd.', None),
+    ('After you read this, tell me what was wrong.', 'ˈæftɚ juː ɹˈiːd ðˈɪs, tˈɛl mˌiː wʌt wʌz ɹˈɔŋ.', None),
+    ('I had read it when it was new.', 'aɪ hæd ɹˈɛd ɪt wɛn ɪt wʌz nˈuː.', None),
+]
+
+
 class HeteronymTests(unittest.TestCase):
     """"live"/"lives" (#313): espeak says the verb as laɪv after a noun, as an imperative and in set phrases."""
 
@@ -207,13 +242,25 @@ class HeteronymTests(unittest.TestCase):
                 self.assertTrue(needs_respelling(text, lang='en-gb'))
                 self.assertEqual(respell_phonemes(text, phonemes, lang='en-gb'), expected)
 
-    def test_skipped_when_words_do_not_line_up(self):
-        # espeak runs "in the" together (ɪnðə), so the words cannot be matched up.
+    def test_read_is_said_red_when_the_sentence_shows_the_past(self):
+        for text, phonemes, expected in READ_CASES:
+            with self.subTest(text=text):
+                self.assertEqual(respell_phonemes(text, phonemes), expected or phonemes)
+
+    def test_joined_words_are_matched_in_order_only_when_the_counts_agree(self):
+        self.assertEqual(respell_phonemes('Cats live longer in the live show.',
+                                          'kˈæts lˈaɪv lˈɔŋɡɚ ɪnðə lˈaɪv ʃˈoʊ.'),
+                         'kˈæts lˈɪv lˈɔŋɡɚ ɪnðə lˈaɪv ʃˈoʊ.')
+        # "red" sounds like a past "read", so which one is which is not certain
+        text, phonemes = 'I read the red book in the park yesterday.', 'aɪ ɹˈiːd ðə ɹˈɛd bˈʊk ɪnðə pˈɑːɹk jˈɛstɚdˌeɪ.'
+        self.assertEqual(respell_phonemes(text, phonemes), phonemes)
+
+    def test_unsure_or_missing_words_are_kept_when_words_do_not_line_up(self):
         text = 'Doctors saved lives in the war.'
         phonemes = 'dˈɑːktɚz sˈeɪvd lˈaɪvz ɪnðə wˈɔːɹ.'
         self.assertFalse(aligned(text, phonemes))
         self.assertEqual(respell_phonemes(text, phonemes), phonemes)
-        self.assertEqual(respell_phonemes('Cats live longer, sadly.', 'kˈæts lˈaɪv lˈɔŋɡɚ.'), 'kˈæts lˈaɪv lˈɔŋɡɚ.')
+        self.assertEqual(respell_phonemes('Cats live longer, sadly.', 'kˈæts lˈaɪf lˈɔŋɡɚ.'), 'kˈæts lˈaɪf lˈɔŋɡɚ.')
 
     def test_an_unexpected_espeak_spelling_is_kept(self):
         # Only lɪv/laɪv are swapped; anything else espeak says is left as it is.
@@ -233,7 +280,7 @@ class HeteronymTests(unittest.TestCase):
         self.assertIsNone(_live_sense(['it', 'lived'], 1))
 
     def test_the_table_is_for_heteronyms(self):
-        self.assertEqual(set(HETERONYMS), {'live', 'lives'})
+        self.assertEqual(set(HETERONYMS), {'live', 'lives', 'read'})
         self.assertFalse(needs_respelling('Lively music.'))
 
 
@@ -244,12 +291,13 @@ class RealEspeakTests(unittest.TestCase):
         tokenizer = Tokenizer()
         for word, entry in PRONUNCIATIONS.items():
             with self.subTest(word=word):
-                self.assertEqual(tokenizer.phonemize(word, 'en-us'), entry.espeak)
+                # "read-only" is only misread after words such as "is".
+                self.assertIn(entry.espeak, tokenizer.phonemize(f'It is {word}', 'en-us').split())
 
-    def test_the_nickname_with_real_espeak(self):
+    def test_table_sentences_with_real_espeak(self):
         from kokoro_onnx.tokenizer import Tokenizer
         tokenizer = Tokenizer()
-        for text, espeak, expected in IDHARI_CASES:
+        for text, espeak, expected in TABLE_CASES:
             with self.subTest(text=text):
                 phonemes = tokenizer.phonemize(text, 'en-us')
                 self.assertEqual(phonemes, espeak)
@@ -262,6 +310,11 @@ class RealEspeakTests(unittest.TestCase):
             with self.subTest(text=text):
                 phonemes = tokenizer.phonemize(text, 'en-us')
                 self.assertEqual(respell_phonemes(text, phonemes), expected)
+        for text, espeak, expected in READ_CASES:
+            with self.subTest(text=text):
+                phonemes = tokenizer.phonemize(text, 'en-us')
+                self.assertEqual(phonemes, espeak)
+                self.assertEqual(respell_phonemes(text, phonemes), expected or phonemes)
 
 
 if __name__ == '__main__':

@@ -680,6 +680,8 @@ that the live retest sounded like “honey” and the “tunny” pronunciation 
 Both earlier pitch-limiter takes sounded like Yidhari to the listener, with
 no preference expressed for either ceiling setting.
 
+For how this works, with diagrams, see [pronunciation.md](pronunciation.md).
+
 Some whole words come out of espeak wrong. `PRONUNCIATIONS` in
 `controller/kokoro_worker.py` maps a lower-case word to the phonemes chosen by
 listening. The worker swaps them in, keeping the word's punctuation and quotes,
@@ -698,6 +700,7 @@ dash is fine when speaking live, where punctuation cadence (§2c) makes it a com
 | --- | --- | --- | --- |
 | comparison(s) | `kəmpˈæɹɪsən` | r cut short ("cat" vowel; Kokoro gives `æ` and `ɹ` 2 frames each) | `kəmpˈɛɹːɪsən` |
 | Idhari('s) | `aɪdhˈɑːɹɹi` | "Eid Hari" ("eye" vowel) | `iːdhˈɑːɹɹi` |
+| read-only | `ɹˈɛdˈoʊnli` after *is*, *has* … | "red-only" | `ɹˈiːdˈoʊnli` |
 
 Listening (15 Nov 2026): of `kəmpˈæɹɪsən`, `kəmpˈɛɹɪsən`, `kəmpˈɛɹəsən`,
 `kəmpˈæɹːɪsən` and `kəmpˈɛɹːɪsən`, the last ("care" vowel and a length mark)
@@ -710,12 +713,17 @@ Yidhari (`jɪdhˈɑːɹɹi`) without the y. Of `iːdhˈɑːɹɹi` (A), `ɪdhˈɑ
 `iːdˈɑːɹi` (C) and `iːdˈɑːɹɹi` (D), the listener chose A as the best: it matches
 the pronunciation of the full name. Clips: `assets/private/speech/375/`.
 
-**"read" and "lead" (26 December 2026, #375, open).** The listener said both
-sound wrong, without saying how. No listening verdict on the clips yet. Found so far:
+**"read" and "lead" (27 December 2026, #375).** The listener first said both
+sound wrong, without saying how. After hearing the clips, before and after RVC,
+they said both sound correct. For "I read the sentence and it was funny." they
+said it should be *red*, so a past-tense "read" now has a rule (see Heteronyms
+below). They called the clips made with the finished rule, including
+"reed-only", perfect. The softened r and "a lead pipe" (still "leed") were left as they are.
+What the investigation found:
 
 - *Sense.* espeak does say `ɹˈɛd` after *have*, *I've* and *was*, but gives
   `ɹˈiːd` for a plain past tense ("I read it, and I agree", "I read it
-  yesterday"). It says "It is read-only" as `ɹˈɛdˈoʊnli`, "red-only". "lead" is
+  yesterday"). It said "It is read-only" as `ɹˈɛdˈoʊnli`, "red-only". "lead" is
   always `lˈiːd`, so "a lead pipe" is wrong, but every saved spoken line using
   "lead" in a sentence meant `lˈiːd`.
 - *RVC.* It moves `ɹ` part of the way towards `l`. A low third formant (F3) is
@@ -750,6 +758,7 @@ imperative and in set phrases.
 | --- | --- | --- |
 | live / lives | `lɪv(z)` (verb) | after a subject pronoun, or a noun subject when a word such as *longer*, *there*, *on*, *in* follows; after *to*, *let's* and helper verbs (*can*, *will*, *do*, *don't* …); after *who*, *that*, *where*, *only*; *Live* opening a clause before *your*, *a*, *and*, *it*, *the*, *with*; the set phrases *long live* (opening the clause) and *live and let live* |
 | live / lives | `laɪv(z)` (adjective) | after *go*/*going*/*went*, *is*/*are*/*be*/*'m*/*'re*/*'s* (not *let's*), *a*/*an*/*the*; in a clause opening with *is*/*are* ("Are you live?"), unless *where*, *who*, *that* or *which* comes first ("Is this where you live?") |
+| read | `ɹɛd` (past) | after *he*/*she*; after *I*/*we*/*they* when the sentence has another past word (*was*, *said*, *felt* …); after those or *you* with a past time (*yesterday*, *ago*, *last night*); never after a helper verb or *to*, and, except after *he*/*she*, not with a habit word (*every*, *always*, *often* …) |
 
 Adverbs such as *still*, *just*, *always*, *never* come before both readings, so
 the rule looks at the word before them ("The stream is still live", "Cats still
@@ -761,10 +770,11 @@ When no rule applies (for example "Cats live.", "Live music", "Nine lives") the
 worker keeps espeak's guess, so what was right stays right. "Lives" opening a
 sentence is the plural noun and is never treated as an imperative. Only
 espeak's own `lɪv`/`laɪv` spellings are swapped, keeping its stress mark and the
-punctuation around the word, and only when the phoneme words line up with the
-text (espeak sometimes runs words together, such as "in the" → `ɪnðə`). The
+punctuation around the word. When espeak runs words together ("in the" →
+`ɪnðə`), the words are found by their sound, in order, and only if there are as
+many of those sounds as words (#375). The
 vowels are the same in American and British English, so the rule applies to
-both. Further heteronyms (*read*, *lead*, *wind*, *tear*) are new table entries
+both. Further heteronyms (*lead*, *wind*, *tear*) are new table entries
 with their own rule.
 
 ## 3. Test on the avatar

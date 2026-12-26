@@ -40,7 +40,9 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
     "ci", "style", "revert", "release", "hotfix", "bugfix", "bug", "issue", "wip",
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel")
+# Antigravity / Gemini conversation IDs are UUIDs too (#363).
+GEMINI_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "gemini")
 UPDATABLE = ("ticket", "label")
 
 
@@ -60,15 +62,19 @@ def ticket_from_branch(branch):
 SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a label
 
 
-def sister_label(source, session, branch=None, paseo=None):
+def sister_label(source, session, branch=None, paseo=None, gemini=None):
     """How a sister is shown: provider plus branch, then a short ID so two
     sisters on one branch never look alike, for example
     "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
-    agent ID's prefix, else her session's. Without a ticket she is shown by a
-    short session, plus her Paseo prefix if she has one."""
+    agent ID's prefix, else the end of her Gemini conversation ID (#363, stable
+    across MCP restarts), else her session's. Without a ticket she is shown by
+    a short session, plus her Paseo prefix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
+    gemini_id = gemini.lower()[-SHORT_ID:] if gemini else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or session[:SHORT_ID]
+        head, short = f"Yidhari {source} · {branch}", paseo_id or gemini_id or session[:SHORT_ID]
+    elif gemini_id and not paseo_id:
+        head, short = f"Yidhari {source} · gemini {gemini_id}", None
     else:
         head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
     tail = f" · {short}" if short else ""
@@ -121,6 +127,11 @@ def clean_registration(request):
     channel = request.get("channel", False)
     if not isinstance(channel, bool):
         raise ValueError("channel must be true or false")
+    gemini = request.get("gemini")
+    if gemini is not None:
+        if not isinstance(gemini, str) or not GEMINI_ID.fullmatch(gemini):
+            raise ValueError("gemini must be a Gemini conversation ID")
+        gemini = gemini.lower()
     return {
         "session": session,
         "source": source,
@@ -128,6 +139,7 @@ def clean_registration(request):
         "label": _label(request.get("label")) or sister_label(source, session),
         "paseo": paseo,
         "channel": channel,
+        "gemini": gemini,
     }
 
 
@@ -170,7 +182,7 @@ class SisterRegistry:
         handle = object()
         previous = self.sisters.get(session)
         self.sisters[session] = {
-            "info": {key: info[key] for key in FIELDS},
+            "info": {key: info.get(key) for key in FIELDS},  # older servers send no gemini
             "push": push,
             "close": close,
             "handle": handle,

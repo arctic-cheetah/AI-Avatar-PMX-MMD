@@ -36,7 +36,7 @@ from controller.agent import (
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
-from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
+from controller.sisters import GEMINI_ID, PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -298,14 +298,17 @@ def registration(session, source, branch=None, env=None, channel=False):
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
+    raw_gemini = env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID")
+    gemini = raw_gemini.lower() if isinstance(raw_gemini, str) and GEMINI_ID.fullmatch(raw_gemini) else None
     return {
         "tool": "listen",
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": sister_label(source, session, branch, paseo),
+        "label": sister_label(source, session, branch, paseo, gemini=gemini),
         "paseo": paseo,
         "channel": bool(channel),
+        "gemini": gemini,
     }
 
 

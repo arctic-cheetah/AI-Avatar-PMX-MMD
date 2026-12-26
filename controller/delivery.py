@@ -1,9 +1,11 @@
 """Delivery (#353 R3): send a routed message to the one sister R2 picked.
 
-Two adapters. A sister started as a Claude Code channel gets the message
+Three adapters. A sister started as a Claude Code channel gets the message
 down her listening line, and her mcp_server.py turns it into a channel event.
 A sister with a Paseo agent ID gets it through `paseo send`, queued behind
-her current turn. A message is never sent to any other sister.
+her current turn. A Gemini / Antigravity sister (#363) gets the same framed
+prompt on stdin through `agy --conversation <id> --input-format stream-json`.
+A message is never sent to any other sister.
 Docs: docs/talk-with-yidhari.md (R3 · Delivery).
 """
 
@@ -11,13 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import secrets
 import shutil
 import tempfile
 
-from controller.sisters import PASEO_ID, TICKET, clean, resolve
+from controller.sisters import GEMINI_ID, PASEO_ID, TICKET, clean, resolve
 from controller.utterances import SESSION_ID
 
 MAX_MESSAGE = 4000  # characters in one routed message
@@ -25,6 +28,17 @@ MAX_RAW = 4 * MAX_MESSAGE  # characters looked at before cleaning, which goes on
 VIA = ("voice", "typed")
 MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
+GEMINI_TIMEOUT = 120.0  # seconds for one `agy --conversation <id>` turn
+GEMINI_STRIP_ENV = (
+    "GEMINI_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+    "ANTIGRAVITY_TRAJECTORY_ID",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "ANTIGRAVITY_SOURCE_METADATA",
+    "ANTIGRAVITY_AGENT",
+)
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
 # The words may hold a bracketed line of their own, such as a copied tag.
@@ -61,6 +75,10 @@ APPROVAL_FRAME = {
 
 class PaseoError(Exception):
     """`paseo send` could not queue the message."""
+
+
+class GeminiError(Exception):
+    """`agy --conversation <id>` could not deliver the message."""
 
 
 def clean_message(text, via):
@@ -134,7 +152,86 @@ async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOU
             pass
 
 
-async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=False, note="once"):
+async def run_gemini(conversation_id, prompt, agy=None, env=None, timeout=GEMINI_TIMEOUT):
+    """Deliver a prompt to one Gemini / Antigravity conversation (#363). The
+    prompt travels on stdin as a stream-json user event, never on the command
+    line, and no shell or --dangerously-skip-permissions flag is used. Only a
+    terminal result event with status "SUCCESS" for that exact conversation
+    counts as delivered."""
+    if not isinstance(conversation_id, str) or not GEMINI_ID.fullmatch(conversation_id):
+        raise GeminiError("not a Gemini conversation ID")  # it goes on the command line
+    target = conversation_id.lower()
+    agy = agy or shutil.which("agy")
+    if not agy:
+        raise GeminiError("agy is not installed")
+    env = dict(os.environ if env is None else env)
+    for key in GEMINI_STRIP_ENV:
+        env.pop(key, None)  # never inherit another session's ID or CSRF token
+    payload = (json.dumps({"event": "user", "message": {"content": prompt}},
+                          ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            agy, "--conversation", target, "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env=env,
+        )
+    except OSError as error:
+        raise GeminiError(f"cannot run agy ({error.strerror or error})") from None
+    try:
+        out, err = await asyncio.wait_for(process.communicate(payload), timeout)
+    except asyncio.TimeoutError:
+        await _stop(process)
+        raise GeminiError(f"agy did not answer in time ({timeout:g} s)") from None
+    except BaseException:  # cancelled: the page went away
+        await _stop(process)
+        raise
+    result = None
+    for line in out.decode("utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result" and isinstance(event.get("result"), dict):
+            result = event["result"]
+    if isinstance(result, dict):
+        returned = result.get("conversation_id")
+        if isinstance(returned, str) and returned and returned.lower() != target:
+            raise GeminiError("agy replied for another conversation")
+        if process.returncode == 0 and result.get("status") == "SUCCESS":
+            return
+        detail = clean(str(result.get("error") or ""))[:200]
+        status = result.get("status")
+        raise GeminiError(detail or (f"agy said {status}" if status else f"agy exited with {process.returncode}"))
+    detail = clean(err.decode("utf-8", errors="replace"))[:200]
+    if detail:
+        raise GeminiError(detail)
+    if process.returncode != 0:
+        raise GeminiError(f"agy exited with {process.returncode}")
+    raise GeminiError("agy returned no result")
+
+
+async def _queued(registry, session, target, sender, error, adapter, text, via,
+                  approval, note, message_id):
+    """The Paseo approval flow (#372), shared by Paseo and Gemini: the full
+    framed note once, then a short tag, one message at a time in order."""
+    key = (via, bool(approval))
+    async with registry.lock(session):  # else a slow call is overtaken by the next
+        if registry.get(session) is None:
+            return {"result": "gone"}  # she left while this one waited
+        full = note == "every" or not registry.has_note(session, key)
+        prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
+        try:
+            await sender(target, prompt)
+        except error as caught:
+            return {"result": "error", "adapter": adapter, "message": str(caught)}
+        if full:
+            registry.add_note(session, key)  # only once it was really queued
+    return {"result": "queued", "adapter": adapter, "id": message_id}
+
+
+async def deliver(registry, session, text, via, send_paseo=run_paseo, send_gemini=run_gemini,
+                  approval=False, note="once"):
     """Send one message to that sister. Returns {"result": sent | queued |
     no-adapter | gone | error, ...}; it never tries another sister. approval
     and note are #372: whether the user declared approval, and whether her full
@@ -153,20 +250,12 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=F
         if registry.push(session, message):
             # Claude Code does not confirm channel events: she has it once she answers.
             return {"result": "sent", "adapter": "channel", "id": message_id}
+    if sister.get("gemini"):
+        return await _queued(registry, session, sister["gemini"], send_gemini, GeminiError,
+                             "gemini", text, via, approval, note, message_id)
     if sister["paseo"]:
-        key = (via, bool(approval))
-        async with registry.lock(session):  # else a slow call is overtaken by the next
-            if registry.get(session) is None:
-                return {"result": "gone"}  # she left while this one waited
-            full = note == "every" or not registry.has_note(session, key)
-            prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
-            try:
-                await send_paseo(sister["paseo"], prompt)
-            except PaseoError as error:
-                return {"result": "error", "adapter": "paseo", "message": str(error)}
-            if full:
-                registry.add_note(session, key)  # only once it was really queued
-        return {"result": "queued", "adapter": "paseo", "id": message_id}
+        return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
+                             "paseo", text, via, approval, note, message_id)
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
@@ -191,7 +280,7 @@ def parse_route(request):
             "approval": approval, "note": note}
 
 
-async def route_message(request, registry, stage, send_paseo=run_paseo):
+async def route_message(request, registry, stage, send_paseo=run_paseo, send_gemini=run_gemini):
     """#353 R4: resolve a route frame to one sister and deliver it there.
     Returns the routed frame for the page; raises ValueError for a bad frame."""
     route = parse_route(request)
@@ -207,13 +296,16 @@ async def route_message(request, registry, stage, send_paseo=run_paseo):
     if answer["route"] == "none":
         return {**reply, "result": "none", "reason": answer["reason"]}
     result = await deliver(registry, answer["session"], route["text"], route["via"],
-                           send_paseo=send_paseo, approval=route["approval"], note=route["note"])
+                           send_paseo=send_paseo, send_gemini=send_gemini,
+                           approval=route["approval"], note=route["note"])
     return {**reply, **result, "session": answer["session"], "label": answer["label"]}
 
 
 def _adapter(sister):
     if sister["channel"]:
         return "channel"
+    if sister.get("gemini"):
+        return "gemini"
     return "paseo" if sister["paseo"] else None
 
 

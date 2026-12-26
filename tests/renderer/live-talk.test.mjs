@@ -97,7 +97,7 @@ test('"Hi Yidhari!" wakes her, and the next utterance is the follow-up message',
   assert.equal(h.talk.state, 'listening');
   h.utter();
   await h.talk.settled();
-  assert.deepEqual(h.calls.message, [{ text: 'Run the tests, please.', address: null }]);
+  assert.deepEqual(h.calls.message, [{ text: 'Run the tests, please.', request: 'Run the tests, please.', address: null }]);
   assert.equal(h.talk.state, 'waiting');
 });
 
@@ -107,7 +107,8 @@ test('a wake phrase that carries a request sends it at once', async () => {
   h.utter();
   await h.talk.settled();
   assert.deepEqual(h.calls.wake, [{ address: null, request: "what's the time?" }]);
-  assert.deepEqual(h.calls.message, [{ text: "what's the time?", address: null }]);
+  // Your full words are kept for your bubble; request is the part after her name.
+  assert.deepEqual(h.calls.message, [{ text: "Hi Yidhari, what's the time?", request: "what's the time?", address: null }]);
   assert.equal(h.talk.state, 'waiting');
 });
 
@@ -117,7 +118,7 @@ test('the address from the wake phrase goes with the follow-up', async () => {
   h.utter();
   h.utter();
   await h.talk.settled();
-  assert.deepEqual(h.calls.message, [{ text: 'How is it going?', address: '57' }]);
+  assert.deepEqual(h.calls.message, [{ text: 'How is it going?', request: 'How is it going?', address: '57' }]);
 });
 
 test('a second wake phrase while listening wakes her again with its own address', async () => {
@@ -126,7 +127,7 @@ test('a second wake phrase while listening wakes her again with its own address'
   h.utter(); h.utter(); h.utter();
   await h.talk.settled();
   assert.equal(h.calls.wake.length, 2);
-  assert.deepEqual(h.calls.message, [{ text: 'Status?', address: '57' }]);
+  assert.deepEqual(h.calls.message, [{ text: 'Status?', request: 'Status?', address: '57' }]);
 });
 
 test('the follow-up window closes after its time, and later speech needs the wake phrase again', async () => {
@@ -156,7 +157,7 @@ test('she never hears herself: speech while she speaks is ignored, and the windo
   assert.deepEqual([...h.timers.values()].map((t) => t.ms), [FOLLOW_UP_MS], 'the window starts when she finishes');
   h.utter();
   await h.talk.settled();
-  assert.deepEqual(h.calls.message, [{ text: 'Run the tests.', address: null }]);
+  assert.deepEqual(h.calls.message, [{ text: 'Run the tests.', request: 'Run the tests.', address: null }]);
 });
 
 test('an utterance in progress when she starts speaking is discarded', async () => {
@@ -241,4 +242,12 @@ test('wake replies are short fixed lines with real moods and speech-safe gesture
   // They take turns, so she doesn't say the same line every time.
   assert.notDeepEqual(wakeReply(0), wakeReply(1));
   assert.deepEqual(wakeReply(WAKE_REPLIES.length), wakeReply(0));
+});
+
+test('a wake phrase with a request and an address keeps all three', async () => {
+  const h = harness({ transcripts: ['Hi Yidhari-57, status?'] });
+  await h.talk.start();
+  h.utter();
+  await h.talk.settled();
+  assert.deepEqual(h.calls.message, [{ text: 'Hi Yidhari-57, status?', request: 'status?', address: '57' }]);
 });

@@ -82,10 +82,21 @@ test('"Hi Yidhari!" shows her fixed reply and asks the bridge to speak it with i
   assert.equal(frames().filter((frame) => frame.type === 'start').length, 0, 'no LLM call for the greeting');
 });
 
-test('a wake phrase that carries a request skips the greeting', (t) => {
-  const { live, frames } = open(t);
+test('a wake phrase that carries a request skips the greeting but nods, so you know she heard', (t) => {
+  const actions = [];
+  const { live, frames } = open(t, { onAction: (ref, from) => actions.push([ref, from]) });
   live.deps.onWake({ address: null, request: "what's the time?" });
   assert.equal(frames().filter((frame) => frame.type === 'wake').length, 0);
+  assert.deepEqual(actions, [['nod-yes', 'chat']]);
+});
+
+test('your bubble shows your full words, wake phrase included', (t) => {
+  const { live, frames, page } = open(t);
+  live.deps.onMessage({ text: 'Hi Yidhari, say something cute and funny', request: 'say something cute and funny', address: null });
+  const you = [...page.log().children].find((line) => line.className.includes('chat-you'));
+  assert.equal(you.children[1].textContent, 'Hi Yidhari, say something cute and funny');
+  assert.deepEqual(frames().filter((frame) => frame.type === 'start'),
+    [{ type: 'start', prompt: 'Hi Yidhari, say something cute and funny' }]);
 });
 
 test('the follow-up goes down the chat path as your bubble', (t) => {

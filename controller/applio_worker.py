@@ -48,6 +48,9 @@ FILL_WINDOW = 320     # samples each side of a frame (40 ms at 16 kHz)
 FILL_THRESHOLD = .005  # second RMVPE pass; Applio's own threshold is 0.03
 FILL_RANGE = 7.       # semitones from the clip's median pitch that count as plausible
 FILL_REACH = 25       # frames beyond the word searched for plausible neighbours
+# A filled word's rise sounded breathy and rough at +9.5 to +11.7 st (27 Dec 2026).
+FILL_MAX_RISE = 5.    # semitones from the filled word's first voiced frame to its peak
+FILL_MAX_STEP = 1.    # semitones between neighbouring voiced frames of a filled word
 
 
 RVC_DEVICES = ('auto', 'gpu', 'cpu')
@@ -302,10 +305,32 @@ def detector_candidates(pipe, x, frames: int, call: dict):
     return run
 
 
+def cap_filled_rise(curve, span, max_rise: float = FILL_MAX_RISE, max_step: float = FILL_MAX_STEP) -> None:
+    """Limit a filled word's rise in place: scale the contour above its first voiced
+    frame so the peak is at most ``max_rise`` semitones up (same shape, no flat top),
+    then keep each step between neighbouring voiced frames within ``max_step``."""
+    voiced = [i for i in span if curve[i] > 0]
+    if len(voiced) < 2:
+        return
+    first = curve[voiced[0]]
+    rise = 12 * math.log2(max(curve[i] for i in voiced) / first)
+    if rise > max_rise:
+        for i in voiced:
+            semitones = 12 * math.log2(curve[i] / first)
+            if semitones > 0:
+                curve[i] = first * 2 ** (semitones * max_rise / rise / 12)
+    previous = first
+    for i in voiced[1:]:
+        semitones = max(-max_step, min(max_step, 12 * math.log2(curve[i] / previous)))
+        curve[i] = previous * 2 ** (semitones / 12)
+        previous = curve[i]
+
+
 def fill_pitch(pipe, x, f0, fills, call: dict):
-    """Apply every fill span to ``f0``; returns the new curve or None if nothing changed."""
+    """Apply every fill span to ``f0``; returns the new curve (or None if nothing
+    changed) and the spans of frames that were filled."""
     step, offset = pipe.window / pipe.sample_rate, pipe.t_pad / pipe.sample_rate
-    curve, changed = [float(v) for v in f0], False
+    curve, acted = [float(v) for v in f0], []
     for start, end in fills:
         inside = [i for i in range(len(curve)) if start < i * step - offset < end]  # as the bends
         span = range(inside[0], inside[-1] + 1) if inside else range(0)
@@ -316,8 +341,9 @@ def fill_pitch(pipe, x, f0, fills, call: dict):
         filled = fill_voiced_gaps(curve, span, levels, shares,
                                   detector_candidates(pipe, x, len(curve), call))
         if filled is not None:
-            curve, changed = filled, True
-    return curve if changed else None
+            curve = filled
+            acted.append(span)
+    return (curve if acted else None), acted
 
 
 def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None = None,
@@ -348,7 +374,7 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
         bends, fills = current_bends(), current_fills()
         if not bends and not fills:
             return coarse, f0
-        source = f0
+        source, capped = f0, []
         if fills:
             try:
                 call = signature.bind(pipe, x, p_len, *args, **kwargs)
@@ -356,7 +382,7 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
                 arguments = dict(call.arguments)
             except TypeError:
                 arguments = {}
-            filled = fill_pitch(pipe, x, f0, fills, arguments)
+            filled, capped = fill_pitch(pipe, x, f0, fills, arguments)
             if filled is not None:
                 f0 = filled
         if not bends:
@@ -372,6 +398,8 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
             bent = [float(value) * factor for value, factor in zip(f0, factors)]
         else:
             bent = [limit_bend(float(value), factor, ceiling_hz) for value, factor in zip(f0, factors)]
+        for span in capped:  # only words the fill changed (#314)
+            cap_filled_rise(bent, span)
         new_coarse = coarse_pitch(bent, pipe.f0_mel_min, pipe.f0_mel_max)
         if hasattr(source, 'dtype'):  # Applio's numpy arrays; keep their types
             import numpy

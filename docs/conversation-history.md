@@ -99,7 +99,18 @@ browser is closed and reopened. This is **display only**:
   error arrives is saved with its partial text and labelled **interrupted**.
 - **New chat** clears the saved log as well.
 - The saved log keeps the latest 200 entries and at most 1,000,000 characters.
-  The oldest entries go first.
+  The oldest entries go first, except that each sister's newest 40 are spared
+  while a bigger conversation still has entries to give (#387). So a chatty
+  sister can't push a quiet one out. When every conversation is down to 40,
+  the oldest go first again, and the caps always hold.
+- **Filed by sister (#387).** A listening sister's say, ask and report entries
+  keep `sister`, her stable ID from the bridge (16 hex digits, a hash: never a
+  session or resume ID). Your message gets `sister` and `sisterLabel` only
+  once the bridge's `routed` reply confirms she got it (`sent`, `queued` or
+  `answered`). An answer to her `ask` is filed with her too. Undelivered
+  messages, chat replies, tool notices and entries saved before #387 have no
+  `sister`: they show under All only, and are never matched to a sister by
+  guessing from a label.
 - On screen, the log keeps at most 200 bubbles (`MAX_LOG_LINES` in
   `renderer/bridge-client.js`, #24). Within a long session the oldest bubbles
   are removed from the page first, so the DOM — and scrolling — stays bounded
@@ -142,7 +153,9 @@ on this machine or another one.
   turn ids); the rest are dropped and the damaged-log note shows. Files
   larger than 2,000,000 characters are rejected before parsing, files that
   are not JSON or not `version: 1` are rejected outright, and the usual
-  200-entry / 1,000,000-character caps apply oldest-first after import.
+  200-entry / 1,000,000-character caps and the per-sister floor apply after
+  import. Files saved before #387 load unchanged; a malformed `sister` is
+  dropped and the entry kept.
   Imported Markdown goes through the same safe renderer as live bubbles —
   never raw HTML.
 - The file is plaintext chat, including full agent reports. Store it like

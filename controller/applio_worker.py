@@ -305,22 +305,25 @@ def detector_candidates(pipe, x, frames: int, call: dict):
     return run
 
 
-def cap_filled_rise(curve, span, max_rise: float = FILL_MAX_RISE, max_step: float = FILL_MAX_STEP) -> None:
-    """Limit a filled word's rise in place: scale the contour above its first voiced
-    frame so the peak is at most ``max_rise`` semitones up (same shape, no flat top),
-    then keep each step between neighbouring voiced frames within ``max_step``."""
-    voiced = [i for i in span if curve[i] > 0]
-    if len(voiced) < 2:
+def cap_filled_rise(curve, span, base, plausible=lambda i: True, max_rise: float = FILL_MAX_RISE,
+                    max_step: float = FILL_MAX_STEP) -> None:
+    """Limit a filled word's rise in place, measured from ``base(first)``: the pitch of
+    its first believable voiced frame before any bend. The contour above that note is
+    scaled so its peak is at most ``max_rise`` semitones up (same shape, no flat top),
+    then it climbs from that note in steps of at most ``max_step``. Frames for which
+    ``plausible(i)`` is false (creak an octave low) are left alone."""
+    voiced = [i for i in span if curve[i] > 0 and plausible(i)]
+    if not voiced:
         return
-    first = curve[voiced[0]]
-    rise = 12 * math.log2(max(curve[i] for i in voiced) / first)
+    start = float(base(voiced[0]))
+    rise = max(12 * math.log2(curve[i] / start) for i in voiced)
     if rise > max_rise:
         for i in voiced:
-            semitones = 12 * math.log2(curve[i] / first)
+            semitones = 12 * math.log2(curve[i] / start)
             if semitones > 0:
-                curve[i] = first * 2 ** (semitones * max_rise / rise / 12)
-    previous = first
-    for i in voiced[1:]:
+                curve[i] = start * 2 ** (semitones * max_rise / rise / 12)
+    previous = start
+    for i in voiced:
         semitones = max(-max_step, min(max_step, 12 * math.log2(curve[i] / previous)))
         curve[i] = previous * 2 ** (semitones / 12)
         previous = curve[i]
@@ -398,8 +401,13 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
             bent = [float(value) * factor for value, factor in zip(f0, factors)]
         else:
             bent = [limit_bend(float(value), factor, ceiling_hz) for value, factor in zip(f0, factors)]
-        for span in capped:  # only words the fill changed (#314)
-            cap_filled_rise(bent, span)
+        if capped:  # only words the fill changed (#314), measured on believable pitch
+            pitched = sorted(float(v) for v in f0 if v > 0)
+            median = pitched[len(pitched) // 2]
+            def believable(i):
+                return abs(12 * math.log2(float(f0[i]) / median)) <= FILL_RANGE if f0[i] > 0 else False
+            for span in capped:
+                cap_filled_rise(bent, span, lambda i: float(f0[i]), believable)
         new_coarse = coarse_pitch(bent, pipe.f0_mel_min, pipe.f0_mel_max)
         if hasattr(source, 'dtype'):  # Applio's numpy arrays; keep their types
             import numpy

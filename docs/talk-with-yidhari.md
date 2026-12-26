@@ -378,7 +378,8 @@ in, so the router delivers through one **adapter per host**:
 - **No MCP standard for pushing.** None of these hosts documents an MCP server
   pushing a message into its session. Channels are Claude Code's own extension.
 - **Paseo is the widest net.** A sister started through Paseo can be reached
-  whatever her host, so it is the first adapter after channels.
+  whatever her host, so it ships with channels in #353. The other doors are
+  tracked in #363.
 - **No adapter, no delivery.** For a host without one, she says "I can't reach
   that sister" and the message stays in the chat.
 
@@ -393,16 +394,22 @@ mcp_server.py ──notifications/claude/channel {content, meta: {via, message_i
 her answer ──► say / report, as today
 ```
 
-Built as a stack, one feature per PR, test first:
+Built as a stack, one feature per PR, test first. #353 covers **Claude Code
+sisters (channels)** and **sisters started through Paseo**. Other hosts are
+#363.
 
 | Feature | What it does |
 | --- | --- |
-| R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token and label. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself |
+| R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself. The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
-| R3 · Channel push | `mcp_server.py` declares `claude/channel` and turns routed messages into channel events, with instructions that voice may be misheard or come from someone else in the room |
-| R3b · More adapters | Paseo `paseo send` first, then Muse `session-message`. Codex app-server and Devin only after their own spikes |
+| R3 · Delivery | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
-| R5 · End to end | A real session started with the development flag, plus measurements and docs |
+| R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
+
+**Paseo sisters are found automatically.** Paseo sets `PASEO_AGENT_ID` (and
+`PASEO_WORKSPACE_ID`) in the agent's environment. `mcp_server.py` inherits it
+from its host, so it can register "reach me through Paseo agent X" without the
+user doing anything. This session, for example, runs under Paseo.
 
 ### Try the spike yourself
 

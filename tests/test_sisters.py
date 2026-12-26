@@ -215,6 +215,17 @@ class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
         self.server = await serve(self.path, self.router)
         await self.eventually(lambda: len(self.router.sisters.list()) == 1, seconds=3)
 
+    async def test_a_branch_change_updates_her_ticket_on_the_open_line(self):
+        branch = ["feat/352-wake-matcher"]
+        task = asyncio.create_task(listen_forever(
+            self.path, lambda: registration(TOKEN_A, "Claude Code", branch=branch[0], env={}),
+            lambda message: None, retry=0.05, check_every=0.05))
+        self.addCleanup(task.cancel)
+        await self.eventually(lambda: [s["ticket"] for s in self.router.sisters.list()] == ["352"])
+        branch[0] = "feat/353-registry"
+        await self.eventually(lambda: [(s["ticket"], s["label"]) for s in self.router.sisters.list()]
+                              == [("353", "Yidhari-353")])
+
 
 if __name__ == "__main__":
     unittest.main()

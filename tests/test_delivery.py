@@ -223,7 +223,7 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_copilot_sister_gets_the_paseo_prompt_queued(self):
         # #363: Copilot follows the same flow, note once then a tag.
-        self.add(A, copilot=COPILOT_ID, paseo=PASEO_ID)
+        self.add(A, copilot=COPILOT_ID)
         self.add(B, copilot=COPILOT_ID.replace("a", "b"))
         first = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo,
                               send_copilot=self.send_copilot, approval=True)
@@ -234,6 +234,18 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, [(COPILOT_ID, framed("hello", "voice", True)),
                                      (COPILOT_ID, "[Yidhari avatar · voice · approvals on]\n\nagain")])
         self.assertEqual(self.lines[B], [])
+
+    async def test_paseo_wins_over_copilot_when_both_are_present(self):
+        # #392 review: a Paseo-managed Copilot sister is reachable live through
+        # Paseo, whereas standalone copilot --resume cannot touch a live chat.
+        from controller.delivery import sisters_frame
+
+        self.add(A, copilot=COPILOT_ID, paseo=PASEO_ID)
+        result = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo,
+                               send_copilot=self.send_copilot)
+        self.assertEqual((result["result"], result["adapter"]), ("queued", "paseo"))
+        self.assertEqual([s[0] for s in self.sent], [PASEO_ID])
+        self.assertEqual(sisters_frame(self.registry, chat=False)["sisters"][0]["adapter"], "paseo")
 
     async def test_a_copilot_failure_is_reported_not_rerouted(self):
         self.add(A, copilot=COPILOT_ID)
@@ -540,6 +552,16 @@ class RunCopilotTests(unittest.IsolatedAsyncioTestCase):
             await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot))
         self.assertIn("live", str(caught.exception))
 
+    async def test_a_session_in_use_error_past_200_chars_still_says_live(self):
+        # #392 review: noisy CLI preambles must not push SessionInUseError past
+        # the 200-char display truncation before we recognize it.
+        preamble = "warning: update check notice " * 10  # > 200 chars
+        self.copilot.write_text(
+            f"#!/bin/sh\necho \"{preamble}SessionInUseError: session in use\" >&2\nexit 1\n")
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot))
+        self.assertIn("live", str(caught.exception))
+
 
 class ChannelDetectionTests(unittest.TestCase):
     FLAG = "--dangerously-load-development-channels"
@@ -577,6 +599,14 @@ class ChannelDetectionTests(unittest.TestCase):
         for env in ({}, {"COPILOT_SESSION_ID": "not-a-uuid"},
                     {"COPILOT_SESSION_ID": COPILOT_ID + "0"}):
             self.assertIsNone(registration(A, "Copilot", branch=None, env=env)["copilot"], env)
+
+    def test_explicit_detect_copilot_runs_even_with_explicit_env(self):
+        # #392 review: passing env={...} with detect_copilot=True must not
+        # silently switch autodetection off.
+        with mock.patch("controller.mcp_server.copilot_session_id", return_value=COPILOT_ID) as detect:
+            got = registration(A, "Copilot", branch=None, env={}, detect_copilot=True)
+        self.assertEqual(got["copilot"], COPILOT_ID)
+        detect.assert_called_once()
 
 
 class ChannelNotificationTests(unittest.IsolatedAsyncioTestCase):

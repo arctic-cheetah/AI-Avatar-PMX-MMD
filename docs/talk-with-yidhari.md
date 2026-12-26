@@ -657,16 +657,17 @@ choice in R4.
 sends the message through one adapter. It never sends to anyone else.
 
 | Sister | Adapter | What the bridge reports |
-| --- | --- | --- |Copilot, then Paseo |
-| Has a Copilot session ID (#363) | **Copilot:** `copilot --resume <session-id> -p @<file>`, a headless turn appended to that session | `queued` once the run exits cleanly, or its error. It does not appear in a live interactive window. **Only reachable while the session is idle** — see SessionInUseError below
+| --- | --- | --- |
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
+| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
-| Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
-| Neither | none | `no-adapter`: she says she can't reach that sister |
+| Has a Copilot session ID (#363) | **Copilot:** `copilot --resume <session-id> -p @<file>`, a headless turn appended to that session | `queued` once the run exits cleanly, `live` while her Copilot chat holds the session, or its error. **Only reachable while idle** — see SessionInUseError below |
+| None of the above | none | `no-adapter`: she says she can't reach that sister |
 | Not listening any more | none | `gone` |
 
-A sister started as a channel is tried first, because she asked for it when
-she was started.
+Adapters are tried in the order above (`ADAPTER_ORDER`: `channel` → `muse` →
+`paseo` → `copilot`), so live managed paths win before an idle Copilot
+`--resume` fallback.
 
 **How a server knows it is a channel.** Claude Code does not tell its MCP
 servers. The probe on 2026-12-26 (Claude Code 2.1.345) showed the same
@@ -740,6 +741,7 @@ say that only the first bracketed line is the avatar's.
   error for that sister, never retried to another one.
 - It never answers a permission prompt: there is no permission relay, and
   the framed note says so.
+
 **Safety of the Copilot call (#363).** The same rules as Paseo, adapted to
 `-p @file`:
 
@@ -751,8 +753,10 @@ say that only the first bracketed line is the avatar's.
 - No shell is used, and the bridge's own `COPILOT_SESSION_ID` is removed from
   the call's environment, so Copilot does not inherit a session it is not in.
 - Only a validated session ID follows `--resume`. The call has a 120-second
-  limit because `-p` runs a model turn rather than just queuing, and a slow
-  reply is still reported, never retried to another sister.
+  limit because `-p` runs a full model turn rather than just queuing; that
+  means Copilot delivery latency is turn-latency (and holds that sister's
+  per-session queue lock for the turn), and a slow reply is still reported,
+  never retried to another sister.
 - It never answers a permission prompt: the headless run has no interactive
   permission relay, and the framed note says so. A resumed `--allow-all` is
   the user's own choice on that session, not something a routed message can
@@ -881,7 +885,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
 **The sister list.** Each entry has `session`, `label`, `ticket`, `source`
-and `adapter` (`channel`, `paseo`, `muse` or `null`). `chat` says whether the bridge
+and `adapter` (`channel`, `muse`, `paseo`, `copilot` or `null`). `chat` says whether the bridge
 also has its chat LLM (`--mode llm`). The list is sent again when a sister
 joins, leaves or changes branch, but not each time one speaks. Only the
 owner's same-origin page sees it.

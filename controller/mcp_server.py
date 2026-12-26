@@ -310,6 +310,7 @@ def copilot_session_id(cwd=None, state_root=None, pid_alive=pid_alive, self_pids
         return None
     folder = os.path.realpath(folder)
     best = None  # (mtime, session_id)
+    matches = 0
     for entry in entries:
         yaml_path = entry / "workspace.yaml"
         try:
@@ -334,12 +335,19 @@ def copilot_session_id(cwd=None, state_root=None, pid_alive=pid_alive, self_pids
         id_match = _ID_LINE.search(text)
         if not id_match:
             continue
+        matches += 1
         try:
             mtime = yaml_path.stat().st_mtime
         except OSError:
             mtime = 0.0
         if best is None or mtime > best[0]:
             best = (mtime, id_match.group(1).lower())
+    if matches > 1:
+        LOG.warning(
+            "Multiple live Copilot sessions (%d) share folder %s; picking newest (%s). "
+            "Set COPILOT_SESSION_ID to pin one explicitly.",
+            matches, folder, best[1],
+        )
     return best[1] if best else None
 
 
@@ -425,13 +433,17 @@ async def push_channel(write_stream, message):
         LOG.debug("The session has ended: dropped a channel message")
 
 
-def registration(session, source, branch=None, env=None, channel=False, detect_copilot=True,
+def registration(session, source, branch=None, env=None, channel=False, detect_copilot=None,
                  *, thread_suffix=None):
-    """#353: the listen line that tells the bridge who this sister is."""
+    """#353: the listen line that tells the bridge who this sister is.
+
+    detect_copilot defaults to True when env is omitted (live server) and
+    False when an explicit env dict is passed; callers may pass True/False
+    explicitly to override."""
+    if detect_copilot is None:
+        detect_copilot = env is None
     if env is None:
         env = os.environ
-    else:
-        detect_copilot = False  # an explicit env means the caller controls the fields
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
@@ -642,8 +654,9 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
 
         Reports the client's advertised capabilities, then tries the two doors
         that could carry a routed message into a live chat: sampling/createMessage
-        (a host-model turn, which renders in the chat) and elicitation/create
-        (a user form). Returns what is actually reachable — never a guess.
+        (a host-model turn, max 16 tokens — incurs a small model turn on hosts
+        that support it) and elicitation/create (a brief confirmation form).
+        Returns what is actually reachable — never a guess.
         """
         import json as _json
         session = ctx.session
@@ -662,6 +675,18 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
             out["sampling"] = text or str(result)
         except Exception as error:  # not advertised, refused, or no model
             out["sampling"] = f"unavailable: {error}"
+        # elicitation/create: a user form rendered in the host chat UI.
+        try:
+            elicit = await session.elicit_form(
+                message="[Yidhari reachability probe] Confirm live form.",
+                requestedSchema={
+                    "type": "object",
+                    "properties": {"ok": {"type": "boolean"}},
+                },
+            )
+            out["elicitation"] = getattr(elicit, "action", None) or str(elicit)
+        except Exception as error:  # not advertised or refused
+            out["elicitation"] = f"unavailable: {error}"
         return _json.dumps(out)
     return server
 

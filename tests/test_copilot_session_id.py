@@ -1,9 +1,11 @@
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
-from controller.mcp_server import copilot_session_id
+from controller.mcp_server import build_server, copilot_session_id
 
 SESSION = "1139b8ff-1c28-46eb-bff4-ea26b9a46ca3"
 OTHER = "22222222-3333-4444-5555-666666666666"
@@ -87,12 +89,51 @@ class CopilotSessionIdTests(unittest.TestCase):
         newer = self.root / OTHER / "workspace.yaml"
         os.utime(older, (1000, 1000))
         os.utime(newer, (2000, 2000))
-        self.assertEqual(self.detect(), OTHER)
+        with self.assertLogs("controller.mcp_server", "WARNING") as logs:
+            self.assertEqual(self.detect(), OTHER)
+        self.assertTrue(any("Multiple live Copilot sessions" in msg for msg in logs.output))
 
     def test_a_hold_without_a_yaml_match_is_ignored(self):
         folder = write_session(self.root, SESSION, str(self.work))
         (folder / "workspace.yaml").unlink()
         self.assertIsNone(self.detect())
+
+
+class ProbeChatReachabilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_reports_both_sampling_and_elicitation(self):
+        # #392 review: docstring and tool contract cover both sampling and elicitation.
+        server = build_server(Path("/tmp/unused.sock"), "Copilot")
+        probe = server._tool_manager._tools["probe_chat_reachability"].fn
+
+        class FakeSession:
+            _client_capabilities = None
+
+            async def create_message(self, messages, max_tokens=16):
+                return SimpleNamespace(content=SimpleNamespace(text="live"))
+
+            async def elicit_form(self, message, requestedSchema):
+                return SimpleNamespace(action="accept", content={"ok": True})
+
+        out = json.loads(await probe(SimpleNamespace(session=FakeSession())))
+        self.assertEqual(out["sampling"], "live")
+        self.assertEqual(out["elicitation"], "accept")
+
+    async def test_probe_reports_unavailable_when_host_refuses_both(self):
+        server = build_server(Path("/tmp/unused.sock"), "Copilot")
+        probe = server._tool_manager._tools["probe_chat_reachability"].fn
+
+        class RefusingSession:
+            _client_capabilities = None
+
+            async def create_message(self, messages, max_tokens=16):
+                raise RuntimeError("no sampling")
+
+            async def elicit_form(self, message, requestedSchema):
+                raise RuntimeError("no elicitation")
+
+        out = json.loads(await probe(SimpleNamespace(session=RefusingSession())))
+        self.assertIn("unavailable", out["sampling"])
+        self.assertIn("unavailable", out["elicitation"])
 
 
 if __name__ == "__main__":

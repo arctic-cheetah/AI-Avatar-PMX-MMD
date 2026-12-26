@@ -39,6 +39,10 @@ MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
 COPILOT_TIMEOUT = 120.0  # seconds for one `copilot -p` turn, which runs a model
+# Explicit dispatch order (#363 / #392 review): live native doors first
+# (Claude Code channel, live Muse queue, live Paseo-managed queue), then idle
+# standalone Copilot --resume (which cannot reach a live chat).
+ADAPTER_ORDER = ("channel", "muse", "paseo", "copilot")
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
@@ -242,10 +246,12 @@ async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILO
             await _stop(process)
             raise
         if process.returncode != 0:
-            detail = clean(err.decode("utf-8", errors="replace"))[:200]
-            if "SessionInUseError" in detail:
+            full_err = clean(err.decode("utf-8", errors="replace"))
+            if "SessionInUseError" in full_err:
                 # A hold appeared after the page's live check: say what it means.
                 detail = "her Copilot chat is holding the session live"
+            else:
+                detail = full_err[:200]
             raise CopilotError(detail or f"copilot exited with {process.returncode}")
     finally:
         try:
@@ -305,13 +311,13 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
     if sister.get("muse"):
         return await _queued(registry, session, sister["muse"], send_muse, MuseError,
                              "muse", text, via, approval, note, message_id)
+    if sister["paseo"]:
+        return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
+                             "paseo", text, via, approval, note, message_id)
     if sister.get("copilot"):
         return await _queued(registry, session, sister["copilot"], send_copilot, CopilotError,
                              "copilot", text, via, approval, note, message_id,
                              live=copilot_live)
-    if sister["paseo"]:
-        return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
-                             "paseo", text, via, approval, note, message_id)
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
@@ -359,13 +365,10 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
 
 
 def _adapter(sister):
-    if sister["channel"]:
-        return "channel"
-    if sister.get("muse"):
-        return "muse"
-    if sister.get("copilot"):
-        return "copilot"
-    return "paseo" if sister["paseo"] else None
+    for name in ADAPTER_ORDER:
+        if sister.get(name):
+            return name
+    return None
 
 
 def sisters_frame(registry, chat):

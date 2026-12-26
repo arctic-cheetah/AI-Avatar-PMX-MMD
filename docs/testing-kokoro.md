@@ -689,7 +689,10 @@ British voices (`b…`) keep espeak's own phonemes.
 
 espeak sometimes joins small words ("in the" → `ɪnðə`), and then the words no
 longer line up. In those sentences the worker looks for espeak's exact reading
-of the entry (`ESPEAK_READINGS`, one per entry) and swaps only that (#375).
+of the entry, stored beside the new one, and swaps only that (#375). In 240 test
+sentences espeak never moved the stress inside an entry (27 December 2026). A
+word glued to another by a hyphen or slash ("Yidhari/Idhari") is not matched. A
+dash is fine when speaking live, where punctuation cadence (§2c) makes it a comma.
 
 | Word | espeak | Heard | Now |
 | --- | --- | --- | --- |

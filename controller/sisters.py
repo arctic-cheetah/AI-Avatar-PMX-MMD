@@ -22,9 +22,20 @@ MAX_SISTERS = 16  # listening lines held at once; a seventeenth is refused
 MAX_LABEL = 80  # characters in a sister's label, such as Yidhari-353
 MAX_SOURCE = 40  # characters of agent name, as on chat bubbles
 DEFAULT_SOURCE = "Coding agent"
-TICKET = re.compile(r"[1-9]\d{0,5}")
-# A ticket in a branch name stands alone between separators: feat/353-x, issue_57_fix.
-BRANCH_TICKET = re.compile(r"(?:^|[/_-])([1-9]\d{0,5})(?=$|[/_-])")
+# A ticket is a number, with a tracker's project key when it has one: 353, OPS-1234.
+# The key keeps tickets from two trackers apart (OPS-1234 is not WEB-1234).
+TICKET = re.compile(r"(?:[A-Za-z]{2,10}-)?[1-9]\d{0,5}")
+# A ticket in a branch name stands alone between separators: feat/353-x,
+# issue_57_fix, alice/ops-1234-x. A project key starts the branch or follows a
+# slash, so a word in the middle (my-branch-353) is not a key.
+BRANCH_TICKET = re.compile(
+    r"(?:^|/)(?P<key>[A-Za-z]{2,10})-(?P<keyed>[1-9]\d{0,5})(?=$|[/_-])"
+    r"|(?:^|[/_-])(?P<number>[1-9]\d{0,5})(?=$|[/_-])"
+)
+NOT_KEYS = {  # commit types and words that come before a plain ticket number
+    "feat", "fix", "docs", "doc", "test", "tests", "chore", "refactor", "perf", "build",
+    "ci", "style", "revert", "release", "hotfix", "bugfix", "bug", "issue", "wip",
+}
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 FIELDS = ("session", "source", "ticket", "label", "paseo", "channel")
 UPDATABLE = ("ticket", "label")
@@ -34,8 +45,21 @@ def ticket_from_branch(branch):
     """The ticket number in a git branch name, or None when there is no clear one."""
     if not isinstance(branch, str):
         return None
-    match = BRANCH_TICKET.search(branch)
-    return match.group(1) if match else None
+    for match in BRANCH_TICKET.finditer(branch):
+        if match["number"]:
+            return match["number"]
+        if match["key"].lower() not in NOT_KEYS:
+            return f"{match['key'].upper()}-{match['keyed']}"
+        return match["keyed"]
+    return None
+
+
+def sister_label(source, session, branch=None):
+    """How a sister is shown: provider plus branch, or a short session when she
+    has no ticket. For example "Yidhari Claude Code · feat/353-registry"."""
+    tail = branch if ticket_from_branch(branch) else f"session {session[:6]}"
+    label = f"Yidhari {source} · {tail}"
+    return label if len(label) <= MAX_LABEL else label[: MAX_LABEL - 1] + "…"
 
 
 def _clean(text):
@@ -48,8 +72,8 @@ def _ticket(value):
     if value is None:
         return None
     if not isinstance(value, str) or not TICKET.fullmatch(value):
-        raise ValueError("ticket must be a number from 1 to 999999")
-    return value
+        raise ValueError("ticket must be a number from 1 to 999999, with an optional project key")
+    return value.upper()
 
 
 def _label(value):
@@ -84,18 +108,20 @@ def clean_registration(request):
         "session": session,
         "source": source,
         "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")),
+        "label": _label(request.get("label")) or sister_label(source, session),
         "paseo": paseo,
         "channel": channel,
     }
 
 
 def clean_update(request):
-    """The ticket and label from an update line; anything else is ignored."""
-    return {
-        "ticket": _ticket(request.get("ticket")),
-        "label": _label(request.get("label")),
-    }
+    """The ticket and label from an update line; anything else is ignored.
+    An empty label keeps the one she has, so she is never left unnamed."""
+    fields = {"ticket": _ticket(request.get("ticket"))}
+    label = _label(request.get("label"))
+    if label:
+        fields["label"] = label
+    return fields
 
 
 class SisterRegistry:

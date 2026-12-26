@@ -33,7 +33,7 @@ from controller.agent import (
 )
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
-from controller.sisters import PASEO_ID, ticket_from_branch
+from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -173,7 +173,7 @@ def registration(session, source, branch=None, env=None):
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": f"Yidhari-{ticket}" if ticket else None,
+        "label": sister_label(source, session, branch),
         "paseo": paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None,
         "channel": False,
     }

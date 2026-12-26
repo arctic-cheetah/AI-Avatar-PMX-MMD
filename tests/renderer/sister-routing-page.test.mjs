@@ -123,3 +123,46 @@ test('a sister\'s bubble shows her label', (t) => {
   page.receive({ type: 'agent', kind: 'say', source: 'Codex', text: 'Hello' });
   assert.equal(lines().at(-1).children[0].textContent, 'Yidhari · for Codex');
 });
+
+test('#372: declaring approval is off by default and shows only while a sister listens', (t) => {
+  const { page, routes, type } = open(t);
+  const row = page.nodes.get('#chat-approval');
+  const box = page.nodes.get('#chat-approve');
+  assert.equal(row.hidden, true);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  assert.equal(row.hidden, false);
+  assert.equal(box.checked, false);
+  type('hi');
+  assert.equal(routes().at(-1).approval, undefined);
+});
+
+test('#372: with approval declared, routed messages say so, and the note setting is sent', (t) => {
+  const { page, routes, type, status } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  const box = page.nodes.get('#chat-approve');
+  box.checked = true;
+  box.emit('change');
+  assert.match(status.textContent, /Approvals on/);
+  assert.ok(page.nodes.get('#chat-bar').classList.contains('approving'));
+  type('yes, open the PR');
+  assert.equal(routes().at(-1).approval, true);
+  assert.equal(routes().at(-1).note, undefined, 'once, then a tag, is the default');
+  const note = page.nodes.get('#chat-note');
+  note.value = 'every';
+  note.emit('change');
+  type('again');
+  assert.equal(routes().at(-1).note, 'every');
+});
+
+test('#372: New chat switches approval off again', (t) => {
+  const { page, routes, type } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  const box = page.nodes.get('#chat-approve');
+  box.checked = true;
+  box.emit('change');
+  page.receive({ type: 'reset' });
+  assert.equal(box.checked, false);
+  assert.ok(!page.nodes.get('#chat-bar').classList.contains('approving'));
+  type('hi');
+  assert.equal(routes().at(-1).approval, undefined);
+});

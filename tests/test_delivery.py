@@ -64,7 +64,7 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         result = await deliver(self.registry, A, "hello", "voice", send_paseo=self.send_paseo)
         self.assertEqual((result["result"], result["adapter"]), ("sent", "channel"))
         self.assertEqual(self.lines[A], [{"type": "message", "id": result["id"],
-                                          "text": "hello", "via": "voice"}])
+                                          "text": "hello", "via": "voice", "approval": False}])
         self.assertTrue(result["id"].startswith("m-"))
         self.assertEqual((self.lines[B], self.sent), ([], []))
 
@@ -189,7 +189,9 @@ class ChannelNotificationTests(unittest.IsolatedAsyncioTestCase):
     def test_a_pushed_message_becomes_a_channel_event(self):
         note = channel_notification({"type": "message", "id": "m-1a2b", "text": "hi", "via": "voice"})
         self.assertEqual(note.method, "notifications/claude/channel")
-        self.assertEqual(note.params, {"content": "hi", "meta": {"via": "voice", "message_id": "m-1a2b"}})
+        # #372: a message without an approval flag is shown as approval="off".
+        self.assertEqual(note.params, {"content": "hi", "meta": {"via": "voice", "message_id": "m-1a2b",
+                                                                 "approval": "off"}})
 
     def test_anything_else_is_ignored(self):
         for message in ({"type": "other"}, {"type": "message", "text": "", "via": "voice", "id": "m-1"},

@@ -1409,3 +1409,46 @@ The listener chose D and described the longer “ee” as natural. Use D as
 the reference for a live audition of “already”, aiming for 360 Hz on
 the final vowel with about 40 ms of extra voicing. Keep the separate
 50 ms pause on the Surprised question.
+
+## Optional RMVPE pitch repair (#384)
+
+Add `--repair-pitch-dropouts` to the speech bridge command to try this
+correction. Omit the flag to restore the default. It runs inside Applio
+on the 16 kHz, 10 ms RMVPE grid, before any expressive pitch bends.
+It also works on sentences with no bends. Autotune and proposed pitch
+bypass repair. No model files are modified.
+
+For a listening comparison, render “Put down the stapler.” in the
+mischievous mood with Kokoro and voice profiles. Reuse the same source
+WAV and conversion seed for both passes when measuring the difference.
+Keep the audio private. Listen for the /p/ closure and a continuous
+voiced ending without a buzz or an exaggerated rise.
+
+The detector looks for 40–150 ms at 50–105 Hz followed by 10–80 ms
+without pitch, at most 200 ms combined. It requires similar pitches on
+both sides in the 155–310 Hz range before transposition. It can look
+back across a stop of up to 100 ms but leaves that stop alone. Each hop
+must have enough energy, little high-frequency noise and spectral support
+near the expected pitch. The median spectral peak can move the interpolated
+curve by up to 10%. These conservative thresholds target this voice.
+A harmonic-rich low note could still fool the detector.
+
+### Listening and measurements, 27 December 2026
+
+The listener approved the manual 170 ms repair with a 218 Hz peak.
+The automatic take awaits listening review. With seed 45 and a one-semitone
+shift, the original track had ten frames around 80 Hz and six missing
+frames. The automatic correction selected 1.15–1.31 s (end exclusive)
+on the untrimmed source, peaked at 220.6 Hz and left the preceding eight
+unvoiced frames alone. Both trimmed WAVs contain 60,000 samples at 40 kHz.
+The comma variant received 13 corrected frames. Two stretched variants
+were skipped because one lacked a trailing anchor and the other exceeded
+the length and pitch limits. Eleven other private clips including questions,
+endearments, a sigh and a yawn had no pitch frames changed by repair.
+
+Run the synthetic regressions in an environment with NumPy installed
+(the bridge itself does not require NumPy).
+
+```bash
+python -m unittest discover -s tests -p test_pitch_repair.py
+```

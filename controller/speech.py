@@ -146,6 +146,7 @@ class ApplioSettings:
     emphasis: bool = True  # Kokoro: pause before *word* emphasis from the LLM (#84)
     emphasis_pause: float = 0.12
     interjection_contours: bool = True  # Kokoro: "Aww"/"Ooh" rise then fall (#84)
+    repair_pitch_dropouts: bool = False
     bend_ceiling_hz: float | None = None
     interjection_bend: float = 8.0  # semitones at the peak: about one octave with Kokoro's rise (#84)
     word_lifts: bool = True  # Kokoro: lift endearments in address and the word before ! (#84)
@@ -192,6 +193,7 @@ class ApplioSettings:
             "voice": self.voice,
             "rate": self.rate,
             "pitch": self.pitch,
+            "repair_pitch_dropouts": self.repair_pitch_dropouts,
             "bend_ceiling_hz": self.bend_ceiling_hz,
             "index_rate": self.index_rate,
             "volume_envelope": self.volume_envelope,

@@ -1575,6 +1575,10 @@ def build_parser():
         help='Kokoro: give "Aww"/"Ooh" a rise-then-fall pitch contour (RVC F0 bend).',
     )
     parser.add_argument(
+        "--repair-pitch-dropouts", action="store_true",
+        help="Repair brief RMVPE pitch drops when the source supports a higher pitch. Off by default.",
+    )
+    parser.add_argument(
         "--bend-ceiling-hz",
         type=float,
         help="Limit combined upward bends to one octave and this frequency in Hz. "
@@ -1784,6 +1788,7 @@ def speech_settings(args):
         exclaim_gain=args.exclaim_gain,
         emphasis=args.emphasis and not plain,
         interjection_contours=args.interjection_contours and not plain,
+        repair_pitch_dropouts=args.repair_pitch_dropouts,
         bend_ceiling_hz=args.bend_ceiling_hz,
         interjection_bend=args.interjection_bend,
         interjection_hold=args.interjection_hold,

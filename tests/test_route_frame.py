@@ -20,16 +20,17 @@ MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
 GEMINI_ID = "5a55d0d2-8201-46cd-9328-2ecaed958812"
 
 
-def info(session, ticket, paseo=None, channel=False, muse=None, gemini=None):
+def info(session, ticket, paseo=None, channel=False, muse=None, gemini=None, sister=None):
     return {"session": session, "source": "Claude Code", "ticket": ticket,
             "label": f"Yidhari Claude Code · feat/{ticket}-x", "paseo": paseo, "channel": channel,
-            "muse": muse, "gemini": gemini}
+            "muse": muse, "gemini": gemini, "sister": sister}
 
 
 class FakeStage:
-    def __init__(self, asks=(), takes=True):
+    def __init__(self, asks=(), takes=True, owners=None):
         self.takes = takes
         self.asks = {ask: object() for ask in asks}
+        self.ask_sisters = dict(owners or {})
         self.answers = []
 
     def answer(self, ask_id, text):
@@ -213,6 +214,101 @@ class BubbleLabelTests(unittest.IsolatedAsyncioTestCase):
         says = [e for e in events if e.get("kind") == "say"]
         self.assertEqual(says[0]["label"], "Yidhari Claude Code · feat/353-x")
         self.assertNotIn("label", says[1])
+
+
+SISTER_A, SISTER_B = "1" * 16, "2" * 16
+
+
+class SisterIdOnFramesTests(unittest.IsolatedAsyncioTestCase):
+    """#387: every frame the chat log files by sister names her stable ID and label."""
+
+    async def asyncSetUp(self):
+        ticks = iter(range(0, 10_000, 60))  # a minute apart, clear of the rate limit
+        self.router = AgentRouter(CATALOG, clock=lambda: next(ticks))
+        self.events = []
+
+        async def send(event):
+            self.events.append(event)
+
+        self.stage = Stage(send, worker=None, catalog=CATALOG)
+        self.addAsyncCleanup(self.stage.close)
+        self.router.attach(self.stage)
+        self.router.sisters.register(info(A, "353", channel=True, sister=SISTER_A), lambda m: None)
+
+    def kind(self, kind):
+        return [e for e in self.events if e.get("kind") == kind]
+
+    async def test_say_and_report_carry_her_sister_id(self):
+        await self.router.handle({"tool": "say", "source": "Claude Code", "text": "Hi", "session": A})
+        await self.router.handle({"tool": "report", "source": "Claude Code", "text": "Done",
+                                  "kind": "done", "session": A})
+        await self.router.handle({"tool": "say", "source": "Codex", "text": "Hi", "session": B})
+        says, reports = self.kind("say"), self.kind("report")
+        self.assertEqual((says[0]["sister"], reports[0]["sister"]), (SISTER_A, SISTER_A))
+        self.assertNotIn("sister", says[1])  # not listening: no ID, as for her label
+
+    async def test_an_ask_and_its_close_carry_her_label_and_sister_id(self):
+        result = await self.router.handle({"tool": "ask", "source": "Claude Code", "question": "Which?",
+                                           "timeout": 0.05, "session": A})
+        self.assertEqual(result, "no answer")
+        asked, closed = self.kind("ask")[0], self.kind("ask-closed")[0]
+        for event in (asked, closed):
+            self.assertEqual((event["label"], event["sister"]), ("Yidhari Claude Code · feat/353-x", SISTER_A))
+        self.assertEqual(self.stage.ask_sisters, {})  # forgotten once closed
+
+    async def test_an_ask_from_someone_not_listening_has_no_sister(self):
+        await self.router.handle({"tool": "ask", "source": "Codex", "question": "Which?",
+                                  "timeout": 0.05, "session": B})
+        self.assertNotIn("sister", self.kind("ask")[0])
+        self.assertNotIn("label", self.kind("ask")[0])
+
+    async def test_an_open_ask_records_who_asked(self):
+        task = asyncio.create_task(self.router.handle(
+            {"tool": "ask", "source": "Claude Code", "question": "Which?", "timeout": 2, "session": A}))
+        for _ in range(100):
+            if self.stage.asks:
+                break
+            await asyncio.sleep(0.01)
+        (ask_id,) = self.stage.asks
+        self.assertEqual(self.stage.ask_sisters[ask_id],
+                         {"session": A, "sister": SISTER_A, "label": "Yidhari Claude Code · feat/353-x"})
+        self.stage.answer(ask_id, "this one")
+        self.assertEqual(await task, "this one")
+
+
+class RoutedSisterIdTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.registry = SisterRegistry(clock=lambda: 1.0)
+
+    async def route(self, stage, **request):
+        return await route_message({"type": "route", "ref": "r1", "via": "typed", **request},
+                                   self.registry, stage)
+
+    async def test_a_delivered_message_names_the_sister_who_got_it(self):
+        self.registry.register(info(A, "352", channel=True, sister=SISTER_A), lambda m: None)
+        reply = await self.route(FakeStage(), text="hi", pinned=A)
+        self.assertEqual((reply["result"], reply["sister"], reply["label"]),
+                         ("sent", SISTER_A, "Yidhari Claude Code · feat/352-x"))
+
+    async def test_an_answer_names_the_sister_who_asked(self):
+        owner = {"session": B, "sister": SISTER_B, "label": "Yidhari Codex · feat/353-y"}
+        reply = await self.route(FakeStage(asks=["ask1"], owners={"ask1": owner}), text="yes")
+        self.assertEqual((reply["result"], reply["sister"], reply["label"], reply["session"]),
+                         ("answered", SISTER_B, "Yidhari Codex · feat/353-y", B))
+
+    async def test_an_answer_to_an_unknown_asker_names_no_one(self):
+        reply = await self.route(FakeStage(asks=["ask1"]), text="yes")
+        self.assertEqual(reply["result"], "answered")
+        self.assertNotIn("sister", reply)
+
+    async def test_an_undelivered_message_names_no_sister(self):
+        reply = await self.route(FakeStage(), text="hi")
+        self.assertEqual(reply["result"], "none")
+        self.assertNotIn("sister", reply)
+
+    def test_the_sister_list_names_each_sisters_id(self):
+        self.registry.register(info(A, "352", channel=True, sister=SISTER_A), lambda m: None)
+        self.assertEqual(sisters_frame(self.registry, chat=False)["sisters"][0]["sister"], SISTER_A)
 
 
 class RouteFrameOverWebSocketTests(unittest.IsolatedAsyncioTestCase):

@@ -514,8 +514,13 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
                      asking=bool(stage.asks))
     if answer["route"] == "ask":
         ask_id = next(iter(stage.asks))
+        # #387: read who asked before answering, which forgets the ask.
+        asker = getattr(stage, "ask_sisters", {}).get(ask_id) or {}
         answered = stage.answer(ask_id, route["text"])  # False: it closed just before
-        return {**reply, "result": "answered" if answered else "gone"}
+        if not answered:
+            return {**reply, "result": "gone"}
+        return {**reply, "result": "answered",
+                **{key: asker[key] for key in ("session", "sister", "label") if asker.get(key)}}
     if answer["route"] == "choose":
         return {**reply, "result": "choose", "sisters": answer["sisters"]}
     if answer["route"] == "none":
@@ -524,7 +529,9 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
                            send_paseo=send_paseo, send_muse=send_muse, send_copilot=send_copilot,
                            send_gemini=send_gemini, approval=route["approval"], note=route["note"],
                            copilot_live=copilot_live)
-    return {**reply, **result, "session": answer["session"], "label": answer["label"]}
+    sister = (registry.get(answer["session"]) or {}).get("sister")  # #387: whose conversation
+    return {**reply, **result, "session": answer["session"], "label": answer["label"],
+            **({"sister": sister} if sister else {})}
 
 
 def _adapter(sister):
@@ -538,6 +545,7 @@ def sisters_frame(registry, chat):
     """The page's sister list: who is listening, and whether the chat LLM is there too."""
     return {"type": "sisters", "chat": bool(chat), "sisters": [
         {"session": sister["session"], "label": sister["label"], "ticket": sister["ticket"],
-         "source": sister["source"], "adapter": _adapter(sister)}
+         "source": sister["source"], "adapter": _adapter(sister),
+         **({"sister": sister["sister"]} if sister.get("sister") else {})}
         for sister in registry.list()
     ]}

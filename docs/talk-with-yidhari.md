@@ -952,24 +952,28 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 
 | `result` | Meaning | Also carries |
 | --- | --- | --- |
-| `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
-| `queued` | Queued for a Paseo, Muse, idle Copilot or Gemini sister | `session`, `label`, `adapter`, `id` |
-| `live` | Her Copilot session is held by a running chat — undeliverable now (#363) | `session`, `label`, `adapter`, `id` |
-| `answered` | It answered the open `ask` | |
+| `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `sister`, `adapter`, `id` |
+| `queued` | Queued for a Paseo, Muse, idle Copilot or Gemini sister | `session`, `label`, `sister`, `adapter`, `id` |
+| `live` | Her Copilot session is held by a running chat — undeliverable now (#363) | `session`, `label`, `sister`, `adapter`, `id` |
+| `answered` | It answered the open `ask` | `session`, `label`, `sister` of the sister who asked, when she is listening (#387) |
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
-| `no-adapter` | That sister has no way in | `session`, `label` |
-| `gone` | She left while it was being sent, or the `ask` closed just before | `session`, `label` (not for an `ask`) |
+| `no-adapter` | That sister has no way in | `session`, `label`, `sister` |
+| `gone` | She left while it was being sent, or the `ask` closed just before | `session`, `label`, `sister` (not for an `ask`) |
 | `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
-**The sister list.** Each entry has `session`, `label`, `ticket`, `source`
-and `adapter` (`channel`, `muse`, `paseo`, `copilot`, `gemini` or `null`). `chat` says whether the bridge
+**The sister list.** Each entry has `session`, `label`, `sister` (her stable
+ID, #387), `ticket`, `source` and `adapter` (`channel`, `muse`, `paseo`, `copilot`, `gemini` or `null`). `chat` says whether the bridge
 also has its chat LLM (`--mode llm`). The list is sent again when a sister
 joins, leaves or changes branch, but not each time one speaks. Only the
 owner's same-origin page sees it.
 
-**Bubbles.** When a listening sister uses `say` or `report`, her bubble's
-event carries `label`, such as `Yidhari Claude Code · feat/353-registry`.
+**Bubbles.** When a listening sister uses `say`, `report` or `ask`, her
+bubble's event carries `label`, such as `Yidhari Claude Code · feat/353-registry`,
+and `sister`, her stable ID (#387). An `ask-closed` event carries them too.
+The page files bubbles by `sister`, because a label changes with her branch.
+A sister who is not listening sends neither, so her bubbles show under All
+only. Older bridges send no `sister`, and older pages ignore it.
 
 **Agent-only mode with nobody listening.** A chat message gets: "Heard you,
 but chat is unavailable in agent-only mode and no sister session is

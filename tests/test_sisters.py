@@ -253,5 +253,30 @@ class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
                               == [("353", "Yidhari Claude Code · feat/353-registry")])
 
 
+class RefusedLineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_bridge_that_refuses_the_line_is_retried_slowly(self):
+        # An older bridge does not know "listen" and answers with an error.
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        path = Path(root.name) / "agent.sock"
+        connections = []
+
+        async def old_bridge(reader, writer):
+            connections.append(await reader.readline())
+            writer.write(b'{"result": "error: unknown tool listen"}\n')
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_unix_server(old_bridge, str(path))
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        task = asyncio.create_task(listen_forever(
+            path, lambda: registration(TOKEN_A, "Claude Code", branch=None, env={}),
+            lambda message: None, retry=0.01, refused_retry=5))
+        self.addCleanup(task.cancel)
+        await asyncio.sleep(0.3)
+        self.assertEqual(len(connections), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -382,8 +382,10 @@
       "口角下げ": 1,
       "口横狭め": 0.85,
       "怒り": 0.3,
-      "じと目": 0.35
-    }
+      "じと目": 0.35,
+      "唇突き出し": 0.8
+    },
+    "optional": ["唇突き出し"]
   },
   "unimpressed": {
     "description": "React with flat dissatisfaction or lack of enthusiasm.",

@@ -46,3 +46,13 @@ test("malformed or colliding aliases are rejected", async (t) => {
     await assert.rejects(loadExpressionCatalog(), /alias/i, JSON.stringify(entries));
   }
 });
+
+test("optional lists morphs the preset can do without (#393)", async (t) => {
+  const morphs = { "口角下げ": 1, "唇突き出し": 0.8 };
+  serve(t, withEntries({ pout: { ...glad, morphs, optional: ["唇突き出し"] } }));
+  assert.deepEqual((await loadExpressionCatalog()).pout.optional, ["唇突き出し"]);
+  for (const optional of ["唇突き出し", ["舌出し"], [3], ["唇突き出し", "唇突き出し"]]) {
+    serve(t, withEntries({ pout: { ...glad, morphs, optional } }));
+    await assert.rejects(loadExpressionCatalog(), /Invalid optional morphs: pout/, JSON.stringify(optional));
+  }
+});

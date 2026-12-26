@@ -160,3 +160,43 @@ test("the committed tongue morphs match the real PMX and touch only the tongue",
     for (const [index] of morph.offsets) assert.ok(index >= 1007 && index <= 1133, `${morph.name} moves vertex ${index}`);
   }
 });
+
+const LIPS = fileURLToPath(new URL("../../assets/morphs/lips.json", import.meta.url));
+
+test("the committed lip morph pushes both lips straight forward, closed, with still corners (#393)", { skip: !existsSync(MODEL) && "private PMX not present" }, async () => {
+  const bytes = readFileSync(MODEL);
+  const data = new MMDParser.Parser().parsePmx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), true);
+  const taken = [...data.morphs.map((m) => m.name), ...JSON.parse(readFileSync(TONGUE, "utf8")).morphs.map((m) => m.name)];
+  const checked = validateMorphFile(JSON.parse(readFileSync(LIPS, "utf8")), await modelFingerprint(data.vertices), { existing: taken });
+  assert.deepEqual(checked.map((m) => m.name), ["唇突き出し"]);
+  const offsets = new Map(checked[0].offsets.map(([index, ...offset]) => [index, offset]));
+  const forward = (index) => (offsets.get(index)?.[2] ?? 0) * 80; // mm: 0.08 m per PMX unit
+
+  for (const [index, [x, y, z]] of offsets) {
+    assert.ok(x === 0 && y === 0 && z > 0, `vertex ${index} moves only forward`);
+    assert.ok(index < 1289, `vertex ${index} is skin, lip line or mouth lining, not teeth or hair`);
+    assert.ok(index < 1007 || index > 1133, `vertex ${index} is not the tongue`);
+  }
+  // Midline vertices: upper lip, its edge, the lower lip's edge, the lower lip.
+  const [upper, upperEdge, lowerEdge, lower] = [115, 125, 160, 159].map(forward);
+  assert.ok(upper > 3 && upperEdge > 3 && lowerEdge > 3 && lower > 3, "both lips clearly come forward");
+  assert.ok(lower > upper, "the lower lip leads, as in a pout");
+
+  // The lip line (vertices 887-1006) ends at the mouth corners.
+  const line = Array.from({ length: 120 }, (_, i) => 887 + i);
+  const corner = Math.max(...line.map((i) => Math.abs(data.vertices[i].position[0])));
+  for (const i of line.filter((v) => Math.abs(data.vertices[v].position[0]) > corner * 0.97)) {
+    assert.ok(forward(i) < 0.01, `corner vertex ${i} stays`);
+  }
+  // Vertices that touch at rest move together, so no gap opens between the lips, line and lining.
+  const together = new Map();
+  for (let i = 0; i < 1007; i += 1) {
+    const key = data.vertices[i].position.map((v) => v.toFixed(4)).join();
+    if (together.has(key)) assert.ok(Math.abs(forward(i) - together.get(key)) < 0.02, `vertex ${i} splits from its twin`);
+    else together.set(key, forward(i));
+  }
+  for (let i = 1134; i < 1289; i += 1) {
+    const key = data.vertices[i].position.map((v) => v.toFixed(4)).join();
+    if (together.has(key)) assert.ok(Math.abs(forward(i) - together.get(key)) < 0.02, `lining vertex ${i} splits from the lip`);
+  }
+});

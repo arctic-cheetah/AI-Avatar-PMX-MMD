@@ -1,10 +1,11 @@
-# Extra morphs: the tongue (#299)
+# Extra morphs: the tongue (#299) and the lips (#393)
 
 `伊德海莉.pmx` has 56 morphs and none of them moves the tongue. It has no
 tongue bone either. The tongue mesh is there, so issue #299 adds new
 **vertex morphs** for it. They are authored in Blender, exported to a small
 JSON file, and added to the model **when the renderer loads it**. The private
-PMX file is never edited.
+PMX file is never edited. Issue #393 adds a lip morph for `pout` the same way:
+see [The lip morph](#the-lip-morph-393).
 
 ## The mesh
 
@@ -148,7 +149,78 @@ covers it):
 is used. A refused or missing file leaves the model as it was, and the
 status line says why, for example
 `Ready · 56 morphs · tongue morphs refused: made for a different model: vertex positions differ`.
-With the file, the status reads `Ready · 59 morphs`.
+With both files, the status reads `Ready · 60 morphs`.
+
+Each file in `EXTRA_MORPHS` is checked on its own, so a refused lip file leaves
+the tongue working. Extra morphs also get sliders in the morph audition panel,
+in the **Extra** group.
+
+## The lip morph (#393)
+
+`唇突き出し` (kuchibiru tsukidashi, "lips pushed out") is in
+[`assets/morphs/lips.json`](../assets/morphs/lips.json). It projects both closed
+lips forward. The PMX has no morph that does this alone: `口上` moves the lips
+2.58 mm forward but also 3.80 mm up.
+
+It moves 275 vertices of the face skin, the lip line and the front of the mouth
+lining. Teeth and tongue stay still. Every offset points straight forward, so
+there is no vertical or sideways drift. At weight 1:
+
+| Point (midline, PMX vertex) | Forward | Up |
+| --- | --- | --- |
+| Upper lip (115) | 3.44 mm | 0 |
+| Upper lip edge (125) | 3.86 mm | 0 |
+| Lower lip edge (160) | 4.56 mm | 0 |
+| Lower lip (159) | 5.00 mm | 0 |
+| Fold above the chin (164) | 1.88 mm | 0 |
+| Mouth corners | 0 | 0 |
+
+The lower lip leads. An even push made the upper lip look like a beak, because
+it already sits about 4 mm further forward at rest.
+
+### How the lip shape was drafted
+
+The draft is procedural (`assets/private/pout-393/sculpt.py`, gitignored), from
+Basis into a new key in `assets/private/blender/pout-393.blend`:
+
+1. Fit the height of the lip line against the distance from the midline, and
+   measure each vertex's height from that line.
+2. Weight by that height: a monotone curve, 0 below the chin fold and under the
+   nose, highest on the lower lip.
+3. Weight by the distance from the midline: `(1 − (x / 10.5 mm)²)²`, which
+   reaches 0 at the corners.
+4. Fade the mouth lining out behind the lips, so only its front edge follows.
+
+Vertices that touch at rest get the same offset, so no gap opens. The new key
+is the only change: the other keys and the topology are identical to the source.
+
+A BVH overlap test compared each mouth shape with and without the morph, at
+0.25, 0.5, 0.75 and 1: rest, the pout's mouth, the vowels, `□`, `ワ２`, wide and
+narrow mouths, `舌出し`, and the pout with speech vowels. It found no new
+crossing of skin with skin, lips with teeth, or skin with the mouth lining. As a
+control, pushing the lips 4 mm backwards does report crossings with the teeth.
+
+### In the pout
+
+`pout` adds `唇突き出し` 0.8 to its earlier morphs, which are unchanged. The
+preset lists it as optional:
+
+```json
+"pout": { "morphs": { "口角下げ": 1, "唇突き出し": 0.8 }, "optional": ["唇突き出し"] }
+```
+
+(Shortened.) A preset with a missing morph is normally unavailable. An optional
+one is skipped instead, so another model, or a refused file, still shows the
+earlier pout. Every optional name must be in the preset's `morphs`.
+
+Speech does not take the morph over. Like the mouth corners, it keeps its mood
+weight while the visemes open and close the mouth, so she talks with a pout.
+
+From straight ahead the change is barely visible: the shading is flat and the
+lips move toward the camera. It reads in three-quarter view and in profile.
+
+To export it again, use the commands in [Exporting](#exporting) with
+`pout-393.blend`, `--keys 唇突き出し` and `--out assets/morphs/lips.json`.
 
 ## Actions
 
@@ -163,7 +235,10 @@ a clip plays, and stops one that is playing when speech starts.
 
 - `tests/renderer/extra-morphs.test.mjs`: the digest, the loader's checks,
   adding targets, the Blender mapping, the exporter, and a check of the
-  committed file against the real PMX (skipped when the PMX is absent).
+  committed files against the real PMX (skipped when the PMX is absent).
+- `tests/renderer/expression-controller.test.mjs`: the pout with and without
+  the lip morph, and clearing it.
+- `tests/renderer/morph-audition.test.mjs`: sliders for extra morphs.
 - `tests/renderer/idle-motion.test.mjs`: the tongue actions stay on the
   checked path, even when cut short, and ease back to exactly 0.
 - `tests/test_speech_actions.py`: the bridge refuses the tongue tags while

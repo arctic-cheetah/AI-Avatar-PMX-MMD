@@ -11,7 +11,10 @@ export const PANELS = [
   { id: 1, label: "Brow" },
   { id: 4, label: "Other" },
   { id: 0, label: "System" },
+  { id: 5, label: "Extra" },
 ];
+/** Not a PMX panel: morphs added at load time (docs/extra-morphs.md). */
+const EXTRA_PANEL = 5;
 
 /** Romaji readings, matching docs/pmx-morph-catalog.md. */
 export const MORPH_ROMAJI = {
@@ -71,6 +74,10 @@ export const MORPH_ROMAJI = {
   "下右": "shita migi",
   "前左": "mae hidari",
   "前右": "mae migi",
+  "舌上げ": "shita age",
+  "舌ちょい": "shita choi",
+  "舌出し": "shita dashi",
+  "唇突き出し": "kuchibiru tsukidashi",
 };
 
 /**
@@ -78,18 +85,23 @@ export const MORPH_ROMAJI = {
  * @property {string} name PMX morph name.
  * @property {string} englishName English label stored in the PMX.
  * @property {string} romaji Reading from MORPH_ROMAJI, or an empty string.
- * @property {number} panel PMX panel id (1 brow, 2 eye, 3 mouth, 4 other).
+ * @property {number} panel PMX panel id (1 brow, 2 eye, 3 mouth, 4 other), or 5 for an extra morph.
  * @property {number} index Index into the mesh's morphTargetInfluences.
  */
 
 /**
- * List every morph of the parsed PMX that the loaded mesh can drive.
+ * List every morph the loaded mesh can drive: the PMX's own, then the extra
+ * ones added at load time (#299, #393).
  * @param {{ morphs: { name: string, englishName: string, panel: number }[] }} data Parsed PMX data.
  * @param {import("three").SkinnedMesh} mesh Mesh built from the same data.
- * @returns {MorphInfo[]} Morphs in PMX order.
+ * @returns {MorphInfo[]} Morphs in PMX order, extras last.
  */
 export function buildMorphInventory(data, mesh) {
-  return data.morphs
+  const own = new Set(data.morphs.map((morph) => morph.name));
+  const extra = Object.keys(mesh.morphTargetDictionary ?? {})
+    .filter((name) => !own.has(name))
+    .map((name) => ({ name, englishName: "", panel: EXTRA_PANEL }));
+  return [...data.morphs, ...extra]
     .map((morph) => ({
       name: morph.name,
       englishName: morph.englishName,

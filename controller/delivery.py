@@ -26,7 +26,7 @@ VIA = ("voice", "typed")
 MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
-NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
+NOTES = ("once", "every")  # #372: how often to include the full note
 # The words may hold a bracketed line of their own, such as a copied tag.
 FIRST_LINE = "Only the first bracketed line is the avatar's."
 FRAME = {
@@ -77,8 +77,10 @@ def clean_message(text, via):
     return text, via
 
 
-def framed(text, via, approval=False):
-    """The Paseo prompt: a bracketed line saying where it came from, then the words."""
+def framed(text, via, approval=False, *, short=False):
+    """Paseo and Codex share the full note and the follow-up tag."""
+    if short:
+        return f"{note_tag(via, approval)}\n\n{text}"
     return f"{(APPROVAL_FRAME if approval else FRAME)[via]}\n\n{text}"
 
 
@@ -150,6 +152,8 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=F
     if sister["channel"]:
         message = {"type": "message", "id": message_id, "text": text, "via": via,
                    "approval": bool(approval)}
+        if note == "every":
+            message["note"] = note  # older channel frames imply the default "once"
         if registry.push(session, message):
             # Claude Code does not confirm channel events: she has it once she answers.
             return {"result": "sent", "adapter": "channel", "id": message_id}
@@ -159,7 +163,7 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=F
             if registry.get(session) is None:
                 return {"result": "gone"}  # she left while this one waited
             full = note == "every" or not registry.has_note(session, key)
-            prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
+            prompt = framed(text, via, approval, short=not full)
             try:
                 await send_paseo(sister["paseo"], prompt)
             except PaseoError as error:

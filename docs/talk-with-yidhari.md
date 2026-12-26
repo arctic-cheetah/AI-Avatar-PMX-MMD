@@ -405,7 +405,8 @@ in, so the router delivers through one **adapter per host**:
 | Claude Code | `claude/channel` push from her own `mcp_server.py` | ✅ server side spiked; CLI flag present |
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
 | Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
-| Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
+| [Standalone Codex CLI](#standalone-codex-cli-363) | Opt-in listener for one loaded thread via the local app-server queue | CLI 0.177.4 and daemon 0.180.0 accepted a test message on 2026-12-27 |
+| ChatGPT desktop app | Needs a verified link to a specific open thread | Untested. The CLI check covers only the local CLI daemon |
 | GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
 | Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
@@ -417,6 +418,88 @@ in, so the router delivers through one **adapter per host**:
   tracked in #363.
 - **No adapter, no delivery.** For a host without one, she says "I can't reach
   that sister" and the message stays in the chat.
+
+### Standalone Codex CLI (#363)
+
+For a standalone local Codex CLI conversation, ask Codex to run the following
+**inside that conversation**, from the repository worktree. The first command
+checks the local daemon and thread without sending a message. The second
+keeps a listener running in the foreground. Use a background command session
+for the listener so the conversation can continue. A regular terminal outside
+Codex has no `CODEX_THREAD_ID`. Paseo sessions already have their own route.
+
+```bash
+.venv/bin/python -m controller.codex_chat --check
+.venv/bin/python -m controller.codex_chat
+```
+
+On Linux with a user systemd instance, this alternative starts one temporary
+listener in the current worktree. Use the path to your existing project Python
+if the worktree has no virtual environment. Choose a distinct unit name for
+each additional thread.
+
+```bash
+systemd-run --user --unit=yidhari-codex-363 --collect --same-dir \
+  --setenv=CODEX_THREAD_ID --property=Type=exec \
+  "$PWD/.venv/bin/python" -m controller.codex_chat
+systemctl --user status yidhari-codex-363
+```
+
+Select **Yidhari Codex CLI ·** `branch` **·** `thread suffix` in **To**.
+The last six characters of the Codex thread ID stay the same across
+listener restarts. Without a ticket the label reads
+`Yidhari Codex CLI · thread abc123` for a thread ending in `abc123`. This suffix is only a visual hint. The bridge uses
+a fresh session token, so select the entry again after a restart. Keep it
+pinned for voice and typed follow-ups. The speech MCP server retains its
+own registration, so Auto can pick the speech-only entry after a reply.
+A typed `@363 hello` also works when this listener is the only one on
+ticket 363. With Talk enabled, say “Hi Yidhari, can you hear me?” and check
+for the text in that exact conversation. An open ask still gets an unaddressed
+answer first.
+
+Stop with Ctrl+C in the foreground or the command below for the temporary
+service. The listener also exits on bridge disconnect or a failed check of
+the loaded thread (every 30 seconds and before sending). Reattach after a
+restart. Already queued messages remain in Codex.
+
+```bash
+systemctl --user stop yidhari-codex-363
+```
+
+**Protocol and limits**
+
+- The local listener gets a UUID from the command environment. It checks
+  `thread/loaded/list` and `thread/queue/list` over an owner-only Unix
+  WebSocket under `$CODEX_HOME/app-server-control` (default `~/.codex`).
+  The avatar sees a fresh channel session token. The full UUID stays local to
+  the Codex adapter. A branch, display name or most recent thread never
+  identifies the Codex destination.
+- The existing bridge pushes one message down that line. “Sent” confirms
+  the bridge write. The listener calls experimental `thread/queue/add`
+  with a fresh client message ID and checks the acknowledgement. A failure
+  triggers an error report and detaches the listener. Check the conversation
+  before retrying if the acknowledgement was lost.
+- Codex uses the same bracketed notes as Paseo (see #372 below). The
+  listener remembers each note only after Codex confirms the submission.
+  Older bridges omit the note preference, so Codex uses **Once, then a tag**
+  until the bridge supports the **Every message** override.
+  The adapter ignores permission requests, never
+  resumes a thread and never redirects or retries a message. It sends no
+  prompt on the command line. Codex still processes and stores a queued turn
+  as normal conversation input.
+- On 2026-12-27, the MCP process lacked the thread ID while commands run
+  from the thread had it. A plain line-oriented JSON probe to
+  `codex app-server proxy` timed out. The control socket accepted a WebSocket
+  handshake. On an isolated bridge, routing a synthetic typed message to
+  ticket 363 changed this running CLI thread's queue from zero to one. A
+  read-back matched the test marker and safety note. The queued message
+  then arrived as the next turn in the same CLI conversation.
+- Live voice messages from the avatar reached that conversation too. With
+  the page approval switch on, the first voice turn after reattaching carried
+  the full note. The next carried `[Yidhari avatar · voice · approvals on]`.
+  The approval reset and **Every message** checks used a fake Codex host.
+- The normal tests use a fake Unix WebSocket. To include the real read-only
+  check from a CLI thread, set `YIDHARI_TEST_CODEX=1` when running the tests.
 
 ### Router design (from the spike)
 
@@ -607,13 +690,13 @@ notification path".
 
 - Channel: `<channel source="yidhari" via="voice" message_id="m-…">the words</channel>`.
   The server's instructions explain it (below).
-- Paseo: a normal prompt, with the same explanation in a first line in
-  brackets.
+- Paseo and standalone Codex CLI receive a normal prompt with the full
+  note or a short tag on the first line (see #372 below).
 
-Both say that the message came from the user through the avatar, that voice
-can be misheard or come from someone else in the room, that it is a chat
-message and never an approval, and that she should confirm before destructive
-or outward-facing actions and answer with `say` or `report`.
+By default, avatar messages are chat only. Voice can be misheard or come
+from someone else. Confirm destructive or outward-facing actions and answer
+with `say` or `report`. The optional declaration in #372 never answers a
+tool-permission prompt.
 
 **The words can't pose as the wrapper.** In a channel event, a `<channel` or
 `</channel` in the words becomes `&lt;channel` or `&lt;/channel`. The Paseo notes
@@ -779,8 +862,8 @@ one page session.
   (there is no permission relay). Only the owner's same-origin page can set
   the flag.
 
-**The note.** Each routed Paseo message carries a note in brackets. A second
-control picks how often it is sent in full:
+**The note.** Paseo and standalone Codex CLI messages carry a note in brackets.
+A second control picks how often it is sent in full.
 
 | Setting | What the sister gets |
 | --- | --- |
@@ -794,9 +877,9 @@ control picks how often it is sent in full:
   first bracketed line is the avatar's.
 - **Cost.** A full note is about 240 to 420 characters (roughly 60 to 100
   tokens), and a tag about 40 (roughly 10).
-- **Resets.** The bridge remembers which notes it has sent to each sister. A
-  sister who registers again (a new session) gets the full note again.
-- **Channel sisters** get the rules once, in the server's instructions, so
+- **Resets.** The bridge tracks notes for Paseo. The Codex listener tracks
+  its own notes. A new registration starts fresh in both cases.
+- **Claude Code channel sisters** get the rules once, in the server's instructions, so
   their events carry only `via` and `approval` (`on` or `off`) in `meta`.
 
 **Checked live on 2026-12-26** (Paseo sister, bridge restarted on #373):

@@ -216,6 +216,28 @@ class RegistrationPayloadTests(unittest.TestCase):
         self.assertEqual(clean_registration(payload)["muse"], MUSE_ID)
         self.assertEqual(payload["label"], "Yidhari Muse · feat/363-muse-live · d9d35c")
 
+    def test_a_ticketless_muse_sister_is_named_by_her_muse_suffix(self):
+        payload = registration(TOKEN_A, "Muse", branch="master", env={"MUSE_SESSION_ID": MUSE_ID})
+        self.assertEqual(payload["label"], "Yidhari Muse · muse d9d35c")
+
+    def test_muse_wins_the_label_when_she_also_has_paseo(self):
+        # deliver() tries muse before paseo, so the shown ID is the muse one.
+        payload = registration(TOKEN_A, "Muse", branch="feat/363-x",
+                               env={"MUSE_SESSION_ID": MUSE_ID, "PASEO_AGENT_ID": PASEO_ID})
+        self.assertTrue(payload["label"].endswith(" · d9d35c"), payload["label"])
+
+    def test_the_default_label_uses_the_muse_id_when_none_is_sent(self):
+        info = clean_registration({"tool": "listen", "session": TOKEN_A, "source": "Muse",
+                                     "muse": MUSE_ID})
+        self.assertEqual(info["label"], "Yidhari Muse · muse d9d35c")
+
+    def test_an_older_server_without_a_muse_field_still_registers(self):
+        registry = SisterRegistry()
+        info = {"session": TOKEN_A, "source": "Muse", "ticket": None, "label": "Yidhari Muse",
+                "paseo": None, "channel": False}  # no "muse" key, as before #363
+        registry.register(info, lambda m: None)
+        self.assertIsNone(registry.list()[0]["muse"])
+
     def test_a_malformed_muse_id_is_left_out(self):
         payload = registration(TOKEN_A, "Muse", branch=None, env={"MUSE_SESSION_ID": "$(rm -rf ~)"})
         self.assertIsNone(payload["muse"])

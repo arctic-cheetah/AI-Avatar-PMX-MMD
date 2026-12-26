@@ -323,7 +323,10 @@ json.dump({"args": args, "prompt": open(prompt).read(),
 PY
 [ -n "$FAIL" ] && { echo "session-message target is unavailable" >&2; printf '{"status":"target_gone"}\\n'; exit 1; }
 [ -n "$NOACCEPT" ] && { printf '{"status":"busy"}\\n'; exit 0; }
-printf '{"schema_version":1,"status":"accepted","target_session_id":"x"}\\n'
+[ -n "$NOJSON" ] && { printf 'starting up\\n'; exit 0; }
+[ -n "$MISMATCH" ] && { printf '{"status":"accepted","target_session_id":"00000000-0000-0000-0000-000000000000"}\\n'; exit 0; }
+[ -n "$BADSTATUS" ] && { python3 -c 'import json; print(json.dumps({"status": "busy\\u0000" + "x" * 300}))'; exit 0; }
+printf '{"schema_version":1,"status":"accepted","target_session_id":"%s"}\\n' "$4"
 exit 0
 """
 
@@ -352,6 +355,26 @@ class RunMuseTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(MuseError) as caught:
             await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
         self.assertIn("busy", str(caught.exception))
+
+    async def test_non_json_on_exit_0_says_it_did_not_confirm(self):
+        env = {**os.environ, "NOJSON": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("did not confirm acceptance", str(caught.exception))
+
+    async def test_a_status_for_another_target_is_refused(self):
+        env = {**os.environ, "MISMATCH": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        self.assertIn("another session", str(caught.exception))
+
+    async def test_a_messy_status_is_cleaned_and_capped(self):
+        env = {**os.environ, "BADSTATUS": "1"}
+        with self.assertRaises(MuseError) as caught:
+            await run_muse(MUSE_ID, "hi", muse=str(self.muse), env=env)
+        message = str(caught.exception)
+        self.assertNotIn("\x00", message)
+        self.assertLessEqual(len(message), 120)
 
     async def test_a_failure_raises_with_muses_message(self):
         env = {**os.environ, "FAIL": "1"}

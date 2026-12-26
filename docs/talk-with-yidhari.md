@@ -87,12 +87,18 @@ off ──button on──► waiting for wake ──"Hi Yidhari"──► greeti
 - **Whole name only.** The match runs after the STT worker's name-spelling fix,
   so `Yidari` and `Yiddhari` arrive as "Yidhari". Real words such as
   "yet, hurry", "Yiddish" and "Yidharis" never match.
-- **Address.** A ticket number joined to her name by a space, a hyphen or `#`:
-  `Yidhari-57`, `Yidhari 57`, `Yidhari #352`, `Yidhari fifty-seven`,
-  `Yidhari three hundred and fifty two`. Spoken numbers from 10 to 999 count.
+- **Address.** A ticket number joined to her name by a space, a hyphen, an en
+  dash or `#`: `Yidhari-57`, `Yidhari 57`, `Yidhari #352`, `Yidhari fifty-seven`,
+  `Yidhari three hundred and fifty two`, or `Yidhari three fifty-two` as tickets
+  are often said. Digits from 1 to 999999 and spoken numbers from 10 to 999
+  count. Times, percentages, fractions, ranges, decimals and zero
+  (`10:30`, `50%`, `3/4`, `2-3`, `3.5`, `0`) are never addresses, and nor is a
+  number inside a longer word (`twenty-first`, `fifty-fifty`, `ten's`).
   The router in step 3 uses the address.
 - **Request.** The words after the name (and address), without the joining
   punctuation: "Hi Yidhari, what's the time?" → `what's the time?`.
+- **Whisper's wrapping.** Quotes around the transcript and a leading ellipsis
+  (`"Hi Yidhari!"`, `...Hi Yidhari!`) are ignored.
 
 | You say | address | request |
 | --- | --- | --- |

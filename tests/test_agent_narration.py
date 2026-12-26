@@ -72,6 +72,13 @@ class NarrationStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("spoken_text", bubble)
         self.assertFalse(any(e.get("name") == "thinking" for e in self.sent))
 
+    async def test_report_narration_keeps_full_strength_unless_tagged(self):
+        # #351: report has no weight argument; [mood:n] is the way to be gentle.
+        self.assertRegex(await self.report("[happy] Done. [soft-smile:0.4] Checked."), QUEUED)
+        await settle()
+        self.assertEqual(self.speech.spoken, [[("Done.", "happy", 1.0),
+                                             ("Checked.", "soft-smile", 0.4)]])
+
     async def test_redaction_tag_allowlist_and_speech_cap_still_apply(self):
         narration = ("[unknown][happy:2] Fixed /etc/passwd. "
                      "[relieved] See https://example.com now. "

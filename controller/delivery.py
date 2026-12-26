@@ -40,7 +40,7 @@ PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
 COPILOT_TIMEOUT = 120.0  # seconds for one `copilot -p` turn, which runs a model
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
-NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
+NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
 FIRST_LINE = "Only the first bracketed line is the avatar's."
 FRAME = {
@@ -99,8 +99,11 @@ def clean_message(text, via):
     return text, via
 
 
-def framed(text, via, approval=False):
-    """The Paseo prompt: a bracketed line saying where it came from, then the words."""
+def framed(text, via, approval=False, *, short=False):
+    """The queued prompt (Paseo, Muse and Codex): a bracketed line saying
+    where it came from, then the words. short gives the follow-up tag."""
+    if short:
+        return f"{note_tag(via, approval)}\n\n{text}"
     return f"{(APPROVAL_FRAME if approval else FRAME)[via]}\n\n{text}"
 
 
@@ -110,7 +113,7 @@ def note_tag(via, approval):
 
 
 async def _stop(process):
-    """Kill a paseo call and wait for it, whether or not it has just ended."""
+    """Kill a queued-adapter call and wait for it, whether or not it has just ended."""
     with contextlib.suppress(ProcessLookupError):
         process.kill()
     await process.wait()
@@ -189,10 +192,19 @@ async def run_muse(session_id, prompt, muse=None, env=None, timeout=MUSE_TIMEOUT
     except ValueError:
         reply = {}
     if process.returncode == 0 and isinstance(reply, dict) and reply.get("status") == "accepted":
+        target = reply.get("target_session_id")
+        if target is not None and target != session_id:
+            raise MuseError("muse said it queued for another session")
         return
     detail = clean(err.decode("utf-8", errors="replace"))[:200]
-    status = reply.get("status") if isinstance(reply, dict) else None
-    raise MuseError(detail or (f"muse said {status}" if status else f"muse exited with {process.returncode}"))
+    raw_status = reply.get("status") if isinstance(reply, dict) else None
+    status = clean(str(raw_status))[:100] if raw_status is not None else ""
+    fallback = (
+        f"muse said {status}" if status
+        else "muse did not confirm acceptance" if process.returncode == 0
+        else f"muse exited with {process.returncode}"
+    )
+    raise MuseError(detail or fallback)
 
 
 async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILOT_TIMEOUT):
@@ -255,7 +267,7 @@ async def _queued(registry, session, target, sender, error, adapter, text, via,
         if live is not None and live(target):
             return {"result": "live", "adapter": adapter, "id": message_id}
         full = note == "every" or not registry.has_note(session, key)
-        prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
+        prompt = framed(text, via, approval, short=not full)
         try:
             await sender(target, prompt)
         except error as caught:
@@ -285,6 +297,8 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
     if sister["channel"]:
         message = {"type": "message", "id": message_id, "text": text, "via": via,
                    "approval": bool(approval)}
+        if note == "every":
+            message["note"] = note  # older channel frames imply the default "once"
         if registry.push(session, message):
             # Claude Code does not confirm channel events: she has it once she answers.
             return {"result": "sent", "adapter": "channel", "id": message_id}

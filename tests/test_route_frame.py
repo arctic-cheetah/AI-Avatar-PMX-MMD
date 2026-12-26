@@ -16,11 +16,13 @@ from controller.sisters import SisterRegistry, resolve
 CATALOG = load_catalog()
 A, B = "a" * 16, "b" * 16
 PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
+MUSE_ID = "01a2b2fb-abed-7b60-a5d1-fa1648d9d35c"
 
 
-def info(session, ticket, paseo=None, channel=False):
+def info(session, ticket, paseo=None, channel=False, muse=None):
     return {"session": session, "source": "Claude Code", "ticket": ticket,
-            "label": f"Yidhari Claude Code · feat/{ticket}-x", "paseo": paseo, "channel": channel}
+            "label": f"Yidhari Claude Code · feat/{ticket}-x", "paseo": paseo, "channel": channel,
+            "muse": muse}
 
 
 class FakeStage:
@@ -65,6 +67,18 @@ class RouteMessageTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.route(text="hi", address="353", via="voice")
         self.assertEqual((reply["result"], reply["adapter"]), ("queued", "paseo"))
         self.assertEqual(len(self.sent), 1)
+
+    async def test_a_muse_sister_is_queued_through_route_message(self):
+        self.add(A, "363", muse=MUSE_ID, paseo=PASEO_ID)
+        sent = []
+        async def send_muse(session_id, prompt):
+            sent.append((session_id, prompt))
+        reply = await route_message({"type": "route", "ref": "r1", "via": "typed", "text": "hi",
+                                     "address": "363"}, self.registry, FakeStage(),
+                                    send_paseo=self.send_paseo, send_muse=send_muse)
+        self.assertEqual((reply["result"], reply["adapter"]), ("queued", "muse"))
+        self.assertEqual([s[0] for s in sent], [MUSE_ID])
+        self.assertEqual(self.sent, [])  # muse wins over paseo, as in deliver()
 
     async def test_two_matches_ask_which_and_send_nothing(self):
         self.add(A, "57", channel=True)
@@ -143,12 +157,15 @@ class SistersFrameTests(unittest.TestCase):
         registry = SisterRegistry()
         registry.register(info(A, "352", channel=True), lambda m: None)
         registry.register(info(B, "OPS-57", paseo=PASEO_ID), lambda m: None)
+        registry.register(info("c" * 16, "363", paseo=PASEO_ID, muse=MUSE_ID), lambda m: None)
         frame = sisters_frame(registry, chat=False)
         self.assertEqual(frame, {"type": "sisters", "chat": False, "sisters": [
             {"session": A, "label": "Yidhari Claude Code · feat/352-x", "ticket": "352",
              "source": "Claude Code", "adapter": "channel"},
             {"session": B, "label": "Yidhari Claude Code · feat/OPS-57-x", "ticket": "OPS-57",
              "source": "Claude Code", "adapter": "paseo"},
+            {"session": "c" * 16, "label": "Yidhari Claude Code · feat/363-x", "ticket": "363",
+             "source": "Claude Code", "adapter": "muse"},
         ]})
 
     def test_watchers_hear_every_change_until_they_stop(self):

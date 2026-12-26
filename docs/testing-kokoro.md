@@ -916,6 +916,66 @@ The default stayed off pending listening.
 said the rise sounds good. The fill stays opt-in (`--question-pitch-fill`)
 until the user decides whether to turn it on by default.
 
+
+### Wider question check · 27 December 2026
+
+Twenty questions across four moods (`--voice-profiles`, CPU ONNX Kokoro),
+each converted with the fill off and on from the same source with fixed RVC
+seeds. Columns give RMVPE (0.03) frames with pitch on the last word after
+RVC, the rise from its first voiced frame to its peak, the output range, and
+the largest step between neighbouring voiced frames.
+
+| Question | Mood | Fill off | Fill on |
+| --- | --- | --- | --- |
+| Do you remember me? | mischievous | 11/28, +5.2 st, 100–237 Hz | identical (12 gaps, below half) |
+| Will you stay with me? | mischievous | 24/26, +8.0 st, 115–297 Hz | identical |
+| What's this? | mischievous | 19/36, +3.7 st, 274–339 Hz | identical |
+| Why? | mischievous | 28/28, +4.2 st, 220–336 Hz | identical |
+| So you finally remembered me? | mischievous | **2/16, +0.3 st, 97–99 Hz** | **13/16, +9.5 st, 196–338 Hz, step 3.8 st** |
+| Oh, you came back for me? | mischievous | 11/23, +6.6 st, 133–219 Hz | identical |
+| Can you hear me? | soft-smile | 18/20, +12.6 st, 133–346 Hz | identical |
+| Is it really you? | soft-smile | 15/22, +8.7 st, 111–289 Hz | identical |
+| Are you sure about that? | soft-smile | 13/29, +10.8 st, 167–312 Hz | identical |
+| Shall we go? | soft-smile | 30/30, +6.7 st, 171–337 Hz | identical |
+| Did you forget me? | soft-smile | 14/20, +8.5 st, 145–267 Hz | identical |
+| Did you see? | thinking | 31/31, +5.8 st, 158–339 Hz | identical |
+| Can I ask? | thinking | 15/34, +8.7 st, 114–338 Hz | identical |
+| Is that it? | thinking | no question bend on “it” | — |
+| Hmm, did you finish the task? | thinking | 22/44, +8.8 st, 202–335 Hz | identical |
+| Are you still there? | thinking | 24/27, +11.4 st, 165–320 Hz | identical |
+| Me? | happy | 28/28, +4.3 st, 227–339 Hz | identical |
+| Is it ready? | happy | 32/32, +5.3 st, 186–336 Hz | identical |
+| How did you know? | happy | 26/27, +6.1 st, 120–337 Hz | identical |
+| Did you miss me? | happy | 16/20, +11.1 st, 99–320 Hz | identical |
+
+- **Where it acts.** The fill changed one of the 19 questions with a rise:
+  another “remembered me?”, with the same breathy ending as the original
+  line. It filled 16 frames from 177 to 210 Hz. Every other question,
+  including endings in voiceless consonants (“this”, “that”, “ask”,
+  “task”) and one-syllable endings (“Why?”, “Me?”), stayed byte-identical.
+- **Flag: a steeper step.** Where the fill acts, the largest step between
+  neighbouring output frames is 3.2–3.8 st, against 1–2 st on most
+  smooth rises. Neither line shows creak, but they need listening.
+- **Partial loss not covered.** In “Do you remember me?” RMVPE kept the
+  first 8 frames of the vowel and dropped the next 12 (−15 to −21 dB,
+  low-band share 0.91–0.98). Those 12 frames are less than half of the
+  28-frame span, so the fill declines and the output dips to creak around
+  100 Hz with a 5.2 st rise. On an analysis copy only, a relaxed rule (at
+  least 8 gaps that outnumber the pitched frames) filled them at
+  192–213 Hz. That gave 20/28 frames, +11.7 st, 173–339 Hz and a 3.2 st
+  step, with the other 18 questions still identical. The worker keeps the
+  more-than-half rule until listening decides.
+- **Not from the fill.** The 10–17 st steps on “Can you hear me?”, “Did you
+  miss me?”, “How did you know?”, “Can I ask?”, “Will you stay with me?”
+  and “Is it really you?” are octave-low creak frames (99–133 Hz) present
+  with the fill off. “Is that it?” has no rise because “it” gets no question
+  bend; that is separate from the fill.
+
+Clips are in `assets/private/speech/314/wider/`: `<line>-before-then-after.wav`
+for every question with a rise, plus `do-you-remember-me-before-then-relaxed.wav`
+for the analysis-only rule. Measurements are in `results-all.json`.
+Listening verdict pending.
+
 ## 3. Test on the avatar
 
 Run these commands in separate terminals:

@@ -169,7 +169,7 @@ def limit_bend(hz: float, factor: float, ceiling_hz: float) -> float:
     return min(hz * min(factor, 2.0), max(hz, ceiling_hz))
 
 
-def _supports_pitch(audio, start, end, expected):
+def _source_pitch(audio, start, end, expected, floor):
     """Check every 10 ms hop against the unshifted source, including missing frames."""
     import numpy as np
 
@@ -177,16 +177,22 @@ def _supports_pitch(audio, start, end, expected):
     # Check the central hop separately so nearby vowels cannot bridge silence.
     centres = np.arange(start, end) * 160
     if centres[0] < 320 or centres[-1] + 320 > len(audio):
-        return False
+        return None
     frames = audio[centres[:, None] + np.arange(-320, 320)]
-    power = np.mean(frames[:, 320:480] ** 2, axis=1)
-    if not np.all(power > 1e-4 * np.max(np.abs(audio)) ** 2):
-        return False
+    hops = frames[:, 320:480]
+    power = np.mean(hops ** 2, axis=1)
+    # Reject short noisy consonants that the longer window would smear out.
+    roughness = np.mean(np.diff(hops, axis=1) ** 2, axis=1)
+    if not np.all((power > floor) & (roughness < .25 * power)):
+        return None
     spectrum = np.abs(np.fft.rfft(frames * np.hanning(640), n=1600)) ** 2
     hz = np.arange(spectrum.shape[1]) * 10
-    fundamental = spectrum[:, (hz >= .75 * expected) & (hz <= 1.25 * expected)].sum(axis=1)
+    band = (hz >= .75 * expected) & (hz <= 1.25 * expected)
+    fundamental = spectrum[:, band].sum(axis=1)
     low = spectrum[:, (hz >= 50) & (hz <= 120)].sum(axis=1)
-    return bool(np.all((fundamental > .08 * spectrum.sum(axis=1)) & (fundamental > 2 * low)))
+    if not np.all((fundamental > .08 * spectrum.sum(axis=1)) & (fundamental > 2 * low)):
+        return None
+    return np.median(hz[band][spectrum[:, band].argmax(axis=1)])
 
 
 def _repair_dropouts(audio, f0, pad, pitch):
@@ -205,6 +211,7 @@ def _repair_dropouts(audio, f0, pad, pitch):
     low = (hz[first:stop] >= 50) & (hz[first:stop] <= 105)
     edges = np.flatnonzero(np.diff(low, prepend=False, append=False)) + first
     repaired = f0
+    floor = None
     for start, gap in edges.reshape(-1, 2):
         if not 4 <= gap - start <= 15:
             continue
@@ -221,11 +228,20 @@ def _repair_dropouts(audio, f0, pad, pitch):
         a, b = float(hz[left]), float(hz[end])
         if not (155 <= min(a, b) and max(a, b) <= min(310, 1.25 * min(a, b))):
             continue
-        if not _supports_pitch(audio, start, end, (a + b) / 2):
+        if floor is None:
+            floor = 1e-4 * np.max(np.abs(audio)) ** 2  # -40 dB relative to peak
+        expected = (a + b) / 2
+        estimate = _source_pitch(audio, start, end, expected, floor)
+        if estimate is None:
             continue
         if repaired is f0:
             repaired = f0.copy()
-        repaired[start:end] = np.linspace(f0[left], f0[end], end - start + 2)[1:-1]
+        # Follow the source most strongly in the middle. Limit the
+        # deviation from the interpolated pitch to 10% in either direction.
+        u = np.linspace(0, 1, end - start + 2)[1:-1]
+        baseline = a + (b - a) * u
+        target = np.clip(estimate, .9 * baseline, 1.1 * baseline)
+        repaired[start:end] = scale * (baseline + (target - baseline) * np.sin(np.pi * u) ** 2)
     return repaired
 
 
@@ -234,8 +250,8 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
     """Wrap ``pipeline_class.get_f0`` so the F0 curve is bent by ``current_bends()``.
 
     Applio builds the F0 curve and its coarse version in ``get_f0``; the wrapper
-    multiplies the bends into the float curve and rebuilds the coarse one. It is
-    installed only when ``get_f0(self, x, p_len, ...)`` looks as expected, so a
+    optionally repairs RMVPE dropouts before applying bends and rebuilding
+    the coarse curve. It is installed only when ``get_f0(self, x, p_len, ...)`` looks as expected, so a
     changed Applio speaks without bends instead of failing. Returns True if active.
     """
     original = getattr(pipeline_class, 'get_f0', None)
@@ -243,7 +259,8 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
         return False
     original = getattr(original, '__bend_original__', original)
     try:
-        names = list(inspect.signature(original).parameters)[:3]
+        signature = inspect.signature(original)
+        names = list(signature.parameters)[:3]
     except (TypeError, ValueError):
         return False
     if names != ['self', 'x', 'p_len']:
@@ -254,7 +271,7 @@ def install_f0_bend(pipeline_class, current_bends, *, ceiling_hz: float | None =
         bends = current_bends()
         original_f0 = f0
         if repair_pitch_dropouts and pipe.sample_rate == 16000 and pipe.window == 160:
-            options = inspect.signature(original).bind(pipe, x, p_len, *args, **kwargs)
+            options = signature.bind(pipe, x, p_len, *args, **kwargs)
             options.apply_defaults()
             params = options.arguments
             if (params.get('f0_method') == 'rmvpe' and 'pitch' in params
@@ -416,7 +433,7 @@ class Worker:
         if not install_f0_bend(RvcPipeline, lambda: self.current_bends,
                                repair_pitch_dropouts=settings.get('repair_pitch_dropouts', False),
                                ceiling_hz=settings.get('bend_ceiling_hz')):
-            print('Applio get_f0 changed; pitch bends are disabled.', file=sys.stderr)
+            print('Applio get_f0 changed; pitch bends and dropout repair are disabled.', file=sys.stderr)
 
     def convert(self, source: str, output: str, pitch: int = 0, bends=()) -> None:
         """Convert with the configured pitch plus a per-sentence semitone ``pitch`` shift.

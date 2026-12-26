@@ -46,6 +46,7 @@ import { YAWN_FINGER_BEND, YAWN_POSE, armLayerWeights, bendYawnFingers, blendArm
 import { handAngles, thinkingFidgetAngles } from "./thinking-fidget.js";
 import { REST_POSES, bindRestPoseSetting, relaxArms } from "./rest-pose.js";
 import { buildHandDriftRig } from "./hand-drift-rig.js";
+import { PokeMotion } from "./poke-motion.js";
 import { SHOULDER_LIFT, counterShoulder } from "./shoulder-lift.js";
 import { HopRig } from "./hop-rig.js";
 import { GazeController, normalisePointer, clampEyePitch } from "./gaze-tracking.js";
@@ -232,6 +233,7 @@ controls.maxDistance = 80;
 
 /** @type {THREE.SkinnedMesh | null} */
 let mesh = null;
+let pokeMotion = null;
 let blinkIndex = -1;
 /** @type {{ left: { index: number, spring: Spring, target: number }, right: { index: number, spring: Spring, target: number } }} */
 const winks = {
@@ -2225,6 +2227,7 @@ async function bindHeldPose() {
 
 function onModelLoaded(loaded, data) {
   mesh = loaded;
+  pokeMotion = new PokeMotion(mesh.skeleton);
   // Before restArms(): VPD rotations are measured from the bind pose (#49).
   heldPose = new HeldPose(mesh, {
     easeSeconds: poseEaseSeconds,
@@ -2853,6 +2856,7 @@ async function addExtraMorphs(built, data) {
  * @returns {void}
  */
 function animate() {
+  pokeMotion?.restore();
   const now = performance.now();
   const delta = frameDelta(now, previousFrame);
   // The idle timer counts real time, so a hidden tab still ages it (#71).
@@ -2889,6 +2893,7 @@ function animate() {
     nextMood: nextClipMood(),
   }) });
   heldPose?.apply();
+  pokeMotion?.apply(delta, camera.position);
   refreshHeldPoseButtons();
   followIdlePoseAction();
   takeTentacleWaveOff();

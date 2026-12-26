@@ -18,3 +18,15 @@ model. Sides refer to the model, so they stay put when the camera moves.
 Run `node --test tests/renderer/poke-map.test.mjs` for the distribution,
 pose and occlusion checks. With a private model, also check a raised arm,
 a hand across the chest, a turn and a zoom. Keep captures local.
+
+## Body movement
+
+The selected gesture plays through the usual speech action layer. A separate
+short motion rises over 180 ms and releases by 860 ms (320 ms and 1160 ms
+for a pat). It runs after held poses and before physics. Each frame restores
+the previous offsets before sampling the new pose. Shoulder lifts counter
+the arm rotation. A hand reaches toward the camera from its current elbow.
+The contact is smaller for a matching shrug, shake or nod.
+
+Run `node --test tests/renderer/poke-motion.test.mjs` for all gesture pairs,
+both sides and the return to a moving pose.

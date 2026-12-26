@@ -200,3 +200,57 @@ class SisterRegistry:
         except (ConnectionError, OSError, RuntimeError):
             return False
         return True
+
+
+def _fits(address, ticket):
+    """57 fits 57 and OPS-57; OPS-57 fits only OPS-57."""
+    if ticket is None:
+        return False
+    if address == ticket:
+        return True
+    return address.isdigit() and ticket.rpartition("-")[2] == address
+
+
+def _one(entry):
+    return {"route": "sister", "session": entry["session"], "label": entry["label"]}
+
+
+def _choose(entries):
+    return {"route": "choose", "sisters": [
+        {"session": entry["session"], "label": entry["label"], "ticket": entry["ticket"]}
+        for entry in entries
+    ]}
+
+
+def resolve(address, sisters, pinned=None, asking=False):
+    """#353 R2: pick exactly one sister for a message, or say why not.
+
+    address is the ticket the user named ("57", "OPS-57") or None; sisters is
+    SisterRegistry.list(); pinned is the session the page pinned; asking says
+    whether an ask is open. Returns {"route": "ask"}, {"route": "sister", ...},
+    {"route": "choose", "sisters": [...]} or {"route": "none", "reason": ...}.
+    A message is never sent to a sister other than the one these rules pick.
+    """
+    if address:
+        wanted = address.upper()
+        matches = [entry for entry in sisters if _fits(wanted, entry["ticket"])]
+        if len(matches) == 1:
+            return _one(matches[0])
+        if matches:
+            return _choose(matches)
+        return {"route": "none", "reason": "no-match"}
+    if asking:
+        return {"route": "ask"}
+    if pinned is not None:
+        for entry in sisters:
+            if entry["session"] == pinned:
+                return _one(entry)
+        return {"route": "none", "reason": "gone"}
+    spoken = [entry for entry in sisters if entry["last_spoke"] is not None]
+    if spoken:
+        return _one(max(spoken, key=lambda entry: entry["last_spoke"]))
+    if len(sisters) == 1:
+        return _one(sisters[0])
+    if sisters:
+        return _choose(sisters)
+    return {"route": "none", "reason": "no-sisters"}

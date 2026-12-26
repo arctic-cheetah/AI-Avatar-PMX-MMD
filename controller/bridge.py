@@ -1181,7 +1181,8 @@ async def handle_connection(socket, args, catalog):
                 await send(
                     {
                         "type": "error",
-                        "text": "Chat is unavailable in agent-only mode. "
+                        "text": "Heard you, but chat is unavailable in agent-only mode, and "
+                        "routing to a sister session comes with #353. "
                         "Use your MCP host or restart with --mode llm.",
                     }
                 )

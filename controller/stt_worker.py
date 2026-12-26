@@ -39,6 +39,10 @@ MAX_PROMPT = 400  # characters; Whisper keeps at most 223 prompt tokens
 # Near-miss spellings seen without the prompt (Yidari, Yiddhari, Yiddhaari, Yidharri, Yudari).
 # Real words such as "yet, hurry" are deliberately left alone.
 NAME_VARIANTS = re.compile(r'\bY[iu]dd?h?aa?rr?(?:i|ee|y)\b', re.IGNORECASE)
+# #352: base.en glued "Hi Yidhari" into one word ("Hiidhari", "Hiyedhari") in 7/36
+# Kokoro wake clips. A greeting, a vowel or "y" sound, then the rest of her name.
+# The extra vowel is required, so "hidari" (left, in Japanese) is left alone.
+GLUED_GREETING = re.compile(r'\b(hi|hey|hiya)(?:y?[iey])(dd?h?aa?rr?(?:i|ee|y))\b', re.IGNORECASE)
 HALLUCINATIONS = {'thanks for watching', 'thank you for watching', 'please subscribe',
                   'subtitles by the amaraorg community'}
 
@@ -53,6 +57,7 @@ def validate_settings(model: str, threads: int, prompt: str = DEFAULT_PROMPT) ->
 
 
 def fix_names(text: str) -> str:
+    text = GLUED_GREETING.sub(lambda match: f'{match[1]} Yidhari', text)
     return NAME_VARIANTS.sub('Yidhari', text)
 
 

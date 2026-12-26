@@ -12,9 +12,11 @@
  */
 
 /** Greeting words that may start a wake phrase. */
-const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohay(?:ou|o|ō)(?:\s+gozaimasu)?)`;
+// Ohayou as base.en writes it too: "Ohayu", "Ohaiyo" (#352 F5).
+const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohai?y(?:ou|o|ō|u)(?:\s+gozaimasu)?)`;
 /** Her whole name, with an optional honorific; a possessive ("Yidhari's") is not a call. */
-const NAME = String.raw`yidhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?![\p{L}\p{N}'’])`;
+// Whisper sometimes adds "'s" at the very end ("Hi Yidhari's."); only there is it still a call.
+const NAME = String.raw`yidhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?:['’]s(?=[\s.,!?…]*$))?(?![\p{L}\p{N}'’])`;
 const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}`, 'iu');
 const BARE = new RegExp(String.raw`^${NAME}`, 'iu');
 /** After her name alone, a call ends or carries on after punctuation: "Yidhari!", "Yidhari, run the tests". */
@@ -29,6 +31,8 @@ const REQUEST_START = /^[\s,.!?:;…—–\-"“”]+/u;
 /** Whisper sometimes wraps a transcript in quotes or starts it with an ellipsis. */
 const LEADING_NOISE = /^[\s"“”‘'….]+/u;
 const TRAILING_QUOTES = /["“”]+$/u;
+/** A leading "oh" before a greeting or her name: "Oh, hey Yidhari", "Oh, Yidhari." */
+const INTERJECTION = /^oh[\s,.!]+(?=\S)/iu;
 
 // Maps, not plain objects: "constructor" must not find Object.prototype (#355 review).
 const UNITS = new Map(Object.entries({ one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 }));
@@ -108,7 +112,8 @@ function readAddress(rest) {
  */
 export function matchWake(transcript) {
   if (typeof transcript !== 'string') return null;
-  const text = transcript.replace(/\s+/g, ' ').replace(LEADING_NOISE, '').replace(TRAILING_QUOTES, '').trim();
+  const text = transcript.replace(/\s+/g, ' ').replace(LEADING_NOISE, '').replace(TRAILING_QUOTES, '').trim()
+    .replace(INTERJECTION, '');
   const greeted = GREETED.exec(text);
   const wake = greeted ?? BARE.exec(text);
   if (!wake) return null;

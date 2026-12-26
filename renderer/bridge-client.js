@@ -452,8 +452,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   liveTalk = createLiveTalk({
     openMicrophone: browserLiveMicrophone,
     transcribe: (wav) => requestTranscript(new Blob([wav], { type: 'audio/wav' })),
-    // A wake phrase that carries a request goes straight to onMessage, without a greeting.
-    onWake: ({ request }) => { if (!request) wakeGreeting(); },
+    // A wake phrase that carries a request goes straight to onMessage: no greeting, just a
+    // nod, so you can see she heard you.
+    onWake: ({ request }) => { if (request) onAction?.('nod-yes', 'chat'); else wakeGreeting(); },
+    // Your full words, wake phrase included, are shown and sent (#352 feedback).
     onMessage: ({ text, address }) => {
       const sent = sendPrompt(text);
       if (!sent) {

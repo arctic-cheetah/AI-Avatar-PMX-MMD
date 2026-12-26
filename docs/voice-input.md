@@ -78,6 +78,8 @@ Whisper has never seen "Yidhari", so without help it writes what it hears:
 2. **A narrow spelling fix** after transcription turns clear near-misses
    (`Yidari`, `Yiddhari`, `Yidharri`, `Yudari`, `Yidhary`…) into "Yidhari".
    Real words such as "yet, hurry" or "Yiddish" are never rewritten.
+   It also splits a greeting that Whisper glued to her name ("Hiidhari" →
+   "Hi Yidhari", #352), but leaves "hidari" and "Hiya" alone.
 
 Measured 2026-10-24 with `base.en` on 96 Kokoro clips: 6 voices × 4 sentences
 × 4 pronunciations ("Yidhari", "Yee-dar-ee", "Yid-har-ee", "Yi-dah-ree").

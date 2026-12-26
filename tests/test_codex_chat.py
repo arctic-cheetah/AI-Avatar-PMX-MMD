@@ -86,14 +86,34 @@ class CodexChatTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.01)
         self.fail("timed out waiting for the listener")
 
-    async def start(self):
-        task = asyncio.create_task(attach(self.bridge, self.socket, HERE, branch="feat/363-live"))
+    async def start(self, branch="feat/363-live"):
+        task = asyncio.create_task(attach(self.bridge, self.socket, HERE, branch=branch))
         self.addCleanup(task.cancel)
         await self.eventually(lambda: self.router.sisters.list() or task.done())
         if task.done():
             await task
             self.fail("attachment stopped early")
         return task
+
+    async def test_reattaching_keeps_thread_label_but_rotates_bridge_session(self):
+        first = await self.start()
+        before, = self.router.sisters.list()
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await self.eventually(lambda: not self.router.sisters.list())
+        await self.start()
+        after, = self.router.sisters.list()
+        self.assertEqual(before["label"], "Yidhari Codex CLI · feat/363-live · 6789ab")
+        self.assertEqual(before["label"], after["label"])
+        self.assertNotEqual(before["session"], after["session"])
+        self.assertNotIn(HERE, str(after))
+        self.assertIsNone(after["paseo"])
+
+    async def test_no_ticket_shows_the_short_thread_instead_of_the_listener(self):
+        await self.start(branch="main")
+        sister, = self.router.sisters.list()
+        self.assertEqual(sister["label"], "Yidhari Codex CLI · thread 6789ab")
+        self.assertIsNone(sister["ticket"])
 
     async def test_voice_and_typing_reach_only_the_bound_thread_as_chat(self):
         task = await self.start()

@@ -377,7 +377,8 @@ in, so the router delivers through one **adapter per host**:
 | Claude Code | `claude/channel` push from her own `mcp_server.py` | ✅ server side spiked; CLI flag present |
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
 | Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
-| Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
+| [Standalone Codex CLI](#standalone-codex-cli-363) | Opt-in listener for one loaded thread via the local app-server queue | CLI 0.177.4 and daemon 0.180.0 accepted a test message on 2026-12-27 |
+| ChatGPT desktop app | Needs a verified link to a specific open thread | Untested. The CLI check covers only the local CLI daemon |
 | GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
 | Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
@@ -389,6 +390,77 @@ in, so the router delivers through one **adapter per host**:
   tracked in #363.
 - **No adapter, no delivery.** For a host without one, she says "I can't reach
   that sister" and the message stays in the chat.
+
+### Standalone Codex CLI (#363)
+
+For a standalone local Codex CLI conversation, ask Codex to run the following
+**inside that conversation**, from the repository worktree. The first command
+checks the local daemon and thread without sending a message. The second
+keeps a listener running in the foreground. Use a background command session
+for the listener so the conversation can continue. A regular terminal outside
+Codex has no `CODEX_THREAD_ID`. Paseo sessions already have their own route.
+
+```bash
+.venv/bin/python -m controller.codex_chat --check
+.venv/bin/python -m controller.codex_chat
+```
+
+On Linux with a user systemd instance, this alternative starts one temporary
+listener in the current worktree. Use the path to your existing project Python
+if the worktree has no virtual environment. Choose a distinct unit name for
+each additional thread.
+
+```bash
+systemd-run --user --unit=yidhari-codex-363 --collect --same-dir \
+  --setenv=CODEX_THREAD_ID --property=Type=exec \
+  "$PWD/.venv/bin/python" -m controller.codex_chat
+systemctl --user status yidhari-codex-363
+```
+
+Select **Yidhari Codex CLI · <branch> · <short ID>** in **To**. Keep it
+pinned for voice and typed follow-ups. The speech MCP server retains its
+own registration, so Auto can pick the speech-only entry after a reply.
+A typed `@363 hello` also works when this listener is the only one on
+ticket 363. With Talk enabled, say “Hi Yidhari, can you hear me?” and check
+for the text in that exact conversation. An open ask still gets an unaddressed
+answer first.
+
+Stop with Ctrl+C in the foreground or the command below for the temporary
+service. The listener also exits on bridge disconnect or a failed check of
+the loaded thread (every 30 seconds and before sending). Reattach after a
+restart. Already queued messages remain in Codex.
+
+```bash
+systemctl --user stop yidhari-codex-363
+```
+
+**Protocol and limits**
+
+- The local listener gets a UUID from the command environment. It checks
+  `thread/loaded/list` and `thread/queue/list` over an owner-only Unix
+  WebSocket under `$CODEX_HOME/app-server-control` (default `~/.codex`).
+  The avatar sees a fresh channel session token. The UUID stays local to
+  the Codex adapter. A branch, display name or most recent thread never
+  identifies the Codex destination.
+- The existing bridge pushes one message down that line. “Sent” confirms
+  the bridge write. The listener calls experimental `thread/queue/add`
+  with a fresh client message ID and checks the acknowledgement. A failure
+  triggers an error report and detaches the listener. Check the conversation
+  before retrying if the acknowledgement was lost.
+- Each submission is text prefixed with the full untrusted-chat note, even
+  with page approvals on. The adapter ignores permission requests, never
+  resumes a thread and never redirects or retries a message. It sends no
+  prompt on the command line. Codex still processes and stores a queued turn
+  as normal conversation input.
+- On 2026-12-27, the MCP process lacked the thread ID while commands run
+  from the thread had it. A plain line-oriented JSON probe to
+  `codex app-server proxy` timed out. The control socket accepted a WebSocket
+  handshake. On an isolated bridge, routing a synthetic typed message to
+  ticket 363 changed this running CLI thread's queue from zero to one. A
+  read-back matched the test marker and safety note. This checks queueing.
+  Verify turn pickup and the microphone separately. The normal tests use a
+  fake Unix WebSocket. To include the real read-only check from a CLI thread,
+  set `YIDHARI_TEST_CODEX=1` when running the tests.
 
 ### Router design (from the spike)
 

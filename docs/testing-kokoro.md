@@ -1016,6 +1016,10 @@ looser rule and the cap it has none. The other 18 questions stayed
 byte-identical under both rules. Clips: `*-capped.wav` in
 `assets/private/speech/314/wider/`; measurements in `results-capped.json`.
 
+**Listening · 27 December 2026.** On the capped takes the listener said the
+rise is perfect and less breathy. The cap is accepted. The fill stays opt-in
+(off by default), and the looser rule stays on analysis copies.
+
 ## 3. Test on the avatar
 
 Run these commands in separate terminals:

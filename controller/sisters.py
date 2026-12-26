@@ -54,18 +54,18 @@ def ticket_from_branch(branch):
     return None
 
 
-SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a label
+SHORT_ID = 6  # display only, never a routing key
 
 
-def sister_label(source, session, branch=None, paseo=None):
-    """How a sister is shown: provider plus branch, then a short ID so two
-    sisters on one branch never look alike, for example
-    "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
-    agent ID's prefix, else her session's. Without a ticket she is shown by a
-    short session, plus her Paseo prefix if she has one."""
+def sister_label(source, session, branch=None, paseo=None, *, thread_suffix=None):
+    """Show the branch and a short ID, keeping the ID when the label is clipped.
+    Standalone Codex uses a stable thread suffix. Other hosts use their
+    Paseo agent prefix or their current bridge session prefix."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or session[:SHORT_ID]
+        head, short = f"Yidhari {source} · {branch}", paseo_id or thread_suffix or session[:SHORT_ID]
+    elif thread_suffix and not paseo_id:
+        head, short = f"Yidhari {source} · thread {thread_suffix}", None
     else:
         head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
     tail = f" · {short}" if short else ""

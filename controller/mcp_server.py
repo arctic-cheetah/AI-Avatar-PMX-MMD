@@ -276,7 +276,7 @@ async def push_channel(write_stream, message):
     await write_stream.send(SessionMessage(JSONRPCMessage(note)))
 
 
-def registration(session, source, branch=None, env=None, channel=False):
+def registration(session, source, branch=None, env=None, channel=False, *, thread_suffix=None):
     """#353: the listen line that tells the bridge who this sister is."""
     env = os.environ if env is None else env
     ticket = ticket_from_branch(branch)
@@ -287,7 +287,7 @@ def registration(session, source, branch=None, env=None, channel=False):
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": sister_label(source, session, branch, paseo),
+        "label": sister_label(source, session, branch, paseo, thread_suffix=thread_suffix),
         "paseo": paseo,
         "channel": bool(channel),
     }

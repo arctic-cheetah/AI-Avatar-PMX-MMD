@@ -19,7 +19,7 @@ from websockets.exceptions import WebSocketException
 from controller.agent import call_bridge, default_socket_path
 from controller.delivery import clean_message, framed
 from controller.mcp_server import BRANCH_CHECK, MESSAGE_ID, _session_line, current_branch, registration
-from controller.sisters import PASEO_ID
+from controller.sisters import PASEO_ID, SHORT_ID
 
 SOURCE = "Codex CLI"
 TIMEOUT = 8.0
@@ -110,7 +110,8 @@ async def attach(bridge, socket, thread, branch=None):
     session = secrets.token_hex(8)
 
     def who():
-        return registration(session, SOURCE, branch or current_branch(), env={}, channel=True)
+        return registration(session, SOURCE, branch or current_branch(), env={}, channel=True,
+                            thread_suffix=thread[-SHORT_ID:])
 
     async def receive(message):
         ident = message.get("id")

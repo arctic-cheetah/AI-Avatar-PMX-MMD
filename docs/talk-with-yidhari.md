@@ -417,7 +417,11 @@ systemd-run --user --unit=yidhari-codex-363 --collect --same-dir \
 systemctl --user status yidhari-codex-363
 ```
 
-Select **Yidhari Codex CLI · <branch> · <short ID>** in **To**. Keep it
+Select **Yidhari Codex CLI · <branch> · <thread suffix>** in **To**.
+The last six characters of the Codex thread ID stay the same across
+listener restarts. Without a ticket the label reads **Yidhari Codex CLI ·
+thread <suffix>**. This suffix is only a visual hint. The bridge uses
+a fresh session token, so select the entry again after a restart. Keep it
 pinned for voice and typed follow-ups. The speech MCP server retains its
 own registration, so Auto can pick the speech-only entry after a reply.
 A typed `@363 hello` also works when this listener is the only one on
@@ -439,7 +443,7 @@ systemctl --user stop yidhari-codex-363
 - The local listener gets a UUID from the command environment. It checks
   `thread/loaded/list` and `thread/queue/list` over an owner-only Unix
   WebSocket under `$CODEX_HOME/app-server-control` (default `~/.codex`).
-  The avatar sees a fresh channel session token. The UUID stays local to
+  The avatar sees a fresh channel session token. The full UUID stays local to
   the Codex adapter. A branch, display name or most recent thread never
   identifies the Codex destination.
 - The existing bridge pushes one message down that line. “Sent” confirms

@@ -298,5 +298,100 @@ class GreetingSpeechTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({mood for _, mood in spoken}, {"soft-smile"})
 
 
+
+class WakeGreetingTests(unittest.IsolatedAsyncioTestCase):
+    """#352: "Hi Yidhari!" gets a fixed spoken reply from the bridge, without the LLM."""
+
+    WAKE = {
+        "type": "wake",
+        "text": "Yes? I'm listening.",
+        "mood": "attentive",
+        "weight": 0.6,
+        "action": "lean-in",
+    }
+
+    async def exchange(self, frames, interval=None):
+        """Send frames (waiting for each spoken reply) and return what was spoken, per turn."""
+        from websockets.asyncio.server import serve
+        from websockets.asyncio.client import connect
+
+        spoken = []
+
+        async def fake_speak(queue, send, worker, run=None, turn=None):
+            clips = []
+            while (segment := await queue.get()) is not None:
+                clips.append((segment.text.strip(), segment.expression, segment.action))
+            spoken.append(clips)
+            await send({"type": "spoken"})
+            return len(clips)
+
+        async def no_llm(*args, **kwargs):
+            raise AssertionError("a wake reply must not reach the LLM")
+            yield ""
+
+        args = Namespace(mode="llm", llama_url="http://localhost:8080", model=None, prompt=None,
+                         context_tokens=65536, speech_worker=object())
+
+        async def handler(ws):
+            await handle_connection(ws, args, load_catalog())
+
+        patches = [patch("controller.bridge.llama_chunks", no_llm),
+                   patch("controller.bridge.speak_segments", fake_speak)]
+        if interval is not None:
+            patches.append(patch("controller.bridge.WAKE_INTERVAL", interval))
+        for p in patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        events = []
+        async with serve(handler, "127.0.0.1", 0, origins=[ORIGIN]) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            async with connect(url, origin=ORIGIN) as ws:
+                for frame, expect_speech in frames:
+                    await ws.send(json.dumps(frame))
+                    if expect_speech:
+                        while True:
+                            event = json.loads(await asyncio.wait_for(ws.recv(), 3))
+                            events.append(event)
+                            if event["type"] == "spoken":
+                                break
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(ws.recv(), 0.3)
+        return spoken, events
+
+    async def test_a_wake_is_spoken_with_its_mood_and_gesture(self):
+        spoken, events = await self.exchange([(self.WAKE, True)])
+        self.assertEqual(spoken, [[("Yes? I'm listening.", "attentive", "lean-in")]])
+        # Its turn is marked like the greeting's, so the page binds it to the wake bubble.
+        self.assertEqual([e["type"] for e in events], ["turn", "spoken"])
+        self.assertIs(events[0]["greeting"], True)
+
+    async def test_the_gesture_is_optional(self):
+        frame = {key: value for key, value in self.WAKE.items() if key != "action"}
+        spoken, _ = await self.exchange([(frame, True)])
+        self.assertEqual(spoken, [[("Yes? I'm listening.", "attentive", None)]])
+
+    async def test_invalid_wakes_are_dropped(self):
+        bad = [
+            {**self.WAKE, "mood": "evil"},
+            {**self.WAKE, "text": "x" * 501},
+            {**self.WAKE, "text": "  "},
+            {**self.WAKE, "weight": "loud"},
+            {**self.WAKE, "action": "no-such-gesture"},
+            {**self.WAKE, "action": "sneeze"},  # not speech-safe
+            {**self.WAKE, "action": 7},
+        ]
+        spoken, _ = await self.exchange([(frame, False) for frame in bad])
+        self.assertEqual(spoken, [])
+
+    async def test_wakes_are_not_once_per_page_like_the_greeting(self):
+        greet = {"type": "greet", "text": "Good evening!", "mood": "soft-smile", "weight": 0.9}
+        spoken, _ = await self.exchange([(greet, True), (self.WAKE, True), (self.WAKE, True)], interval=0)
+        self.assertEqual(len(spoken), 3)
+
+    async def test_wakes_closer_together_than_the_interval_are_ignored(self):
+        spoken, _ = await self.exchange([(self.WAKE, True), (self.WAKE, False)])
+        self.assertEqual(len(spoken), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

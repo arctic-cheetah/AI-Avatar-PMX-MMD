@@ -126,8 +126,10 @@ class TagParser:
     their closing bracket. finish() discards an unfinished block.
     """
 
-    def __init__(self, catalog, actions=None):
+    def __init__(self, catalog, actions=None, default_weight=1.0):
         self.catalog = catalog
+        # #351: strength of an inline [mood] with no :n; an explicit [mood:n] wins.
+        self.default_weight = default_weight
         # Animation actions (#269): [@name] and [@pose:name], at most MAX_ACTIONS per reply.
         self.actions = default_actions() if actions is None else actions
         self.action_count = 0
@@ -166,7 +168,7 @@ class TagParser:
                 match = None if self.overflow else TAG.fullmatch(self.pending)
                 name = match and resolve_mood(self.catalog, match[1])
                 if name:
-                    weight = float(match[2]) if match[2] is not None else 1.0
+                    weight = float(match[2]) if match[2] is not None else self.default_weight
                     if math.isfinite(weight):
                         events.append(
                             {

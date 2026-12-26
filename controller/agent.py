@@ -46,6 +46,8 @@ REPORT_SPEECH_RULES = (
     f"At most {MAX_SUMMARY_SENTENCES} speech segments (sentences or mood fragments) "
     "are played. Plain speech only: no code, file paths, hashes, URLs, tables or secrets. "
     "Say 'the details are in the chat' instead. Add no facts absent from the report. "
+    "Mood tags are full strength; [mood:0.5] sets half strength, for example "
+    "[soft-smile:0.5] Done. [thinking:0.4] One more check. Prefer quiet moods at about 0.4 to 0.6. "
 )
 REPORT_KINDS = ("progress", "done", "error")
 CONFIDENCE_LEVELS = ("low", "medium", "high")  # #327: how sure the agent is of a line
@@ -570,7 +572,10 @@ class Stage:
                 text, mood, limit = item["text"], item["mood"], None
             from controller.speech import Segmenter
 
-            parser, segmenter, segments = TagParser(self.catalog), Segmenter(), []
+            # #351: say tags without :n take the call weight; report narration stays at 1.0.
+            default = item["weight"] if item["tool"] == "say" else 1.0
+            parser = TagParser(self.catalog, default_weight=default)
+            segmenter, segments = Segmenter(), []
             if mood is not None:
                 segmenter.feed(
                     {"type": "expression", "name": mood, "weight": item["weight"]}

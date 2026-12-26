@@ -62,3 +62,31 @@ with `--tts edge` during precompilation, which sends the fixed lines to Edge.
 
 Run `.venv/bin/python -m unittest tests.test_pokes tests.test_poke_cache` and
 `node --test tests/renderer/poke-bridge.test.mjs` for the protocol.
+
+## Tap and playback checks
+
+Use a speech-enabled bridge with **Gestures while speaking** on. A primary
+press and release must both land on the model within 650 ms and five CSS
+pixels. Camera changes, cancelled pointers, a second finger and wheel input
+discard the press. OrbitControls retains pointer capture.
+
+The page checks eligibility on press, release, clip arrival, after decoding
+and after audio output setup. A pending reaction has a 30-second deadline.
+Submitting a message, starting a sample, replaying, receiving normal speech
+or disconnecting invalidates that attempt. A later idle state cannot revive
+it. The next tap waits for the line, gesture and contact movement to finish.
+
+For a private visual check, use a separate test renderer with `?bridge=off`
+and an isolated socket fixture. Check the following cases.
+
+1. Try each region, both sides, a hand-on-chest pose, a side view of each
+   covered underarm and a zoom. Compare the rest pose, peak and release.
+2. Check a wink on a hand and a glance on a shoulder. The contacted side
+   should move even when the gesture itself is facial.
+3. Drag and tap empty space. Tap repeatedly through a two-phrase response,
+   including its gap, then through replay and a sample. Hold a press until
+   playback ends. Expect no extra sound or movement until a new idle tap.
+4. Delay one clip, send normal speech, then release the delayed clip.
+   Only normal speech should play. Try another tap after it finishes.
+
+Run `node --test tests/renderer/*.test.mjs` for the renderer regressions.

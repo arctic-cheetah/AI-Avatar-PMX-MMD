@@ -46,6 +46,8 @@ import { YAWN_FINGER_BEND, YAWN_POSE, armLayerWeights, bendYawnFingers, blendArm
 import { handAngles, thinkingFidgetAngles } from "./thinking-fidget.js";
 import { REST_POSES, bindRestPoseSetting, relaxArms } from "./rest-pose.js";
 import { buildHandDriftRig } from "./hand-drift-rig.js";
+import { IdleTaps } from "./idle-taps.js";
+import { POKES, pickContact } from "./poke-map.js";
 import { PokeMotion } from "./poke-motion.js";
 import { SHOULDER_LIFT, counterShoulder } from "./shoulder-lift.js";
 import { HopRig } from "./hop-rig.js";
@@ -99,6 +101,7 @@ const SPEECH_SAMPLE = {
 };
 // Clips without a turn (the local preview hook). Bridge clips live per turn (#152).
 const LIVE_CLIP_DIR = "/assets/private/speech/live/";
+const POKE_DIR = "/assets/private/speech/pokes/";
 const FILLER_DIR = "/assets/private/speech/filler/";
 const BLINK_MORPH = "まばたき";
 const WINK_MORPHS = { left: "ウィンク", right: "ウィンク右" };
@@ -437,6 +440,33 @@ function speechActionReason() {
     state: idle.state,
   });
 }
+
+// #391: preparation never reserves the normal speech lane or replaces replay.
+let pokePlaying = false;
+const taps = new IdleTaps({
+  canvas, controls,
+  idle: () => speech && bridgeControls?.canPoke() && !chatResponding && speechIdle() &&
+    !speechActionReason() && !pokeMotion.active && !idleMotion.playing,
+  pick: ndc => pickContact(mesh, camera, ndc),
+  request: (region, ref) => bridgeControls.requestPoke(region, ref),
+  load: id => speech.load(POKE_DIR + id + ".wav", POKE_DIR + id + ".visemes.json"),
+  play: (clip, current) => speech.play(clip, current),
+  react: (hit, gesture) => {
+    const { expression, text } = POKES[hit.region];
+    pokePlaying = true;
+    clipSerial += 1;
+    expressions.stopLoop();
+    liveSpeech.clipQueued();
+    liveSpeech.responseFinished();
+    noteActivity();
+    applyMood(expression, 1);
+    playSpokenAction(gesture, "speech");
+    pokeMotion.start(hit, gesture);
+    speechButton.textContent = "■ Stop";
+    speechStatus.textContent = `Speaking (${expression}): ${text}`;
+    syncReplayControls();
+  },
+});
 
 /** A turn opens (the bridge's turn event): later clips belong to it and carry its certainty level (#327). */
 function bridgeTurn({ confidence = null } = {}) {
@@ -1650,6 +1680,7 @@ async function toggleSpeech() {
   audition.stopSweep();
   globalThis.__yidhariHold = null;
   const run = liveRun;
+  taps.cancel();
   sampleStarting = true;
   syncReplayControls();
   speechButton.disabled = true;
@@ -1676,6 +1707,7 @@ speechButton.addEventListener("click", toggleSpeech);
 /** Replay never contacts the bridge, changes chat history, or answers a pending ask. */
 function replayLastSpeech() {
   if (replayButton.disabled || lastSpeech.entries.length === 0) return;
+  taps.cancel();
   replayStarting = true;
   syncReplayControls();
   expressions.stopLoop();
@@ -1700,6 +1732,7 @@ replayButton.addEventListener("click", replayLastSpeech);
 async function replayTurn(turn) {
   if (!speech || chatResponding || !speechIdle()) return;
   const run = liveRun;
+  taps.cancel();
   replayStarting = true;
   syncReplayControls();
   speechStatus.textContent = "Loading replay…";
@@ -1776,6 +1809,12 @@ function syncReplayControls() {
  * @returns {void}
  */
 function stopSpeech(message) {
+  taps.cancel();
+  if (pokePlaying) {
+    pokePlaying = false;
+    idleMotion.stop();
+    applyMood(liveSpeech.restMood.name, liveSpeech.restMood.weight);
+  }
   utterances.cancelAll();
   playingUtterance = null;
   liveRun += 1;
@@ -1818,6 +1857,8 @@ function applyMood(name, weight) {
 function enqueueSpeech({ id, expression, weight, text, action, actionWord, turn: diskTurn, utterance }) {
   // #340 review: a clip still in flight for an utterance stopped in this page is dropped before loading.
   if (!utterances.accepts(utterance)) return;
+  taps.cancel();
+  if (pokePlaying) stopSpeech("");
   const kept = dropQueuedReplay(speechQueue);
   speechQueue.length = 0;
   speechQueue.push(...kept);
@@ -2262,6 +2303,7 @@ function onModelLoaded(loaded, data) {
   audition = new MorphAudition(mesh, buildMorphInventory(data, mesh));
   speech = new SpeechPlayer(mesh, SPEECH_SHAPES, voiceVolume);
   speech.onEnded = () => {
+    pokePlaying = false;
     const ended = playingUtterance;
     playingUtterance = null;
     utterances.clipEnded(ended);
@@ -2416,6 +2458,9 @@ function onModelLoaded(loaded, data) {
     // ?bridge=off (#215): a test page that leaves agent speech with the live avatar.
     bridge: bridgeEnabled(location.search),
     onReplayTurn: replayTurn,
+    onPokeReady: ready => taps.ready(ready),
+    onPokeCancel: () => taps.cancel(),
+    onPokeClip: (ref, id) => taps.clip(ref, id),
     greeting: greetingGate.claim(new Date()),
     onGreeting: ({ mood, weight }) => { expressions.stopLoop(); applyMood(mood, weight); },
     onStart: () => {

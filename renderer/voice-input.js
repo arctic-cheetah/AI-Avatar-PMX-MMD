@@ -68,7 +68,7 @@ export function browserRecorder(stream) {
   };
 }
 
-function microphoneError(error) {
+export function microphoneError(error) {
   switch (error?.name) {
     case 'NotAllowedError':
     case 'SecurityError':

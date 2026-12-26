@@ -84,6 +84,8 @@
       <div id="chat-box">
         <div id="chat-box-bar">
           <button id="chat-drag" type="button" aria-label="Drag chat box" hidden>Chat</button>
+          <label class="sr-only" for="chat-view">Show</label>
+          <select id="chat-view" title="Show all messages, or one sister's conversation (also sends To her)" hidden></select>
           <button id="chat-new" type="button" disabled title="Clear the chat and Yidhari's memory of it">New chat</button>
           <button id="chat-save" type="button" title="Download the current chat as a JSON file (plaintext — store it like a transcript)">Save chat</button>
           <button id="chat-import" type="button" title="Restore a chat saved as JSON (display only; Yidhari won't remember it)">Import chat</button>

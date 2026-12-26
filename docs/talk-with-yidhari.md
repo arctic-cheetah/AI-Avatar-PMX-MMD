@@ -1036,6 +1036,29 @@ does not break an old page.
 - **Sisters' bubbles** show their label, for example
   "Yidhari Claude Code · feat/353-registry", instead of
   "Yidhari · for Claude Code".
+- **Views (#387).** A **Show** picker in the chat box bar appears once a
+  sister with a stable ID has a message here. It offers 🗂️ **All** (every
+  bubble, as before), then one view per sister, newest conversation first,
+  named by her newest label. A long label ends in "…"; hover the picker to read
+  the whole label.
+  - Her view shows her say, ask and report bubbles and your messages that
+    reached her: delivered (`sent` or `queued`) or an answer to her question.
+    Undelivered messages, chat replies, notes and entries saved before #387
+    show under All only.
+  - Views are filed by her stable ID, not her label. Two sisters on one branch
+    get two views, and a sister who changes branch, or restarts when her host
+    gives a stable ID, keeps one view.
+  - A sister whose view is not open shows "· 3 new" after her name until you
+    open it. All shows everything, so nothing counts as unread there.
+  - Opening her view also sets **To** to her when she is listening, and the
+    status line says so. All leaves To alone. If she isn't listening, To is
+    unchanged and the status line says that too.
+  - Hidden bubbles are only hidden. They are still spoken, keep **▶ Replay**,
+    and come back when their view opens. A refresh or an import rebuilds the
+    views with nothing unread. **New chat** clears them.
+  - On screen, as in the saved log, the oldest bubbles go first from
+    conversations above 40 lines, so a chatty sister can't push a quiet
+    sister's bubbles off the page.
 
 ### Declaring approval by voice and text (#372)
 

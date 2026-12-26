@@ -2,7 +2,8 @@
 import { VoiceInput, requestTranscript, voiceSupported } from './voice-input.js';
 import { LiveTalk, browserLiveMicrophone, liveTalkSupported, wakeReply } from './live-talk.js';
 import { renderMarkdown, plainText } from './markdown.js';
-import { ChatHistory, SISTER_ID } from './chat-history.js';
+import { ChatHistory, SISTER_FLOOR, SISTER_ID } from './chat-history.js';
+import { ALL, SisterViews } from './sister-views.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
@@ -153,6 +154,9 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   const chatMic = document.querySelector('#chat-mic');
   const chatLive = document.querySelector('#chat-live');
   const chatTo = document.querySelector('#chat-to');
+  const chatView = document.querySelector('#chat-view');  // #387: All or one sister's conversation
+  const views = new SisterViews();
+  const VIEW_TITLE = chatView?.title ?? '';
   // #372: "Declare approval via voice and text", for this page session only.
   const approvalRow = document.querySelector('#chat-approval');
   const approveBox = document.querySelector('#chat-approve');
@@ -217,6 +221,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     const body = document.createElement('div');
     body.className = who === 'you' || who === 'tool' ? 'chat-text' : 'chat-text chat-md';
     line.append(label, body);
+    line.hidden = !views.shows(undefined);  // #387: unfiled lines show under All only
     chatLog.append(line);
     trimLog();
     chatLog.scrollTop = chatLog.scrollHeight;
@@ -234,7 +239,12 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     if (greetingLine) keep.add(greetingLine);
     while (chatLog.children.length > MAX_LOG_LINES) {
       // `children` is a live HTMLCollection in a real browser: no .find().
-      const oldest = [...chatLog.children].find((line) => !keep.has(line));
+      const lines = [...chatLog.children];
+      // #387: as in the saved log, take from conversations above the floor first.
+      const sizes = new Map();
+      for (const line of lines) sizes.set(line.dataset.sister, (sizes.get(line.dataset.sister) ?? 0) + 1);
+      const oldest = lines.find((line) => !keep.has(line) && sizes.get(line.dataset.sister) > SISTER_FLOOR)
+        ?? lines.find((line) => !keep.has(line));
       if (!oldest) break;
       for (const [turn, record] of turns) {
         if (record.line === oldest) turns.delete(turn);
@@ -322,7 +332,19 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   }
 
   /** Draw one saved or live log entry and return its line; a restored ask is shown as no longer waiting. */
-  function renderEntry(entry, { restored = false } = {}) {
+  /** #387: file a bubble under its sister and show or hide it for the open view. */
+  function fileLine(line, sister) {
+    if (sister) line.dataset.sister = sister;
+    line.hidden = !views.shows(line.dataset.sister);
+  }
+
+  function renderEntry(entry, options) {
+    const line = drawEntry(entry, options);
+    fileLine(line, entry.sister);
+    return line;
+  }
+
+  function drawEntry(entry, { restored = false } = {}) {
     let body;
     if (entry.who === 'you' || entry.who === 'tool') {
       body = addLine(entry.who);
@@ -349,10 +371,58 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
    * bubble now, and saved with the entry once its first clip arrives (#152).
    */
   function show(entry, turn = null) {
+    views.note(entry, { live: true });
     const line = renderEntry(entry);
     const saved = history.add(entry) ? history.last() : null;
     if (turn) bindTurn(turn, line, saved?.id ?? null);
-    return saved?.id ?? null;
+    if (entry.sister) updateViews();
+    return { id: saved?.id ?? null, line };
+  }
+
+  /** #387: rebuild the view picker: hidden until some sister has a conversation here. */
+  function updateViews() {
+    if (typeof chatView?.replaceChildren !== 'function') return;
+    const options = views.options();
+    chatView.replaceChildren(...options.map(([value, text]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      return option;
+    }));
+    chatView.value = views.view;
+    chatView.hidden = options.length < 2;
+    // A narrow picker cuts the label's end, which is the ID telling same-branch sisters apart.
+    chatView.title = views.view === ALL ? VIEW_TITLE : `Showing ${views.label(views.view)}`;
+  }
+
+  /** #387: show the chosen conversation; her view also points To at her, if she is listening. */
+  function chooseView(value) {
+    if (!views.choose(value)) {
+      value = ALL;  // a view that no longer exists
+      views.choose(ALL);
+    }
+    for (const line of chatLog.children) line.hidden = !views.shows(line.dataset.sister);
+    updateViews();
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (value === ALL) { status.textContent = 'Showing all messages'; return; }
+    const label = views.label(value);
+    const listening = sisters.find((sister) => sister.sister === value);
+    if (listening && chatTo && !chatTo.hidden) {
+      chatTo.value = listening.session;
+      updatePicker();
+      status.textContent = `Showing ${label} · To: ${listening.label}`;
+    } else {
+      status.textContent = `Showing ${label} · she isn't listening, so To is unchanged`;
+    }
+  }
+
+  chatView?.addEventListener?.('change', () => chooseView(chatView.value));
+
+  /** #387: file restored or imported entries into views, with nothing unread. */
+  function restoreViews(entries) {
+    views.clear();
+    for (const entry of entries) views.note(entry);
+    updateViews();
   }
 
   /** Show an imported log (#192): display only, exactly like a refresh restore. */
@@ -360,6 +430,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     turns.clear();
     greetingLine = null;
     chatLog.replaceChildren();
+    restoreViews(history.entries);
     history.entries.forEach((entry) => {
       const { id, ...shown } = entry;
       const line = renderEntry(shown, { restored: true });
@@ -496,11 +567,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       return true;
     }
     onActivity?.();
-    const entryId = show({ who: 'you', text: shown });
+    const { id: entryId, line } = show({ who: 'you', text: shown });
     chatInput.value = '';
     fitChatInput({ reset: true });
     const ref = `r${++routeCount}`;
-    routing.set(ref, { text: returnedText(shown, via, address), address, entryId });
+    routing.set(ref, { text: returnedText(shown, via, address), address, entryId, line });
     // A sister picked to settle "Which of me?" replaces the address, which the bridge would let win.
     socket.send(routeFrame({ ref, text, via, address: pinned ? null : address, pinned, approval: approving(),
       note: noteSelect?.value === 'every' ? 'every' : 'once' }));
@@ -774,7 +845,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
           case 'reset':
             // The bridge has forgotten every turn; clear what the user sees to match.
             busy = false; reply = null; replySource = ''; replyTurn = null; greetingLine = null; turns.clear();
-            setPendingAsk(null); chatLog.replaceChildren(); history.clear(); onReset?.(); onFinish();
+            setPendingAsk(null); chatLog.replaceChildren(); history.clear(); views.clear(); updateViews();
+            onReset?.(); onFinish();
             routing.clear();
             setApproval(false);  // #372: a new chat starts with approvals off
             button.disabled = false; setChatEnabled(true);
@@ -783,7 +855,9 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // #353: who is listening now; the To picker follows.
             const list = parseSisters(event);
             chatAvailable = list.chat;
-            updatePicker(list.sisters); break;
+            updatePicker(list.sisters);
+            for (const sister of list.sisters) if (sister.sister) views.rename(sister.sister, sister.label);
+            updateViews(); break;
           }
           case 'routed': {
             const routed = parseRouted(event);
@@ -791,8 +865,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             if (!sent) break;
             routing.delete(routed.ref);
             // #387: once she has it, your message joins her conversation.
-            if (!undelivered(routed) && routed.sister && sent.entryId) {
-              history.setSister(sent.entryId, routed.sister, routed.label);
+            if (!undelivered(routed) && routed.sister) {
+              if (sent.entryId) history.setSister(sent.entryId, routed.sister, routed.label);
+              views.note({ who: 'you', sister: routed.sister, sisterLabel: routed.label });
+              if (sent.line?.parentElement) fileLine(sent.line, routed.sister);
+              updateViews();
             }
             status.textContent = routedStatus(routed, { address: sent.address });
             if (undelivered(routed) && !chatInput.value) {
@@ -889,6 +966,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   // #105: rebuild the log saved before a refresh. Display only: no speech,
   // moods, tools or open questions, and the bridge's memory starts fresh.
   const saved = history.load();
+  restoreViews(saved.entries);
   saved.entries.forEach((entry, index) => {
     const line = renderEntry(entry, { restored: true });
     if (entry.turn) {

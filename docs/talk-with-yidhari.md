@@ -561,6 +561,21 @@ or outward-facing actions and answer with `say` or `report`.
 **Limits.** A message is at most 4,000 characters, and control characters are
 removed. `via` is `voice` or `typed`.
 
+**Checked on 2026-12-26.**
+
+- **Channel, at the protocol level.** A raw stdio client started the real
+  `mcp_server.py` with `YIDHARI_CHANNEL=1`. It saw
+  `experimental: {"claude/channel": {}}` and the channel instructions. The
+  server registered with `channel: true`. `deliver()` returned `sent` and the
+  client received
+  `{"method":"notifications/claude/channel","params":{"content":…,"meta":{"via":"voice","message_id":"m-…"}}}`.
+  A real Claude Code session receiving it is still the R5 check.
+- **Paseo flags.** The real `paseo` CLI accepted
+  `send --behavior queue --no-wait --prompt-file` and refused only the made-up
+  agent ID ("Agent not found"), so nothing was sent. A real send is R5.
+
+Nothing calls `deliver()` yet. R4 connects it to the page.
+
 ### Try the spike yourself
 
 Start a Claude Code session that loads Yidhari's server as a channel:

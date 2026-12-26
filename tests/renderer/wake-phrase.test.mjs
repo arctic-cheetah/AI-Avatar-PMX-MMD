@@ -96,3 +96,49 @@ test('non-text and empty input never wakes her', () => {
 test('spacing is normalised and the request keeps its own wording', () => {
   assert.deepEqual(woke('  Hi   Yidhari ,   open   PR  354  '), { address: null, request: 'open PR 354' });
 });
+
+// #355 review: edge cases found before the matcher meets the live mic.
+test('words that name Object properties are never read as numbers', () => {
+  assert.deepEqual(woke('Hi Yidhari constructor is broken'), { address: null, request: 'constructor is broken' });
+  assert.deepEqual(woke('Hi Yidhari constructor hundred'), { address: null, request: 'constructor hundred' });
+  assert.deepEqual(woke('Hi Yidhari toString hasOwnProperty'), { address: null, request: 'toString hasOwnProperty' });
+});
+
+test('a possessive after a greeting is not a call', () => {
+  assert.equal(woke("Hey, Yidhari's back!"), null);
+  assert.equal(woke("Hey Yidhari's avatar is cool"), null);
+});
+
+test('a spoken number inside a longer word is not an address', () => {
+  assert.deepEqual(woke('Hi Yidhari twenty-first century'), { address: null, request: 'twenty-first century' });
+  assert.deepEqual(woke('Hi Yidhari fifty-fifty chance'), { address: null, request: 'fifty-fifty chance' });
+  assert.deepEqual(woke("Hi Yidhari ten's place"), { address: null, request: "ten's place" });
+  assert.deepEqual(woke('Hi Yidhari ten2'), { address: null, request: 'ten2' });
+});
+
+test('times, percentages, fractions, ranges and zero are not addresses', () => {
+  for (const request of ['0 errors', '10:30 meeting', '50% done', '2-3 minutes', '3/4 done', '3.5 seconds', '1234567']) {
+    assert.deepEqual(woke(`Hi Yidhari ${request}`), { address: null, request }, request);
+  }
+});
+
+test('single digits and the largest addresses still work', () => {
+  assert.deepEqual(woke('Hi Yidhari-5'), { address: '5', request: '' });
+  assert.deepEqual(woke('Hi Yidhari 999'), { address: '999', request: '' });
+  assert.deepEqual(woke('Hi Yidhari 999999'), { address: '999999', request: '' });
+});
+
+test('hundreds spoken without "hundred" address a ticket', () => {
+  assert.deepEqual(woke('Hi Yidhari three fifty-two'), { address: '352', request: '' });
+  assert.deepEqual(woke('Hi Yidhari three fifty two, status?'), { address: '352', request: 'status?' });
+  assert.deepEqual(woke('Hi Yidhari three twelve'), { address: '312', request: '' });
+  assert.deepEqual(woke('Hi Yidhari three fifty'), { address: '350', request: '' });
+});
+
+test('Whisper quotes, a leading ellipsis and an en dash do not hide the wake phrase', () => {
+  assert.deepEqual(woke('...Hi Yidhari!'), { address: null, request: '' });
+  assert.deepEqual(woke('… Hi Yidhari!'), { address: null, request: '' });
+  assert.deepEqual(woke('"Hi Yidhari!"'), { address: null, request: '' });
+  assert.deepEqual(woke('“Yidhari!”'), { address: null, request: '' });
+  assert.deepEqual(woke('Hi Yidhari–57'), { address: '57', request: '' });
+});

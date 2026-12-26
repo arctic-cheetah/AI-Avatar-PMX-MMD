@@ -14,7 +14,7 @@ const SETTLED_VELOCITY = 0.05;
 export class ExpressionController {
   /**
    * @param {import("three").SkinnedMesh} mesh Loaded PMX mesh.
-   * @param {Record<string, { morphs: Record<string, number> }>} catalog Mood definitions.
+   * @param {Record<string, { morphs: Record<string, number>, optional?: string[] }>} catalog Mood definitions.
    */
   constructor(mesh, catalog) {
     this.mesh = mesh;
@@ -44,17 +44,20 @@ export class ExpressionController {
     this.loopPosition = 0;
 
     for (const [name, definition] of Object.entries(catalog)) {
+      // An optional morph the model lacks is skipped; the rest still show (#393).
+      const present = Object.entries(definition.morphs)
+        .filter(([morph]) => mesh.morphTargetDictionary?.[morph] != null);
       const missing = Object.keys(definition.morphs).filter(
-        (morph) => mesh.morphTargetDictionary?.[morph] == null,
+        (morph) => mesh.morphTargetDictionary?.[morph] == null && !definition.optional?.includes(morph),
       );
       if (missing.length > 0) {
         this.missingMorphs.set(name, missing);
         continue;
       }
-      this.presetMorphs.set(name, Object.entries(definition.morphs)
+      this.presetMorphs.set(name, present
         .filter(([, value]) => value > 0)
         .map(([morph, value]) => [mesh.morphTargetDictionary[morph], value]));
-      for (const morph of Object.keys(definition.morphs)) {
+      for (const [morph] of present) {
         const index = mesh.morphTargetDictionary[morph];
         if (!this.weights.has(index)) {
           const initial = mesh.morphTargetInfluences[index] ?? 0;
@@ -69,7 +72,7 @@ export class ExpressionController {
   /**
    * Check whether an expression can be used with this model.
    * @param {string} name Semantic expression name, or neutral.
-   * @returns {boolean} Whether every required PMX morph is present.
+   * @returns {boolean} Whether every required PMX morph is present; optional ones may be missing.
    */
   isAvailable(name) {
     return name === "neutral" ||
@@ -79,7 +82,7 @@ export class ExpressionController {
   /**
    * List PMX morphs missing from an expression definition.
    * @param {string} name Semantic expression name.
-   * @returns {string[]} Missing PMX morph names.
+   * @returns {string[]} Missing required PMX morph names.
    */
   getMissingMorphs(name) {
     return this.missingMorphs.get(name) ?? [];
@@ -189,6 +192,7 @@ export class ExpressionController {
       const intensity = Math.max(0, Math.min(weight, 1));
       for (const [morph, morphWeight] of Object.entries(this.catalog[shown].morphs)) {
         const index = this.mesh.morphTargetDictionary[morph];
+        if (index == null) continue; // an optional morph this model lacks
         this.targets.set(index, intensity * morphWeight);
       }
     }

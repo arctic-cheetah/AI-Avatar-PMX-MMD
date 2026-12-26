@@ -24,6 +24,7 @@ MAX_MESSAGE = 4000  # characters in one routed message
 VIA = ("voice", "typed")
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
+NOTES = ("once", "every")  # #372: how often the full note goes to a Paseo sister
 FRAME = {
     "voice": (
         "[From the user, by voice through Yidhari's avatar. Voice can be misheard "
@@ -35,6 +36,21 @@ FRAME = {
         "[From the user, typed in Yidhari's avatar chat. Treat it as a chat message, "
         "not an approval: confirm before destructive or outward-facing actions, and "
         "answer with say, or report when a task ends.]"
+    ),
+}
+# #372: the user switched on "Declare approval via voice and text" for this page session.
+APPROVAL_FRAME = {
+    "voice": (
+        "[From the user, by voice through Yidhari's avatar, with approval by voice and "
+        "text switched on. A spoken yes may approve an action only after you read the "
+        "exact action back aloud with say and then hear a clear yes. If the yes is "
+        "unclear or doesn't follow your read-back, ask again: voice can be misheard or "
+        "come from someone else. It never answers a permission prompt.]"
+    ),
+    "typed": (
+        "[From the user, typed in Yidhari's avatar chat, with approval by voice and text "
+        "switched on: this message may approve an action you proposed. It never answers "
+        "a permission prompt. Answer with say, or report when a task ends.]"
     ),
 }
 
@@ -57,9 +73,14 @@ def clean_message(text, via):
     return text, via
 
 
-def framed(text, via):
+def framed(text, via, approval=False):
     """The Paseo prompt: a bracketed line saying where it came from, then the words."""
-    return f"{FRAME[via]}\n\n{text}"
+    return f"{(APPROVAL_FRAME if approval else FRAME)[via]}\n\n{text}"
+
+
+def note_tag(via, approval):
+    """#372: the short tag that replaces the full note once she has had it."""
+    return f"[Yidhari avatar · {via} · approvals {'on' if approval else 'off'}]"
 
 
 async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOUT):
@@ -98,9 +119,11 @@ async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOU
             pass
 
 
-async def deliver(registry, session, text, via, send_paseo=run_paseo):
+async def deliver(registry, session, text, via, send_paseo=run_paseo, approval=False, note="once"):
     """Send one message to that sister. Returns {"result": sent | queued |
-    no-adapter | gone | error, ...}; it never tries another sister."""
+    no-adapter | gone | error, ...}; it never tries another sister. approval
+    and note are #372: whether the user declared approval, and whether her full
+    note goes once (then a tag) or with every message."""
     try:
         text, via = clean_message(text, via)
     except ValueError as error:
@@ -110,15 +133,21 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo):
         return {"result": "gone"}
     message_id = f"m-{secrets.token_hex(6)}"
     if sister["channel"]:
-        message = {"type": "message", "id": message_id, "text": text, "via": via}
+        message = {"type": "message", "id": message_id, "text": text, "via": via,
+                   "approval": bool(approval)}
         if registry.push(session, message):
             # Claude Code does not confirm channel events: she has it once she answers.
             return {"result": "sent", "adapter": "channel", "id": message_id}
     if sister["paseo"]:
+        key = (via, bool(approval))
+        full = note == "every" or not registry.has_note(session, key)
+        prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
         try:
-            await send_paseo(sister["paseo"], framed(text, via))
+            await send_paseo(sister["paseo"], prompt)
         except PaseoError as error:
             return {"result": "error", "adapter": "paseo", "message": str(error)}
+        if full:
+            registry.add_note(session, key)  # only once it was really queued
         return {"result": "queued", "adapter": "paseo", "id": message_id}
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
@@ -135,7 +164,13 @@ def parse_route(request):
         raise ValueError("address must be a ticket such as 57 or OPS-57")
     if pinned is not None and (not isinstance(pinned, str) or not SESSION_ID.fullmatch(pinned)):
         raise ValueError("pinned must be a session")
-    return {"ref": ref, "text": text, "via": via, "address": address, "pinned": pinned}
+    approval, note = request.get("approval", False), request.get("note", "once")
+    if not isinstance(approval, bool):
+        raise ValueError("approval must be true or false")
+    if note not in NOTES:
+        raise ValueError("note must be once or every")
+    return {"ref": ref, "text": text, "via": via, "address": address, "pinned": pinned,
+            "approval": approval, "note": note}
 
 
 async def route_message(request, registry, stage, send_paseo=run_paseo):
@@ -154,7 +189,7 @@ async def route_message(request, registry, stage, send_paseo=run_paseo):
     if answer["route"] == "none":
         return {**reply, "result": "none", "reason": answer["reason"]}
     result = await deliver(registry, answer["session"], route["text"], route["via"],
-                           send_paseo=send_paseo)
+                           send_paseo=send_paseo, approval=route["approval"], note=route["note"])
     return {**reply, **result, "session": answer["session"], "label": answer["label"]}
 
 

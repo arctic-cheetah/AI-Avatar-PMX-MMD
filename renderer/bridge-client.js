@@ -147,6 +147,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   const chatMic = document.querySelector('#chat-mic');
   const chatLive = document.querySelector('#chat-live');
   const chatTo = document.querySelector('#chat-to');
+  // #372: "Declare approval via voice and text", for this page session only.
+  const approvalRow = document.querySelector('#chat-approval');
+  const approveBox = document.querySelector('#chat-approve');
+  const noteSelect = document.querySelector('#chat-note');
   /** #353: who is listening, whether the bridge has its chat LLM, and messages awaiting a routed reply. */
   let sisters = [];
   let chatAvailable = true;
@@ -425,8 +429,30 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       return option;
     }));
     chatTo.hidden = sisters.length === 0;
+    if (approvalRow) approvalRow.hidden = sisters.length === 0;
     chatTo.value = options.some(([value]) => value === previous) ? previous : (chatAvailable ? 'chat' : 'auto');
   }
+
+  /** #372: true while the user has declared approval via voice and text. */
+  function approving() {
+    return approveBox?.checked === true;
+  }
+
+  /** #372: show the approval state on the chat bar and in the status line. */
+  function setApproval(on) {
+    if (approveBox) approveBox.checked = on;
+    chatBar.classList.toggle('approving', on);
+  }
+
+  // Off on every page load, even if the browser restores form state on reload (#372).
+  setApproval(false);
+
+  approveBox?.addEventListener?.('change', () => {
+    setApproval(approving());
+    status.textContent = approving()
+      ? '✅ Approvals on · typed messages may approve; a spoken yes needs a read-back first'
+      : 'Approvals off · messages are chat only';
+  });
 
   /** #353: send a message to a sister through the bridge's router; your bubble shows first. */
   function routePrompt(shown, text, via, address, pinned) {
@@ -437,7 +463,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     fitChatInput({ reset: true });
     const ref = `r${++routeCount}`;
     routing.set(ref, { text: shown, address });
-    socket.send(routeFrame({ ref, text, via, address, pinned }));
+    socket.send(routeFrame({ ref, text, via, address, pinned, approval: approving(),
+      note: noteSelect?.value === 'every' ? 'every' : 'once' }));
     status.textContent = address ? `Sending to ticket ${address}…` : 'Sending to a sister…';
     return true;
   }
@@ -693,6 +720,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // The bridge has forgotten every turn; clear what the user sees to match.
             busy = false; reply = null; replySource = ''; replyTurn = null; greetingLine = null; turns.clear();
             setPendingAsk(null); chatLog.replaceChildren(); history.clear(); onReset?.(); onFinish();
+            setApproval(false);  // #372: a new chat starts with approvals off
             button.disabled = false; setChatEnabled(true);
             status.textContent = 'New chat · ready'; break;
           case 'sisters': {

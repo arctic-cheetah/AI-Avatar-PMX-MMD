@@ -81,6 +81,15 @@
           <input id="chat-import-file" type="file" accept=".json,application/json" hidden>
           <button id="chat-float" type="button" aria-pressed="false" title="Float the chat over the portrait">Float</button>
         </div>
+        <div id="chat-approval" hidden>
+          <label title="Off again on reload or New chat. A spoken yes counts only after a read-back.">
+            <input id="chat-approve" type="checkbox" autocomplete="off"> ✅ Declare approval via voice and text</label>
+          <label class="sr-only" for="chat-note">Safety note</label>
+          <select id="chat-note" title="How often each sister gets the full safety note">
+            <option value="once" selected>Note once, then a tag</option>
+            <option value="every">Note every message</option>
+          </select>
+        </div>
         <div id="chat-log" role="log" aria-label="Conversation" aria-live="polite"></div>
         <button id="chat-resizer" type="button" aria-label="Resize chat box"></button>
       </div>

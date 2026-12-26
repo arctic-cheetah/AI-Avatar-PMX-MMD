@@ -154,6 +154,7 @@ class SisterRegistry:
             "handle": handle,
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
+            "notes": set(),  # #372: the full notes she has had, by (via, approval)
         }
         self._changed()
         return handle
@@ -179,6 +180,16 @@ class SisterRegistry:
                 if key in fields:
                     entry["info"][key] = fields[key]
             self._changed()
+
+    def has_note(self, session, key):
+        """#372: has she had the full note for this (via, approval) yet?"""
+        entry = self.sisters.get(session)
+        return entry is not None and key in entry["notes"]
+
+    def add_note(self, session, key):
+        entry = self.sisters.get(session)
+        if entry is not None:
+            entry["notes"].add(key)
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""

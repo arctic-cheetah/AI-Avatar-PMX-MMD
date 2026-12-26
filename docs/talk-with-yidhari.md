@@ -722,6 +722,18 @@ control picks how often it is sent in full:
 - **Channel sisters** get the rules once, in the server's instructions, so
   their events carry only `via` and `approval` (`on` or `off`) in `meta`.
 
+**Checked live on 2026-12-26** (Paseo sister, bridge restarted on #373):
+
+- The first voice message carried the full note, and the next one only
+  `[Yidhari avatar · voice · approvals off]`.
+- Switching approvals on sent the full approval note once, then
+  `[Yidhari avatar · voice · approvals on]`.
+- A follow-up with no wake phrase ("Oh well, I said Yidhari.") arrived inside
+  the 15 s window.
+- First sign for the nickname: the user said "eedhari", and the messages
+  arrived spelled "Yidhari", so Whisper's prompt seems to restore the "y".
+  Misses were not counted, so the real-mic count is still to do.
+
 ### R5 · End to end (delivery checked 2026-12-26)
 
 Both adapters were checked with real sessions. A scratch bridge on a private

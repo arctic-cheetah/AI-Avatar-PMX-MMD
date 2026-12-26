@@ -14,7 +14,7 @@ from websockets.asyncio.server import unix_serve
 from controller.agent import AgentRouter, serve
 from controller.bridge import load_catalog
 from controller.codex_chat import CodexError, attach, codex_request, local_thread
-from controller.delivery import route_message
+from controller.delivery import framed, route_message
 
 HERE = "019abcde-1111-7777-8888-0123456789ab"
 OTHER = "019abcde-2222-7777-8888-0123456789ab"
@@ -122,7 +122,7 @@ class CodexChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(HERE, str(sister))
         for via in ("typed", "voice"):
             result = await route_message(
-                {"address": "363", "text": "yes! --resume", "via": via, "approval": True},
+                {"address": "363", "text": "yes! --resume", "via": via},
                 self.router.sisters, stage=SimpleNamespace(asks={}))
             self.assertEqual(result["result"], "sent")
         await self.eventually(lambda: len(self.submissions) == 2)
@@ -136,6 +136,51 @@ class CodexChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(*(m["clientUserMessageId"] for m in self.submissions))
         self.server.close()
         await asyncio.wait_for(task, 2)
+
+    async def routed_text(self, text, via="voice", approval=False, note="once"):
+        count = len(self.submissions)
+        result = await route_message(
+            {"address": "363", "text": text, "via": via, "approval": approval, "note": note},
+            self.router.sisters, stage=SimpleNamespace(asks={}))
+        self.assertEqual(result["result"], "sent")
+        await self.eventually(lambda: len(self.submissions) == count + 1)
+        return self.submissions[-1]["input"][0]["text"]
+
+    async def test_one_note_per_source_and_approval_state_then_paseo_tags(self):
+        await self.start()
+        self.assertEqual(await self.routed_text("one"), framed("one", "voice"))
+        self.assertEqual(await self.routed_text("two"), "[Yidhari avatar · voice · approvals off]\n\ntwo")
+        self.assertEqual(await self.routed_text("three", approval=True), framed("three", "voice", True))
+        self.assertEqual(await self.routed_text("four", approval=True),
+                         "[Yidhari avatar · voice · approvals on]\n\nfour")
+        self.assertEqual(await self.routed_text("five", "typed", True), framed("five", "typed", True))
+        self.assertEqual(await self.routed_text("six", "typed", True),
+                         "[Yidhari avatar · typed · approvals on]\n\nsix")
+        self.assertEqual(await self.routed_text("seven"),
+                         "[Yidhari avatar · voice · approvals off]\n\nseven")
+
+    async def test_every_overrides_a_previous_tag_and_reattaching_resets_notes(self):
+        first = await self.start()
+        await self.routed_text("one")
+        self.assertEqual(await self.routed_text("two", note="every"), framed("two", "voice"))
+        self.assertEqual(await self.routed_text("three"),
+                         "[Yidhari avatar · voice · approvals off]\n\nthree")
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await self.eventually(lambda: not self.router.sisters.list())
+        await self.start()
+        self.assertEqual(await self.routed_text("four"), framed("four", "voice"))
+
+    async def test_channel_needs_a_literal_true_to_declare_approval(self):
+        await self.start()
+        sister, = self.router.sisters.list()
+        for ident, flag in (("m-1", "true"), ("m-2", 1)):
+            self.router.sisters.push(sister["session"], {"type": "message", "id": ident,
+                                     "text": "hi", "via": "voice", "approval": flag})
+        await self.eventually(lambda: len(self.submissions) == 2)
+        self.assertEqual(self.submissions[0]["input"][0]["text"], framed("hi", "voice"))
+        self.assertEqual(self.submissions[1]["input"][0]["text"],
+                         "[Yidhari avatar · voice · approvals off]\n\nhi")
 
     async def test_unloaded_target_never_registers_or_falls_back(self):
         self.loaded = []

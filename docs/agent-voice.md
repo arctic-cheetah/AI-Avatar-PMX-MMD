@@ -190,7 +190,8 @@ to her. See
    - When a task finishes or fails, call `report` with your full final message
      in `text`, concise narration in `spoken_text`, and `kind` `done` or `error`.
      Narration has at most 600 characters including mood tags and 1–3 short
-     sentences; use exactly two alternating moods for multi-phrase narration.
+     sentences; use as many fitting moods as the words carry, never the same
+     one twice in a row.
    - When you need my decision, call `ask` with a short question and wait for
      the reply; treat `no answer` as "not now".
    - Call `set_mood` with `thinking` while you work for a long time.

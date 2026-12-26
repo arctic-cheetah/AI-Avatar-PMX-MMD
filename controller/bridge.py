@@ -1569,6 +1569,13 @@ def build_parser():
         help="Question lift in semitones (-12 to 12). A non-default value overrides the 340 Hz target.",
     )
     parser.add_argument(
+        "--question-pitch-fill",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Kokoro: give pitch to a breathy last question word that RVC's pitch detector "
+             "dropped, so its rise can act (#314; opt-in pending listening).",
+    )
+    parser.add_argument(
         "--interjection-hold",
         type=float,
         default=0.0,
@@ -1676,6 +1683,7 @@ def speech_settings(args):
         hesitation_question_bend=args.hesitation_question_bend,
         affection_intensifier_bend=args.affection_intensifier_bend,
         question_rise_bend=args.question_rise_bend,
+        question_pitch_fill=args.question_pitch_fill,
         quote_voice=args.quote_voice and not plain,
         dynamic_emphasis=args.dynamic_emphasis and not plain,
         drawl_bend=args.drawl_bend,

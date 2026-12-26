@@ -277,6 +277,77 @@ class RegistrationPayloadTests(unittest.TestCase):
 
 
 
+CLAUDE_ID = "d22a19b3-0000-4000-8000-00000000abcd"
+CODEX_THREAD = "019b1a2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+
+
+class StableSisterIdTests(unittest.TestCase):
+    """#387: one ID per sister that outlives her branch, label and MCP restarts."""
+
+    def listen(self, session=TOKEN_A, **fields):
+        return clean_registration({"tool": "listen", "session": session, "source": "Claude Code", **fields})
+
+    def test_the_id_is_sixteen_hex_digits_and_never_a_raw_host_id(self):
+        sister = self.listen(paseo=PASEO_ID, claude=CLAUDE_ID)["sister"]
+        self.assertRegex(sister, r"^[0-9a-f]{16}$")
+        for raw in (PASEO_ID, CLAUDE_ID, TOKEN_A):
+            self.assertNotIn(raw.replace("-", "")[:16], sister)
+
+    def test_a_restart_with_the_same_host_id_keeps_her_id(self):
+        # A restarted MCP server has a new session token but the same conversation.
+        self.assertEqual(self.listen(TOKEN_A, claude=CLAUDE_ID)["sister"],
+                         self.listen(TOKEN_B, claude=CLAUDE_ID.upper())["sister"])
+
+    def test_a_new_branch_or_label_keeps_her_id(self):
+        self.assertEqual(self.listen(claude=CLAUDE_ID, ticket="353", label="Yidhari · feat/353-x")["sister"],
+                         self.listen(claude=CLAUDE_ID, ticket="387", label="Yidhari · feat/387-y")["sister"])
+
+    def test_two_sisters_on_one_branch_get_different_ids(self):
+        other = "e178f25f-0000-4000-8000-00000000abcd"
+        self.assertNotEqual(self.listen(TOKEN_A, ticket="387", claude=CLAUDE_ID)["sister"],
+                            self.listen(TOKEN_B, ticket="387", claude=other)["sister"])
+        self.assertNotEqual(self.listen(TOKEN_A, ticket="387")["sister"],
+                            self.listen(TOKEN_B, ticket="387")["sister"])
+
+    def test_paseo_wins_then_the_hosts_conversation_then_the_session(self):
+        paseo = self.listen(TOKEN_A, paseo=PASEO_ID, claude=CLAUDE_ID)["sister"]
+        self.assertEqual(paseo, self.listen(TOKEN_B, paseo=PASEO_ID)["sister"])
+        claude = self.listen(TOKEN_A, claude=CLAUDE_ID)["sister"]
+        self.assertNotEqual(paseo, claude)
+        for host in ({"muse": MUSE_ID}, {"gemini": GEMINI_ID}, {"copilot": MUSE_ID}, {"codex": CODEX_THREAD}):
+            with self.subTest(host=host):
+                self.assertEqual(self.listen(TOKEN_A, **host)["sister"], self.listen(TOKEN_B, **host)["sister"])
+        self.assertNotEqual(self.listen(TOKEN_A)["sister"], self.listen(TOKEN_B)["sister"])
+
+    def test_the_same_uuid_from_two_hosts_is_two_sisters(self):
+        self.assertNotEqual(self.listen(muse=MUSE_ID)["sister"], self.listen(copilot=MUSE_ID)["sister"])
+
+    def test_bad_host_ids_are_refused(self):
+        for bad in ({"claude": "not-a-uuid"}, {"claude": 7}, {"codex": "$(rm -rf ~)"}, {"codex": 7}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.listen(**bad)
+
+    def test_the_registry_keeps_her_id_but_never_the_raw_host_ids(self):
+        registry = SisterRegistry()
+        registry.register(self.listen(claude=CLAUDE_ID), lambda m: None)
+        listed = registry.list()[0]
+        self.assertRegex(listed["sister"], r"^[0-9a-f]{16}$")
+        self.assertNotIn("claude", listed)
+        self.assertNotIn("codex", listed)
+
+    def test_the_mcp_server_sends_its_claude_code_session_id(self):
+        payload = registration(TOKEN_A, "Claude Code", branch="feat/387-x",
+                               env={"CLAUDE_CODE_SESSION_ID": CLAUDE_ID.upper()})
+        self.assertEqual(payload["claude"], CLAUDE_ID)
+        self.assertIsNone(registration(TOKEN_A, "Claude Code", env={"CLAUDE_CODE_SESSION_ID": "$(x)"})["claude"])
+        self.assertIsNone(registration(TOKEN_A, "Claude Code", env={})["claude"])
+
+    def test_a_standalone_codex_listener_sends_its_thread(self):
+        payload = registration(TOKEN_A, "Codex CLI", env={}, codex=CODEX_THREAD)
+        self.assertEqual(payload["codex"], CODEX_THREAD)
+        self.assertIsNone(registration(TOKEN_A, "Codex CLI", env={})["codex"])
+
+
 def _git(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 

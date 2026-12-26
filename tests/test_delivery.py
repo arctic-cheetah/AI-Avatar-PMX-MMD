@@ -130,6 +130,51 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.paseo_notes(B, ("voice", True), ("voice", True)), [True, False])
         self.assertEqual(await self.paseo_notes(A, ("voice", True)), [False])
 
+    async def test_messages_for_one_paseo_sister_go_in_order_one_at_a_time(self):
+        # Review #368: a slow first send must not be overtaken by the second.
+        self.add(A, paseo=PASEO_ID)
+        self.add(B, paseo=PASEO_ID.replace("a", "b"))
+        log, release = [], asyncio.Event()
+
+        async def slow(agent_id, prompt):
+            words = prompt.rpartition("\n\n")[2]
+            log.append(f"start {words}")
+            if words == "one":
+                await release.wait()
+            log.append(f"end {words}")
+            self.sent.append((agent_id, prompt))
+
+        def send(session, words):
+            return asyncio.create_task(
+                deliver(self.registry, session, words, "typed", send_paseo=slow))
+
+        tasks = [send(A, "one"), send(A, "two"), send(B, "other")]
+        await asyncio.sleep(0.02)
+        self.assertEqual(log, ["start one", "start other", "end other"])  # B is not held up
+        release.set()
+        self.assertEqual({r["result"] for r in await asyncio.gather(*tasks)}, {"queued"})
+        self.assertEqual(log[3:], ["end one", "start two", "end two"])
+        # The second waited, so it knows she has had the full note.
+        prompts = [prompt for agent, prompt in self.sent if agent == PASEO_ID]
+        self.assertEqual([p == framed(w, "typed") for p, w in zip(prompts, ("one", "two"))],
+                         [True, False])
+
+    async def test_a_sister_who_leaves_while_a_message_waits_is_gone(self):
+        handle = self.registry.register(info(A, paseo=PASEO_ID), self.lines[A].append)
+        release = asyncio.Event()
+
+        async def slow(agent_id, prompt):
+            await release.wait()
+            self.sent.append((agent_id, prompt))
+
+        tasks = [asyncio.create_task(deliver(self.registry, A, words, "typed", send_paseo=slow))
+                 for words in ("one", "two")]
+        await asyncio.sleep(0.02)
+        self.registry.unregister(handle)
+        release.set()
+        self.assertEqual([r["result"] for r in await asyncio.gather(*tasks)], ["queued", "gone"])
+        self.assertEqual(len(self.sent), 1)
+
     async def test_a_paseo_failure_is_reported_not_rerouted(self):
         self.add(A, paseo=PASEO_ID)
         self.add(B, channel=True)

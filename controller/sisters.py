@@ -141,6 +141,11 @@ def clean_update(request):
     return fields
 
 
+def updated_notes(notes, key):
+    """Keep acknowledged input sources only for the current approval setting."""
+    return {had for had in notes if had[1] == key[1]} | {key}
+
+
 class SisterRegistry:
     """Listening sessions by token. One line per session: a reconnect replaces it."""
 
@@ -221,7 +226,7 @@ class SisterRegistry:
         full note comes again each time the user changes the setting."""
         entry = self.sisters.get(session)
         if entry is not None:
-            entry["notes"] = {had for had in entry["notes"] if had[1] == key[1]} | {key}
+            entry["notes"] = updated_notes(entry["notes"], key)
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""

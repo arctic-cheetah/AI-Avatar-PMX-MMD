@@ -19,7 +19,7 @@ from websockets.exceptions import WebSocketException
 from controller.agent import call_bridge, default_socket_path
 from controller.delivery import clean_message, framed
 from controller.mcp_server import BRANCH_CHECK, MESSAGE_ID, _session_line, current_branch, registration
-from controller.sisters import PASEO_ID, SHORT_ID
+from controller.sisters import PASEO_ID, SHORT_ID, updated_notes
 
 SOURCE = "Codex CLI"
 TIMEOUT = 8.0
@@ -115,6 +115,7 @@ async def attach(bridge, socket, thread, branch=None):
                             thread_suffix=thread[-SHORT_ID:])
 
     async def receive(message):
+        nonlocal sent_notes
         ident = message.get("id")
         if (message.get("type") != "message" or not isinstance(ident, str)
                 or not MESSAGE_ID.fullmatch(ident)):
@@ -125,7 +126,7 @@ async def attach(bridge, socket, thread, branch=None):
             key = (via, approval)
             short = message.get("note", "once") == "once" and key in sent_notes
             await codex_request(socket, thread, framed(text, via, approval, short=short))
-            sent_notes.add(key)  # only after Codex confirms the submission
+            sent_notes = updated_notes(sent_notes, key)  # only after Codex confirms
         except (CodexError, ValueError):
             # The bridge already acknowledged the channel write. Report the
             # separate failure without echoing, retrying or rerouting the prompt.

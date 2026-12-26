@@ -11,6 +11,5 @@ node_modules/
 !.github/**
 .xgrok/
 .grok/
-AGENTS.md
 CLAUDE.md
 agents.md

@@ -727,6 +727,86 @@ vowels are the same in American and British English, so the rule applies to
 both. Further heteronyms (*read*, *lead*, *wind*, *tear*) are new table entries
 with their own rule.
 
+## 2j. Question pitch fill (#314)
+
+**Opt-in, off by default** until listening approves it: `--question-pitch-fill`
+on the bridge or `controller.audition_kokoro`.
+
+A question's last word rises through a multiplicative bend on RMVPE's pitch
+track (§2e, punctuation lift). When Kokoro ends a question on a quiet,
+breathy vowel, RMVPE reports zero pitch for the whole word, the bend has
+nothing to multiply, and RVC renders the vowel as noise. Changing the bend's
+height or peak then makes no difference at all (§ Mischievous delivery, below).
+
+### Reproduction · 26 December 2026
+
+“Oh, so you finally remembered me?”, mischievous at weight 1 with
+`--voice-profiles` (American `af_heart:0.7,af_bella:0.3`, CPU ONNX Kokoro,
+RVC +1 semitone). Kokoro timed “me” at 1.95–2.14 s; the mischievous profile
+already paces it at 0.81, so a lengthened vowel alone does not help.
+
+| Measure on “me” (source) | “me” | earlier vowels |
+| --- | --- | --- |
+| RMVPE frames with pitch (threshold 0.03) | 0 of 19 | — |
+| Highest RMVPE salience | 0.025–0.028 | 0.7–0.95 |
+| Level re loudest 40 ms frame | −12 to −22 dB, fading to −41 dB by 2.14 s | 0 to −10 dB |
+| Normalised autocorrelation (broadband) | 0.36–0.58 | 0.75–0.80 |
+| pYIN voiced probability | ≤ 0.03 | up to 0.48 |
+| Energy share below 900 Hz | 0.81–0.96 | — |
+
+The vowel is present and voiced in its low band, not cut short, but weak and
+breathy. Its salience peaks just under Applio's fixed 0.03 RMVPE threshold.
+The /m/ before it reads as creak at about 81 Hz, an octave under the
+speaker's ~190 Hz. Unvoiced consonants have almost no low-band energy:
+/s/ in “so” 0.00–0.01 and /f/ in “finally” 0.03–0.09, while broadband
+autocorrelation reached 0.40 on /s/, so it cannot tell them apart.
+
+### Fixes tried on analysis copies
+
+Same source, bends and RVC seed; output measured with RMVPE at 0.03 over the
+word (RVC preserves timing). Rise is from the first voiced output frame to
+the word's peak.
+
+| Variant | Output frames with pitch | Output Hz | Rise |
+| --- | --- | --- | --- |
+| Current | 0 / 18 | — | — |
+| +6 dB local gain on the word | 2 / 18 | 98–99 | 0.3 st |
+| +12 dB | 5 / 18 | 97–120 | 3.6 st, creaky |
+| +18 dB | 5 / 18 | 97–119 | 3.4 st, creaky |
+| Fill: hold the last plausible pitch (153 Hz) | 17 / 18 | 153 → 301 | 11.7 st |
+| Fill: RMVPE at threshold 0.005, plausible frames only | 17 / 18 | 195 → 339 | 9.5 st |
+
+Gain mostly finds the creak, an octave low. Stressing or lengthening the final
+vowel in Kokoro was already swept on 15 December (`assets/private/speech/phase1-me/stress_pitch.log`).
+Results were erratic: 0 to 14 voiced frames depending on pace, and sometimes
+creak at 77–83 Hz. The detector fill reaches the same 340 Hz target as
+questions that already rise (321–340 Hz).
+
+### How the fill works
+
+The bridge sends the question word's Kokoro span as `fill` next to its bend.
+Inside Applio's `get_f0`, before any bend, the worker:
+
+1. Gates each zero-pitch frame of the span: at most 35 dB under the clip's
+   loudest frame and at least 60 % of its energy below 900 Hz (40 ms window).
+   Silence and unvoiced consonants fail this gate and stay unpitched.
+2. Acts only when the gated frames outnumber the frames that already have
+   pitch, that is when RMVPE lost most of the word. Questions that already
+   rise stay byte-identical.
+3. Fills from a second RMVPE pass at threshold 0.005 where that pitch is
+   within 7 semitones of the clip's median, which rejects creak and false
+   54 Hz frames. Other gated frames are interpolated geometrically between
+   plausible neighbours, held at the edges. With another pitch method only
+   interpolation is used.
+
+The question bend and its 340 Hz fit then act on the filled frames.
+
+Without the gate and the majority rule, the fill also changed working
+questions. It added 3–11 frames, and “Did you miss me?” gained a second
+peak. With them, “Wait, you're back already?”, “How did you know?” and
+“Did you miss me?” (mischievous) and “How did you know?” (surprised) were
+unchanged.
+
 ## 3. Test on the avatar
 
 Run these commands in separate terminals:
@@ -885,6 +965,7 @@ level-matched WAVs. The RVC pitch track was zero in all 15 frames inside
 the reported “me” span (2.035–2.185 s). A multiplicative bend cannot lift
 zero. Check source voicing and pitch detection before tuning the global
 question rise. Private measurements are in `assets/private/speech/phase1-me/`.
+Cause and opt-in fix: §2j (#314).
 
 ### Thinking delivery · 15 December 2026
 

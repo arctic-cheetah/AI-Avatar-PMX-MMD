@@ -38,6 +38,7 @@ from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
+REFUSED_RETRY = 60.0  # seconds before asking again after a bridge refused the line
 BRANCH_CHECK = 30.0  # seconds between checks of the git branch for a new ticket
 CHANNEL_FLAGS = ("--dangerously-load-development-channels", "--channels")
 CHANNEL_NAME = "server:yidhari"
@@ -269,7 +270,8 @@ def registration(session, source, branch=None, env=None, channel=False):
 
 
 async def _session_line(path, registration_fn, on_message, check_every):
-    """One listening line: register, then read pushed messages until it closes."""
+    """One listening line: register, then read pushed messages until it closes.
+    Returns False if the bridge refused the line (an older bridge, or a full one)."""
     sent = await asyncio.to_thread(registration_fn)
     reader, writer = await asyncio.open_unix_connection(str(path))
     pending = None
@@ -279,7 +281,7 @@ async def _session_line(path, registration_fn, on_message, check_every):
         reply = json.loads(await reader.readline() or b"null")
         if not isinstance(reply, dict) or reply.get("result") != "listening":
             LOG.warning("The bridge refused this sister: %s", reply)
-            return
+            return False
         pending = asyncio.ensure_future(reader.readline())
         while True:
             done, _ = await asyncio.wait({pending}, timeout=check_every)
@@ -293,7 +295,7 @@ async def _session_line(path, registration_fn, on_message, check_every):
                 continue
             line = pending.result()
             if not line:
-                return
+                return True
             pending = asyncio.ensure_future(reader.readline())
             try:
                 message = json.loads(line)
@@ -310,16 +312,18 @@ async def _session_line(path, registration_fn, on_message, check_every):
 
 
 async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
-                         check_every=BRANCH_CHECK):
-    """#353: keep one listening line open to the bridge, reconnecting after it restarts."""
+                         check_every=BRANCH_CHECK, refused_retry=REFUSED_RETRY):
+    """#353: keep one listening line open to the bridge, reconnecting after it
+    restarts. A bridge that refuses the line is asked again only every minute."""
     while True:
+        accepted = True
         try:
-            await _session_line(path, registration_fn, on_message, check_every)
+            accepted = await _session_line(path, registration_fn, on_message, check_every)
         except asyncio.CancelledError:
             raise
         except (OSError, ValueError, asyncio.IncompleteReadError):
             pass  # no bridge yet, or it went away: try again shortly
-        await asyncio.sleep(retry)
+        await asyncio.sleep(retry if accepted is not False else refused_retry)
 
 
 def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None,

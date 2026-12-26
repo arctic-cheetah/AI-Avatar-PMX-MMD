@@ -406,7 +406,7 @@ in, so the router delivers through one **adapter per host**:
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
 | Muse Code 1.5.5 | `muse session-message send --target <session> --json < body`; `muse sessions --json` lists live sessions | ✅ spiked 2026-12-27: a send to a live session returned `status: accepted` (queued behind its current turn); a made-up target returned `target_gone`. Her `mcp_server.py` inherits `MUSE_SESSION_ID`, so the mapping is exact, never guessed |
 | Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
-| GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
+| GitHub Copilot CLI 1.0.129 | `copilot --resume <id> -p @file` starts a headless run that appends the turn to that session | ✅ spiked 2026-12-27: the turn landed in the session's `events.jsonl`. No push into a live interactive session exists (`--acp` owns the process; the bundled VS Code host has no `claude/channel` handling). Opt-in only: `COPILOT_SESSION_ID` gives her `mcp_server.py` the resumeId |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
 | Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
 
@@ -437,7 +437,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse (#363)** adds a third adapter on the same contract (below) |
+| R3 · Delivery ✅ | Four adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room. **Muse and Copilot (#363)** add adapters on the same contract (below) |
 | R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
@@ -452,7 +452,7 @@ Each `mcp_server.py` opens one **listening line** on the agent socket when it
 starts. The line stays open for as long as the session runs:
 
 ```text
-mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, channel}──► bridge
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, copilot, channel}──► bridge
 bridge        ──{"result":"listening"}──► mcp_server.py
 bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
 mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
@@ -464,7 +464,10 @@ line closes   → she is unregistered
   `--name` (`Claude Code`, `Codex`, …). `paseo` is `PASEO_AGENT_ID` when it is
   a valid Paseo agent ID. `muse` is `MUSE_SESSION_ID` when it is a valid Muse
   session ID: the exact session `muse session-message send --target` reaches,
-  never a guess from the session list. `channel` stays `false` until R3.
+  never a guess from the session list. `copilot` is `COPILOT_SESSION_ID` when
+  it is a valid session ID (#363): Copilot does not export one to its MCP
+  servers, so it is opt-in — the user or a wrapper passes the resumeId from
+  `copilot sessions list --json`. `channel` stays `false` until R3.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -570,7 +573,8 @@ choice in R4.
 sends the message through one adapter. It never sends to anyone else.
 
 | Sister | Adapter | What the bridge reports |
-| --- | --- | --- |
+| --- | --- | --- |Copilot, then Paseo |
+| Has a Copilot session ID (#363) | **Copilot:** `copilot --resume <session-id> -p @<file>`, a headless turn appended to that session | `queued` once the run exits cleanly, or its error. It does not appear in a live interactive window
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
 | Has a Muse session ID (#363) | **Muse:** `muse session-message send --target <session-id> --json`, with the prompt on stdin | `queued` once Muse answers `status: accepted`, or its error. A channel sister is still tried first, then Muse, then Paseo |
@@ -652,7 +656,27 @@ say that only the first bracketed line is the avatar's.
   error for that sister, never retried to another one.
 - It never answers a permission prompt: there is no permission relay, and
   the framed note says so.
+**Safety of the Copilot call (#363).** The same rules as Paseo, adapted to
+`-p @file`:
 
+- The prompt goes in a private temporary file (`0600`), attached as
+  `-p @<path>`, so only the path shows in the process list. A bare
+  `-p <text>` would expose the words; `-p -` does not read stdin, and piped
+  stdin is context, not the prompt (spiked 2026-12-27). The file is removed
+  afterwards.
+- No shell is used, and the bridge's own `COPILOT_SESSION_ID` is removed from
+  the call's environment, so Copilot does not inherit a session it is not in.
+- Only a validated session ID follows `--resume`. The call has a 120-second
+  limit because `-p` runs a model turn rather than just queuing, and a slow
+  reply is still reported, never retried to another sister.
+- It never answers a permission prompt: the headless run has no interactive
+  permission relay, and the framed note says so. A resumed `--allow-all` is
+  the user's own choice on that session, not something a routed message can
+  add.
+- **Not a live window.** `--resume` appends to the session's history; it does
+  not appear in a Copilot chat already open in VS Code. Registration is
+  opt-in through `COPILOT_SESSION_ID`, so a sister is only reachable when the
+  user (or a wrapper) named her resumeId.
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
 Her `mcp_server.py` checks all of this again.
@@ -686,6 +710,27 @@ Her `mcp_server.py` checks all of this again.
 - **Tests.** Fake `muse` CLIs cover stdin-only prompts, stripped session
   environment, accepted-only queueing, failures, bad IDs, a missing CLI and
   timeouts. Real-host checks are manual, as above.
+
+**Checked on 2026-12-27 (#363, Copilot).**
+
+- **Spike.** `copilot sessions list --json` lists sessions with a `resumeId`
+  UUID. `copilot --resume=<id> -p "<prompt>"` appended a real turn to that
+  session (verified in `~/.copilot/session-state/<id>/events.jsonl`), and
+  `-p @<file>` attaches the file and follows the prompt inside it, so only
+  `@path` shows in the process list. `-p -` does **not** read stdin. No push
+  into a live interactive session exists: `--acp` hands the process to an ACP
+  client, and neither the CLI binary nor the bundled VS Code Copilot host
+  handles a channel notification. Copilot does not export a session ID to its
+  MCP servers, so registration is opt-in via `COPILOT_SESSION_ID`, never
+  guessed from the session list.
+- **Adapter.** `deliver()` to a session through the real `copilot` CLI
+  returned `{"result": "queued", "adapter": "copilot"}` with the framed
+  (#372) prompt in the private file. "Queued" here means the headless turn
+  ran; the sister's own `say` or `report` is the receipt that she saw it, as
+  with every adapter.
+- **Tests.** Fake `copilot` CLIs cover prompt-in-private-file, stripped
+  session environment, failures, bad IDs, a missing CLI and timeouts.
+  Real-host checks are manual, as above.
 
 Nothing calls `deliver()` yet. R4 connects it to the page.
 

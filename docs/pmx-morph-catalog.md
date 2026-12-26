@@ -70,6 +70,10 @@ To audition anything below, use the renderer's test bench panel (see [Testing mo
 | `齿下`     | ha shita               | `Fac_Tooth_Down`   | Unmapped                         |
 | `齿上`     | ha ue                  | `Fac_Tooth_Up`     | Unmapped                         |
 
+The renderer adds four mouth morphs that are not in the PMX: the tongue's three
+and `唇突き出し` (kuchibiru tsukidashi), which `pout` uses. See
+[Extra morphs](./extra-morphs.md).
+
 ## Brow panel — 18 morphs
 
 | PMX morph    | Pronunciation (Romaji) | English label in PMX | Current use    |

@@ -1,8 +1,8 @@
 # Shared expression catalog
 
 [expressions.json](../renderer/expressions.json) is the source of truth for 50
-presets. Each entry contains `description` and `morphs`, plus optional `aliases`
-and `ease`;
+presets. Each entry contains `description` and `morphs`, plus optional `aliases`,
+`ease` and `optional`;
 neutral has an empty map. Original weights were preserved from the recovered
 catalog. Descriptions were restored from the conversation and describe intended
 use, not visual proof.
@@ -16,7 +16,10 @@ preset name. `ease`, when present, is the preset's own spring rate in 1/s
 of the usual mood rate of 14, so a face can drift in slowly. The next preset
 uses its own rate, so leaving a slow face is not slow. Only `sleepy` sets one
 (3, so her eyelids droop over about 1.6 s, #71). The bridge ignores it. Load failures appear
-in the page status; hover over a preset for its description.
+in the page status; hover over a preset for its description. `optional`, when
+present, lists morphs from the preset's own `morphs` that a model may lack: they
+are skipped and the preset stays available (#393, see
+[Extra morphs](./extra-morphs.md#in-the-pout)).
 
 The test bench's **Copy as catalog JSON** exports a JSON object. Fill in the TODO
 usage descriptions and merge its entries into the existing catalog; do not

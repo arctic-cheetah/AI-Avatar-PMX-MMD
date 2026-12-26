@@ -15,11 +15,15 @@ import secrets
 import shutil
 import tempfile
 
-from controller.sisters import clean
+import re
+
+from controller.sisters import TICKET, clean, resolve
+from controller.utterances import SESSION_ID
 
 MAX_MESSAGE = 4000  # characters in one routed message
 VIA = ("voice", "typed")
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
+REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 FRAME = {
     "voice": (
         "[From the user, by voice through Yidhari's avatar. Voice can be misheard "
@@ -119,3 +123,51 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo):
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
+
+
+def parse_route(request):
+    """Check a page's route frame (#353 R4); return its fields or raise ValueError."""
+    text, via = clean_message(request.get("text"), request.get("via"))
+    ref, address, pinned = request.get("ref"), request.get("address"), request.get("pinned")
+    if ref is not None and (not isinstance(ref, str) or not REF.fullmatch(ref)):
+        raise ValueError("ref must be up to 32 letters, digits, _ or -")
+    if address is not None and (not isinstance(address, str) or not TICKET.fullmatch(address)):
+        raise ValueError("address must be a ticket such as 57 or OPS-57")
+    if pinned is not None and (not isinstance(pinned, str) or not SESSION_ID.fullmatch(pinned)):
+        raise ValueError("pinned must be a session")
+    return {"ref": ref, "text": text, "via": via, "address": address, "pinned": pinned}
+
+
+async def route_message(request, registry, stage, send_paseo=run_paseo):
+    """#353 R4: resolve a route frame to one sister and deliver it there.
+    Returns the routed frame for the page; raises ValueError for a bad frame."""
+    route = parse_route(request)
+    reply = {"type": "routed", "ref": route["ref"]}
+    answer = resolve(route["address"], registry.list(), pinned=route["pinned"],
+                     asking=bool(stage.asks))
+    if answer["route"] == "ask":
+        ask_id = next(iter(stage.asks))
+        stage.answer(ask_id, route["text"])
+        return {**reply, "result": "answered"}
+    if answer["route"] == "choose":
+        return {**reply, "result": "choose", "sisters": answer["sisters"]}
+    if answer["route"] == "none":
+        return {**reply, "result": "none", "reason": answer["reason"]}
+    result = await deliver(registry, answer["session"], route["text"], route["via"],
+                           send_paseo=send_paseo)
+    return {**reply, **result, "session": answer["session"], "label": answer["label"]}
+
+
+def _adapter(sister):
+    if sister["channel"]:
+        return "channel"
+    return "paseo" if sister["paseo"] else None
+
+
+def sisters_frame(registry, chat):
+    """The page's sister list: who is listening, and whether the chat LLM is there too."""
+    return {"type": "sisters", "chat": bool(chat), "sisters": [
+        {"session": sister["session"], "label": sister["label"], "ticket": sister["ticket"],
+         "source": sister["source"], "adapter": _adapter(sister)}
+        for sister in registry.list()
+    ]}

@@ -139,7 +139,8 @@ class SistersFrameTests(unittest.TestCase):
 
 class BubbleLabelTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_listening_sister_s_bubbles_carry_her_label(self):
-        router = AgentRouter(CATALOG)
+        ticks = iter(range(0, 10_000, 60))  # a minute apart, clear of the rate limit
+        router = AgentRouter(CATALOG, clock=lambda: next(ticks))
         events = []
 
         async def send(event):

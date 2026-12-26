@@ -15,12 +15,65 @@
  * Dependencies are injected so it runs without a browser in tests; the page
  * wiring (button, greeting, chat path) is F4.
  */
-import { cleanTranscript, microphoneError } from './voice-input.js';
+import { browserMicrophone, cleanTranscript, microphoneError } from './voice-input.js';
 import { matchWake } from './wake-phrase.js';
 import { UtteranceDetector, PcmRecorder, levelDb, downsample, encodeWav } from './utterance-detector.js';
 
 export const FOLLOW_UP_MS = 8000;
 export const STT_RATE = 16_000;
+
+/**
+ * Her fixed replies to "Hi Yidhari!" (F4): spoken by the bridge without the LLM.
+ * Moods must be in expressions.json and gestures speech-safe in actions.json.
+ */
+export const WAKE_REPLIES = Object.freeze([
+  { text: "Yes? I'm listening.", mood: 'attentive', weight: 0.6, action: 'lean-in' },
+  { text: "I'm here! What is it?", mood: 'soft-smile', weight: 0.6, action: 'tilt-left' },
+  { text: 'Mm? Yes, love?', mood: 'soft-smile', weight: 0.5, action: 'tilt-right' },
+  { text: 'Hai! Go ahead.', mood: 'attentive', weight: 0.5, action: 'nod-yes' },
+]);
+
+/** The reply for the count-th wake: they take turns. */
+export function wakeReply(count) {
+  return WAKE_REPLIES[((count % WAKE_REPLIES.length) + WAKE_REPLIES.length) % WAKE_REPLIES.length];
+}
+
+/** Whether this browser can run live talk: a microphone, Web Audio and an AudioWorklet. */
+export function liveTalkSupported() {
+  return Boolean(globalThis.navigator?.mediaDevices?.getUserMedia && globalThis.AudioContext && globalThis.AudioWorkletNode);
+}
+
+/**
+ * Open the microphone for live talk. An AudioWorklet hands over 20 ms frames of
+ * raw samples; nothing is played back. close() releases the microphone.
+ */
+export async function browserLiveMicrophone(onFrame) {
+  const stream = await browserMicrophone();
+  const context = new AudioContext();
+  const release = () => {
+    for (const track of stream.getTracks()) track.stop();
+    context.close().catch(() => {});
+  };
+  try {
+    await context.audioWorklet.addModule(new URL('./live-mic-worklet.js', import.meta.url));
+    const source = context.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(context, 'live-mic-frames', {
+      processorOptions: { frameSamples: Math.round(context.sampleRate / 50) },
+    });
+    // A silent gain keeps the graph pulled without playing the microphone aloud.
+    const mute = context.createGain();
+    mute.gain.value = 0;
+    node.port.onmessage = (event) => onFrame(event.data, performance.now());
+    source.connect(node).connect(mute).connect(context.destination);
+    return {
+      sampleRate: context.sampleRate,
+      close: () => { node.port.onmessage = null; source.disconnect(); release(); },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
 
 export class LiveTalk {
   /**

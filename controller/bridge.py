@@ -56,6 +56,7 @@ MAX_RESET_TURNS = 1000  # turn IDs New chat may ask to delete (#152)
 MAX_FRAME = 65536 * 2  # TODO: largest accepted browser message (bytes)
 MAX_PROMPT = 4000  # TODO: longest accepted chat prompt (characters)
 MAX_GREETING = 500  # longest accepted page-open greeting (characters)
+WAKE_INTERVAL = 1.5  # seconds between spoken wake replies (#352)
 MAX_TOKENS = 1024 * 2
 MIN_CONTEXT = 65536  # smallest context window assumed or accepted (tokens)
 CONTEXT_MARGIN = 512  # tokens kept spare beyond the estimate
@@ -803,8 +804,11 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
         await asyncio.gather(*leftovers, return_exceptions=True)
 
 
-def greeting_segments(request, catalog):
-    """Validate a page-open greeting (#129) and turn it into speech segments."""
+def greeting_segments(request, catalog, action=None):
+    """Validate a page-open greeting (#129) and turn it into speech segments.
+
+    action is an already-resolved gesture that starts with the words (#352).
+    """
     from controller.speech import Segmenter
 
     text, mood, weight = request.get("text"), request.get("mood"), request.get("weight")
@@ -823,8 +827,20 @@ def greeting_segments(request, catalog):
     segments = segmenter.feed(
         {"type": "expression", "name": mood, "weight": max(0.0, min(1.0, weight))}
     )
+    if action is not None:
+        segments += segmenter.feed({"type": "action", "name": action})
     segments += segmenter.feed({"type": "say", "text": text})
     return segments + segmenter.finish()
+
+
+def wake_segments(request, catalog):
+    """Validate a reply to "Hi Yidhari!" (#352): a greeting with an optional speech-safe gesture."""
+    action = request.get("action")
+    if action is not None:
+        action = resolve_action(action)
+        if action is None:
+            raise ValueError("Invalid wake")
+    return greeting_segments(request, catalog, action)
 
 
 async def handle_connection(socket, args, catalog):
@@ -1033,6 +1049,7 @@ async def handle_connection(socket, args, catalog):
     task = None
     greeting = None
     greeted = False
+    last_wake = -math.inf
     pages.add(send)
     try:
         async for raw in socket:
@@ -1045,6 +1062,7 @@ async def handle_connection(socket, args, catalog):
                     "reset",
                     "answer",
                     "greet",
+                    "wake",
                     "settings",
                     "playback",
                     "state",
@@ -1111,6 +1129,21 @@ async def handle_connection(socket, args, catalog):
                     if greeted or worker is None:
                         continue
                     greeted = True
+                    greeting = asyncio.create_task(speak_greeting(segments))
+                    continue
+                if request["type"] == "wake":
+                    # #352: a fixed reply to "Hi Yidhari!", spoken without the LLM. Unlike the
+                    # page-open greeting it may come again, but not over a reply or too often.
+                    segments = wake_segments(request, catalog)
+                    now = asyncio.get_running_loop().time()
+                    if (
+                        worker is None
+                        or now - last_wake < WAKE_INTERVAL
+                        or (task is not None and not task.done())
+                        or (greeting is not None and not greeting.done())
+                    ):
+                        continue
+                    last_wake = now
                     greeting = asyncio.create_task(speak_greeting(segments))
                     continue
                 if request["type"] == "answer":

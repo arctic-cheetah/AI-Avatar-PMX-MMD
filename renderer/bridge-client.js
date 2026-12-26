@@ -1,5 +1,6 @@
 /** Bridge client: chat input, voice input, text preview, moods, and (with bridge --speech) spoken clip IDs. */
-import { VoiceInput, voiceSupported } from './voice-input.js';
+import { VoiceInput, requestTranscript, voiceSupported } from './voice-input.js';
+import { LiveTalk, browserLiveMicrophone, liveTalkSupported, wakeReply } from './live-talk.js';
 import { renderMarkdown, plainText } from './markdown.js';
 import { ChatHistory } from './chat-history.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
@@ -78,6 +79,11 @@ export function greetFrame({ text, mood, weight }) {
   return JSON.stringify({ type: 'greet', text, mood, weight });
 }
 
+/** Reply to "Hi Yidhari!" (#352): a fixed phrase and gesture, spoken without the LLM. */
+export function wakeFrame({ text, mood, weight, action }) {
+  return JSON.stringify({ type: 'wake', text, mood, weight, action });
+}
+
 /**
  * Validate a coding agent's event (#27): a say line or a full report for the chat log, or a rest mood.
  * @returns {{ kind: 'say', source: string, text: string } |
@@ -127,7 +133,8 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
-  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
+  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true,
+  createLiveTalk = (deps) => new LiveTalk(deps), voiceAvailable = null }) {
   const button = document.querySelector('#bridge-start');
   const status = document.querySelector('#bridge-status');
   const chatBar = document.querySelector('#chat-bar');
@@ -135,6 +142,13 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   const chatInputResizer = document.querySelector('#chat-input-resizer');
   const chatSend = document.querySelector('#chat-send');
   const chatMic = document.querySelector('#chat-mic');
+  const chatLive = document.querySelector('#chat-live');
+  // Injected by tests; the browser checks for a recorder (🎤 Talk) or an AudioWorklet (live talk).
+  const micSupported = () => (voiceAvailable ? voiceAvailable() : voiceSupported());
+  const liveSupported = () => (voiceAvailable ? voiceAvailable() : liveTalkSupported());
+  /** @type {LiveTalk | null} set below; the 🎤 button's first update runs before it exists. */
+  let liveTalk = null;
+  let wakes = 0;
   const chatLog = document.querySelector('#chat-log');
   const chatNew = document.querySelector('#chat-new');
   const chatSave = document.querySelector('#chat-save');
@@ -416,11 +430,57 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
 
   function updateMic() {
     const recording = voice.state === 'recording';
-    chatMic.disabled = !voiceSupported() || !(recording || (voice.state === 'idle' && canSend()));
+    const live = Boolean(liveTalk && liveTalk.state !== 'off');
+    chatMic.disabled = !micSupported() || live || !(recording || (voice.state === 'idle' && canSend()));
     chatMic.setAttribute('aria-pressed', String(recording));
     chatMic.classList.toggle('recording', recording);
     chatMic.textContent = recording ? '■ Stop' : voice.state === 'transcribing' ? '… Transcribing' : '🎤 Talk';
     chatMic.setAttribute('aria-label', recording ? 'Stop recording and send' : 'Talk to Yidhari (start voice input)');
+  }
+
+  /** #352: her fixed reply to "Hi Yidhari!", shown like the page-open greeting and spoken by the bridge. */
+  function wakeGreeting() {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const reply = wakeReply(wakes++);
+    const body = addLine('yidhari');
+    body.textContent = reply.text;
+    greetingLine = body.parentElement;
+    onGreeting?.(reply);
+    socket.send(wakeFrame(reply));
+  }
+
+  liveTalk = createLiveTalk({
+    openMicrophone: browserLiveMicrophone,
+    transcribe: (wav) => requestTranscript(new Blob([wav], { type: 'audio/wav' })),
+    // A wake phrase that carries a request goes straight to onMessage, without a greeting.
+    onWake: ({ request }) => { if (!request) wakeGreeting(); },
+    onMessage: ({ text, address }) => {
+      const sent = sendPrompt(text);
+      if (!sent) {
+        chatInput.value = text;
+        fitChatInput();
+        status.textContent = 'Heard you · press Send when she is free';
+      }
+      // Routing to a particular sister is #353; until then the message stays in this chat.
+      if (address) status.textContent = `For Yidhari-${address} · sister routing comes with #353, so it went to this chat`;
+    },
+    onStatus: (text) => { status.textContent = text; },
+    onState: () => { updateLive(); updateMic(); onActivity?.(); },
+  });
+
+  function updateLive() {
+    const state = liveTalk.state;
+    const live = state !== 'off';
+    chatLive.disabled = !liveSupported() || (!live && socket?.readyState !== WebSocket.OPEN);
+    chatLive.setAttribute('aria-pressed', String(live));
+    chatLive.classList.toggle('live', live);
+    chatLive.textContent = {
+      off: '🎙️ Talk with Yidhari',
+      starting: '… Starting',
+      waiting: '🔴 Live · say “Hi Yidhari”',
+      listening: '🔴 Live · listening',
+    }[state] ?? '🔴 Live';
+    chatLive.setAttribute('aria-label', live ? 'Turn live talk off and release the microphone' : 'Talk with Yidhari hands-free (turn the microphone on)');
   }
 
   function startGeneration(prompt) {
@@ -438,6 +498,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       button.disabled = false;
       chatBar.hidden = false;
       setChatEnabled(true);
+      updateLive();
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
@@ -459,6 +520,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       // Do not reset the expression here: while the bridge is down this
       // close/reconnect cycle repeats and would keep forcing neutral.
       busy = false; setPendingAsk(null); onFinish(); button.disabled = true; voice.cancel(); setChatEnabled(false);
+      if (liveTalk.state !== 'off') liveTalk.stop();
+      updateLive();
       onDisconnect?.();
       status.textContent = 'Disconnected · retrying…';
       // onExpression('neutral', 1);
@@ -648,9 +711,15 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     event.preventDefault();
     sendPrompt(chatInput.value.trim());
   });
-  chatMic.title = voiceSupported() ? '' : 'Voice input needs microphone recording support in this browser';
+  chatMic.title = micSupported() ? '' : 'Voice input needs microphone recording support in this browser';
   chatMic.addEventListener('click', () => voice.toggle(canSend()));
   updateMic();
+  chatLive.title = liveSupported() ? '' : 'Live talk needs microphone and AudioWorklet support in this browser';
+  chatLive.addEventListener('click', () => {
+    if (liveTalk.state === 'off') liveTalk.start();
+    else liveTalk.stop();
+  });
+  updateLive();
   // #105: rebuild the log saved before a refresh. Display only: no speech,
   // moods, tools or open questions, and the bridge's memory starts fresh.
   const saved = history.load();
@@ -675,6 +744,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     status.textContent = 'Bridge off (test page)';
   }
   return {
+    /** #352: she started or stopped speaking; live talk mutes its microphone path meanwhile. */
+    setSpeaking(speaking) {
+      liveTalk.setSpeaking(speaking);
+    },
     /** Confirm an agent utterance's playback to the bridge (#57). */
     sendPlayback(id, state, counts = null) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state, counts));

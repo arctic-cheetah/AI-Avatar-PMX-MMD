@@ -55,18 +55,45 @@ it), then its docs. The last PR closes #352.
    → follow-up → the router (step 3); until then, today's chat path
 ```
 
-### States
+### States (F3, built)
+
+`LiveTalk` in [live-talk.js](../renderer/live-talk.js) joins the detector, the
+transcriber and the wake matcher. The page wiring is F4.
 
 ```text
-off ──button on──► waiting for wake ──"Hi Yidhari"──► greeting ──► follow-up window
- ▲                      ▲                                             │
- └──button off──────────┴───────── timeout (~8 s) or message sent ────┘
+off ──start──► starting ──mic open──► waiting ──wake phrase──► listening
+ ▲                                       ▲                         │
+ └────────────stop (any state)───────────┴── message sent or timeout (8 s)
 ```
 
-- The mic is **muted while she speaks**, so she never wakes herself or hears her
-  own voice.
-- The button is **off by default**. Its state is always shown in text and with a
-  🔴 indicator. Turning it off releases the microphone at once.
+| State | What happens to an utterance |
+| --- | --- |
+| `waiting` | Transcribed locally, only to look for the wake phrase. Anything else is dropped: never shown, logged or passed on |
+| `listening` | It is the follow-up message, sent with the address from the wake phrase. Another wake phrase wakes her again, with its own address |
+
+- **Wake.** `onWake({ address, request })` asks the page to greet back. If the
+  wake phrase carries a request ("Hi Yidhari, what's the time?"), it is sent at
+  once as the message, with no listening window.
+- **Follow-up window.** 8 s (`FOLLOW_UP_MS`). It is paused while she speaks,
+  so it starts when her greeting ends. When it runs out, she goes back to
+  waiting, and the status line says so.
+- **Muted while she speaks.** `setSpeaking(true)` throws away any utterance in
+  progress and ignores frames until `setSpeaking(false)`, so she never hears or
+  wakes herself.
+- **Audio.** Each utterance goes to `/stt` as 16 kHz WAV, whatever the
+  microphone's rate. Transcriptions run one at a time, in order.
+- **Stop.** Releases the microphone at once. Results that arrive after a stop
+  are ignored. A stop while the permission prompt is open releases the
+  microphone as soon as it is granted.
+- **Errors.** A denied microphone uses the same messages as 🎤 Talk. A failed
+  transcription is reported in the status line, and live talk keeps listening.
+- **Status line.** It never shows what was said while waiting.
+
+### Button and greeting (F4, planned)
+
+- The **🎙️ Talk with Yidhari** button is **off by default**. Its state is
+  always shown in text and with a 🔴 indicator. Turning it off releases the
+  microphone at once.
 - The greeting is a **fixed line** with a gesture, and no LLM call, like the
   page-open greeting.
 - The push-to-talk hotkey stays in #69. #352 delivers the hands-free half of #69.

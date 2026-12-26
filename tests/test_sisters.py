@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +17,7 @@ from controller.sisters import (
     clean_registration,
     ticket_from_branch,
 )
-from controller.mcp_server import listen_forever, registration
+from controller.mcp_server import agent_cwd, listen_forever, registration, session_branch
 
 TOKEN_A = "a" * 16
 TOKEN_B = "b" * 16
@@ -182,6 +184,53 @@ class RegistrationPayloadTests(unittest.TestCase):
     def test_a_malformed_paseo_id_is_left_out(self):
         payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})
         self.assertIsNone(payload["paseo"])
+
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@unittest.skipUnless(Path("/proc/self/cwd").exists(), "reads /proc (Linux only)")
+class SessionBranchTests(unittest.TestCase):
+    """27 Dec: hosts start MCP servers in the project root, so every sister in a
+    worktree was labelled with the main checkout's branch."""
+
+    def test_the_folder_of_a_running_process(self):
+        with tempfile.TemporaryDirectory() as folder:
+            child = subprocess.Popen(["sleep", "5"], cwd=folder)
+            try:
+                self.assertEqual(agent_cwd(child.pid), os.path.realpath(folder))
+            finally:
+                child.kill()
+                child.wait()
+
+    def test_a_gone_process_has_no_folder(self):
+        child = subprocess.Popen(["true"])
+        child.wait()
+        self.assertIsNone(agent_cwd(child.pid))
+
+    def test_by_default_the_folder_is_the_parents_not_the_servers_own(self):
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run(
+                [sys.executable, "-c", "from controller.mcp_server import agent_cwd; print(agent_cwd())"],
+                cwd=folder, capture_output=True, text=True, check=True,
+                env={**os.environ, "PYTHONPATH": here},
+            )
+        self.assertEqual(done.stdout.strip(), os.path.realpath(here))
+
+    def test_the_branch_comes_from_the_agents_worktree(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _git(folder, "init", "-q", "-b", "feat/77-own-worktree")
+            _git(folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", "start")
+            self.assertEqual(session_branch(lambda: folder), "feat/77-own-worktree")
+
+    def test_an_unknown_agent_folder_falls_back_to_the_servers_own(self):
+        own = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(session_branch(lambda: None), own)
 
 
 class ListenSocketTests(unittest.IsolatedAsyncioTestCase):

@@ -184,6 +184,23 @@ def current_branch(cwd=None):
     return done.stdout.strip() or None
 
 
+def agent_cwd(pid=None):
+    """The folder the agent works in: its process's working directory (Linux).
+
+    Hosts start MCP servers in the project root, so a sister in a worktree is
+    found by her agent's folder, the parent process's, not the server's own.
+    None if it can't be read."""
+    try:
+        return os.readlink(f"/proc/{pid or os.getppid()}/cwd")
+    except OSError:
+        return None
+
+
+def session_branch(read_cwd=agent_cwd):
+    """The branch of the agent's folder, else of the server's own folder."""
+    return current_branch(read_cwd())
+
+
 def _names_us(values):
     return any(CHANNEL_NAME in value.split(",") for value in values)
 
@@ -491,7 +508,7 @@ async def _run(server, socket_path, session, source, channel):
     from mcp.server.stdio import stdio_server
 
     def who():
-        return registration(session, source, branch=current_branch(), channel=channel)
+        return registration(session, source, branch=session_branch(), channel=channel)
 
     low = server._mcp_server  # FastMCP.run_stdio_async, plus the channel capability
     async with stdio_server() as (read_stream, write_stream):

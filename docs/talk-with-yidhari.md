@@ -435,6 +435,17 @@ line closes   → she is unregistered
   sends with `say` and `report`. `source` is her provider, from the host's
   `--name` (`Claude Code`, `Codex`, …). `paseo` is `PASEO_AGENT_ID` when it is
   a valid Paseo agent ID. `channel` stays `false` until R3.
+- **Her branch.** The branch is read in the folder her agent works in, which
+  is the working directory of the server's parent process. Hosts start MCP
+  servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
+  every sister working in a worktree was labelled with the main checkout's
+  branch (`feat/353-label-agent-id`). When the parent's folder can't be read
+  (outside Linux, or the parent has gone), the server's own folder is used.
+  The parent's folder is read again at each branch check, so moving her agent
+  to a worktree that changes the process folder (such as `EnterWorktree`) is
+  followed. A shell `cd` inside her session is not followed, because it doesn't
+  move the agent's process. Servers started before this fix keep the old
+  label until the session reconnects its MCP servers.
 - **Her ticket.** `ticket` comes from the git branch. A tracker's project key
   is kept, so tickets from two trackers never share a name:
 

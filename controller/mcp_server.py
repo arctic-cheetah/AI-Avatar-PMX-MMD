@@ -264,13 +264,14 @@ def registration(session, source, branch=None, env=None, channel=False):
     env = os.environ if env is None else env
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
+    paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
     return {
         "tool": "listen",
         "session": session,
         "source": source,
         "ticket": ticket,
-        "label": sister_label(source, session, branch),
-        "paseo": paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None,
+        "label": sister_label(source, session, branch, paseo),
+        "paseo": paseo,
         "channel": bool(channel),
     }
 

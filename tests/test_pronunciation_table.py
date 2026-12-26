@@ -11,8 +11,8 @@ Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words 
 import importlib.util
 import unittest
 
-from controller.kokoro_worker import (HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned, needs_respelling,
-                                     respell_phonemes)
+from controller.kokoro_worker import (ESPEAK_READINGS, HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned,
+                                     needs_respelling, respell_phonemes)
 import test_contours  # the module, not its TestCase class, so its tests do not run twice here
 
 
@@ -46,6 +46,7 @@ class PronunciationTableTests(unittest.TestCase):
         self.assertEqual(PRONUNCIATIONS['comparison'], 'kəmpˈɛɹːɪsən')
         self.assertEqual(PRONUNCIATIONS['comparisons'], 'kəmpˈɛɹːɪsənz')
         self.assertEqual(PRONUNCIATIONS['idhari'], 'iːdhˈɑːɹɹi')
+        self.assertEqual(set(ESPEAK_READINGS), set(PRONUNCIATIONS))
         for word, phonemes in PRONUNCIATIONS.items():
             with self.subTest(word=word):
                 self.assertEqual(word, word.lower())
@@ -228,6 +229,11 @@ class HeteronymTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec('kokoro_onnx'), 'kokoro_onnx is not installed (.venv-kokoro)')
 class RealEspeakTests(unittest.TestCase):
+    def test_the_table_knows_espeaks_readings(self):
+        from kokoro_onnx.tokenizer import Tokenizer
+        tokenizer = Tokenizer()
+        self.assertEqual({word: tokenizer.phonemize(word, 'en-us') for word in ESPEAK_READINGS}, ESPEAK_READINGS)
+
     def test_the_nickname_with_real_espeak(self):
         from kokoro_onnx.tokenizer import Tokenizer
         tokenizer = Tokenizer()

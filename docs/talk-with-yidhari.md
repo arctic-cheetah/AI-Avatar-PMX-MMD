@@ -1,7 +1,7 @@
 # 🎙️ Talk with Yidhari: live mic, wake phrase and sister routing
 
-> **Status:** step 1 (#352) is built through F4: the button, the wake phrase and
-> the follow-up work, but have not yet been measured on a real microphone (F5).
+> **Status:** step 1 (#352) is built through F4. The button, the wake phrase and
+> the follow-up are unit-tested, but not yet tried on a real microphone (F5).
 > Sister routing,
 > [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), is
 > still a design. Tracked in

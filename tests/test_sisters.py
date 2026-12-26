@@ -66,14 +66,14 @@ class CleanRegistrationTests(unittest.TestCase):
     def test_a_good_registration_is_kept(self):
         self.assertEqual(clean_registration(self.good()), {
             "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
-            "paseo": PASEO_ID, "channel": False, "muse": None,
+            "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None,
         })
 
     def test_optional_fields_may_be_missing(self):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
                                 "label": "Yidhari Coding agent · session aaaaaa",
-                                "paseo": None, "channel": False, "muse": None})
+                                "paseo": None, "channel": False, "muse": None, "copilot": None})
 
     def test_a_project_ticket_is_accepted_in_capitals(self):
         self.assertEqual(clean_registration(self.good(ticket="web-77"))["ticket"], "WEB-77")
@@ -83,6 +83,7 @@ class CleanRegistrationTests(unittest.TestCase):
             {"session": "nope"}, {"session": None}, {"ticket": "abc"}, {"ticket": "0"},
             {"ticket": "1234567"}, {"ticket": "A-1"}, {"ticket": "OPS-"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
             {"muse": "not-a-uuid"}, {"muse": 7},
+            {"copilot": "not-a-uuid"}, {"copilot": 7},
             {"label": "x" * 81}, {"source": 3},
         ):
             with self.assertRaises(ValueError, msg=bad):
@@ -178,7 +179,7 @@ class RegistrationPayloadTests(unittest.TestCase):
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
                                    "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
-                                   "paseo": PASEO_ID, "channel": False, "muse": None})
+                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})

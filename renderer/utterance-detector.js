@@ -15,6 +15,8 @@
 /** Frame length the browser side feeds levels at (ms). */
 export const FRAME_MS = 20;
 const SILENCE_DB = -100;
+/** The most time one frame may move the floor by, after a gap such as her speaking (ms). */
+const MAX_FLOOR_STEP_MS = 100;
 
 export const DETECTOR_DEFAULTS = Object.freeze({
   calibrateMs: 500, // first frames only learn the noise floor
@@ -24,7 +26,8 @@ export const DETECTOR_DEFAULTS = Object.freeze({
   endMs: 700, // quiet this long before it ends
   minUtteranceMs: 400, // shorter ones are dropped, like push-to-talk's MIN_RECORD_MS
   maxUtteranceMs: 30_000, // like push-to-talk's MAX_RECORD_SECONDS
-  floorRiseDbPerSec: 2, // the floor creeps up slowly and falls at once
+  floorRiseDbPerSec: 2, // the floor creeps up slowly...
+  floorFallDbPerSec: 20, // ...and falls faster, but one silent frame cannot wipe it
 });
 
 const finiteDb = (db) => (Number.isFinite(db) ? Math.min(0, Math.max(SILENCE_DB, db)) : SILENCE_DB);
@@ -44,6 +47,7 @@ export class UtteranceDetector {
     Object.assign(this, DETECTOR_DEFAULTS, options);
     this.floor = null;
     this.calibrateFrom = null;
+    this.lastNow = null;
     this.reset();
   }
 
@@ -64,18 +68,23 @@ export class UtteranceDetector {
   feed(level, now) {
     const db = finiteDb(level);
     this.calibrateFrom ??= now;
+    const elapsed = this.lastNow === null ? FRAME_MS : Math.min(MAX_FLOOR_STEP_MS, Math.max(0, now - this.lastNow));
+    this.lastNow = now;
     if (now - this.calibrateFrom < this.calibrateMs) {
       this.floor = this.floor === null ? db : this.floor * 0.8 + db * 0.2;
       return null;
     }
     const loud = db >= this.threshold;
-    return this.speaking ? this.whileSpeaking(db, loud, now) : this.whileQuiet(db, loud, now);
+    return this.speaking ? this.whileSpeaking(db, loud, now) : this.whileQuiet(db, loud, now, elapsed);
   }
 
-  whileQuiet(db, loud, now) {
+  whileQuiet(db, loud, now, elapsed) {
     if (!loud) {
       this.candidateSince = null;
-      this.floor = db < this.floor ? db : Math.min(db, this.floor + (this.floorRiseDbPerSec * FRAME_MS) / 1000);
+      this.floor ??= db; // no calibration
+      const rise = (this.floorRiseDbPerSec * elapsed) / 1000;
+      const fall = (this.floorFallDbPerSec * elapsed) / 1000;
+      this.floor = Math.max(this.floor - fall, Math.min(db, this.floor + rise));
       return null;
     }
     this.candidateSince ??= now;
@@ -172,20 +181,22 @@ export class PcmRecorder {
     this.cancel();
   }
 
-  /** Samples held now. */
-  get buffered() {
-    return this.chunks.reduce((total, chunk) => total + chunk.length, 0);
-  }
-
   /** Add samples; they are copied, since browsers reuse their audio buffers. */
   push(samples) {
     if (!this.recording) {
-      this.chunks.push(samples.slice());
-      while (this.chunks.length > 1 && this.buffered - this.chunks[0].length >= this.preRoll) this.chunks.shift();
+      this.keep(samples.slice());
+      while (this.chunks.length > 1 && this.buffered - this.chunks[0].length >= this.preRoll) {
+        this.buffered -= this.chunks.shift().length;
+      }
       return;
     }
     const room = this.max - this.buffered;
-    if (room > 0) this.chunks.push(samples.slice(0, room));
+    if (room > 0) this.keep(samples.slice(0, room));
+  }
+
+  keep(chunk) {
+    this.chunks.push(chunk);
+    this.buffered += chunk.length;
   }
 
   begin() {
@@ -194,9 +205,10 @@ export class PcmRecorder {
     for (let i = this.chunks.length - 1; i >= 0 && keep > 0; i -= 1) {
       const chunk = this.chunks[i];
       kept.unshift(chunk.length > keep ? chunk.slice(chunk.length - keep) : chunk);
-      keep -= chunk.length;
+      keep -= Math.min(keep, chunk.length);
     }
     this.chunks = kept;
+    this.buffered = this.preRoll - keep;
     this.recording = true;
   }
 
@@ -214,6 +226,8 @@ export class PcmRecorder {
   /** Drop everything, recording or not. */
   cancel() {
     this.chunks = [];
+    /** Samples held now: a running count, so a push never walks every chunk. */
+    this.buffered = 0;
     this.recording = false;
   }
 }

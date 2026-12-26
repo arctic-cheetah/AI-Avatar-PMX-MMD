@@ -15,10 +15,13 @@
 // Ohayou as base.en writes it too: "Ohayu", "Ohaiyo" (#352 F5).
 const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohai?y(?:ou|o|ō|u)(?:\s+gozaimasu)?)`;
 /** Her whole name, with an optional honorific; a possessive ("Yidhari's") is not a call. */
-// Whisper sometimes adds "'s" at the very end ("Hi Yidhari's."); only there is it still a call.
-const NAME = String.raw`y?idhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?:['’]s(?=[\s.,!?…]*$))?(?![\p{L}\p{N}'’])`;
-const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}`, 'iu');
-const BARE = new RegExp(String.raw`^${NAME}`, 'iu');
+const NAME = String.raw`y?idhari(?:[\s\-–]?(?:chan|san|sama|senpai))?`;
+const NAME_END = String.raw`(?![\p{L}\p{N}'’])`;
+// Whisper sometimes adds "'s" at the very end ("Hi Yidhari's."). After a greeting that is still
+// a call; on its own, "Yidhari's." answers "whose?" (#361 review).
+const STRAY_S = String.raw`(?:['’]s(?=[\s.,!?…]*$))?`;
+const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}${STRAY_S}${NAME_END}`, 'iu');
+const BARE = new RegExp(String.raw`^${NAME}${NAME_END}`, 'iu');
 /** After her name alone, a call ends or carries on after punctuation: "Yidhari!", "Yidhari, run the tests". */
 const CALL_END = /^(?:$|[,.!?…:;])/u;
 /** A ticket number from 1 to 999999, not part of a time, percentage, fraction, range or decimal. */

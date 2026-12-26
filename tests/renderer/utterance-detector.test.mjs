@@ -159,3 +159,65 @@ test('cancel drops a recording, and finish without begin gives nothing', () => {
   assert.equal(recorder.recording, false);
   assert.equal(recorder.finish().length, 0);
 });
+
+// Review follow-ups on #356.
+/** Feed one level per frame of frameMs; return the detector's events. */
+function feedAt(detector, frameMs, plan, start = 0) {
+  const events = [];
+  let now = start;
+  for (const [db, ms] of plan) {
+    for (let t = 0; t < ms; t += frameMs) {
+      const event = detector.feed(db, now);
+      if (event) events.push(event);
+      now += frameMs;
+    }
+  }
+  return events;
+}
+
+test('one silent frame does not wipe a learnt hum and start a false utterance', () => {
+  const { events } = run(new UtteranceDetector(), [[-40, 2000], [-100, FRAME_MS], [-40, 5000]]);
+  assert.deepEqual(events, []);
+});
+
+test('the floor still follows a room that gets quieter, within a few seconds', () => {
+  const detector = new UtteranceDetector();
+  const { events } = run(detector, [[-30, 2000], [-65, 3000], [-45, 1000], [-65, 2000]]);
+  assert.deepEqual(events.map((e) => e.type), ['start', 'end'], 'soft speech is heard once the fan is off');
+});
+
+test('the floor moves by elapsed time, not by the number of frames', () => {
+  const floors = [10, 20, 40].map((frameMs) => {
+    const detector = new UtteranceDetector();
+    feedAt(detector, frameMs, [[-60, 1000], [-50, 2000]]);
+    return detector.floor;
+  });
+  for (const floor of floors) assert.ok(Math.abs(floor - -56) < 0.2, `2 dB/s for 2 s from -60, got ${floors}`);
+});
+
+test('a long gap between frames, as while she speaks, does not let one silent frame wipe the floor', () => {
+  const detector = new UtteranceDetector();
+  const { now } = run(detector, [[-40, 2000]]);
+  detector.feed(-100, now + 10_000);
+  const { events } = run(detector, [[-40, 5000]], now + 10_000 + FRAME_MS);
+  assert.deepEqual(events, []);
+});
+
+test('without calibration the first quiet frame sets the floor', () => {
+  const detector = new UtteranceDetector({ calibrateMs: 0 });
+  const { events } = run(detector, [[-60, 1000], [VOICE, 800], [-60, 1000]]);
+  assert.deepEqual(events.map((e) => e.type), ['start', 'end']);
+  assert.ok(Number.isFinite(detector.floor));
+});
+
+test('recording keeps a running count instead of adding up every chunk on each push', () => {
+  const recorder = new PcmRecorder({ sampleRate: 48_000 });
+  recorder.begin();
+  for (let i = 0; i < 100; i += 1) recorder.push(new Float32Array(960));
+  assert.equal(recorder.buffered, 96_000);
+  recorder.chunks.reduce = () => { throw new Error('walked every chunk'); };
+  recorder.push(new Float32Array(960));
+  assert.equal(recorder.buffered, 96_960);
+  assert.equal(recorder.finish().length, 96_960);
+  assert.equal(recorder.buffered, 0);
+});

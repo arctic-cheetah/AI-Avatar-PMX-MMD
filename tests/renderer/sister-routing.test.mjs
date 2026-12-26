@@ -53,7 +53,8 @@ test('each result has a plain status', () => {
   assert.equal(routedStatus({ result: 'sent', label }), `Sent to ${label} · she'll answer when she sees it`);
   assert.equal(routedStatus({ result: 'queued', label }), `Queued for ${label} · after her current turn`);
   assert.equal(routedStatus({ result: 'answered' }), 'Answer sent');
-  assert.equal(routedStatus({ result: 'choose', sisters: [SISTER_A, SISTER_B] }), 'Which of me? Pick a sister in To and press Send');
+  assert.equal(routedStatus({ result: 'choose', sisters: [SISTER_A, SISTER_B] }), `Which of me? ${SISTER_A.label}, ${SISTER_B.label} · pick one in To and press Send`);
+  assert.equal(routedStatus({ result: 'choose', sisters: [] }), 'Which of me? Pick a sister in To and press Send');
   assert.equal(routedStatus({ result: 'none', reason: 'no-match' }, { address: '57' }), 'No sister on ticket 57 is listening · it stayed here');
   assert.equal(routedStatus({ result: 'none', reason: 'gone' }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'gone', label }), 'That sister has gone · it stayed here');

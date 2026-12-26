@@ -30,3 +30,21 @@ The contact is smaller for a matching shrug, shake or nod.
 
 Run `node --test tests/renderer/poke-motion.test.mjs` for all gesture pairs,
 both sides and the return to a moving pose.
+
+## Fixed speech and priority
+
+A page subscribes with `{"type":"pokes"}`. Readiness is false without a
+speech worker and during greeting or agent synthesis, including gaps.
+A request names a region and a positive integer reference. The bridge
+looks up the phrase and mood itself and returns only the reference and a
+live clip ID, or null on failure. A normal turn can discard the request.
+No prompt, chat bubble, replay entry or model call is created.
+
+Clips use the configured speech worker and the existing live directory,
+cleared on bridge startup. The first request can take longer. Local Kokoro
+starts preparing the nine clips one at a time when a page subscribes and
+yields to normal speech. Edge synthesises on demand only. Restart the
+bridge to refresh the cache after changing the voice or the table.
+
+Run `.venv/bin/python -m unittest tests.test_pokes` and
+`node --test tests/renderer/poke-bridge.test.mjs` for the protocol.

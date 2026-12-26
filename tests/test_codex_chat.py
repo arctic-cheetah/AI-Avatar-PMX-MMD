@@ -146,7 +146,7 @@ class CodexChatTests(unittest.IsolatedAsyncioTestCase):
         await self.eventually(lambda: len(self.submissions) == count + 1)
         return self.submissions[-1]["input"][0]["text"]
 
-    async def test_one_note_per_source_and_approval_state_then_paseo_tags(self):
+    async def test_each_approval_change_resets_voice_and_typed_notes(self):
         await self.start()
         self.assertEqual(await self.routed_text("one"), framed("one", "voice"))
         self.assertEqual(await self.routed_text("two"), "[Yidhari avatar · voice · approvals off]\n\ntwo")
@@ -156,8 +156,11 @@ class CodexChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.routed_text("five", "typed", True), framed("five", "typed", True))
         self.assertEqual(await self.routed_text("six", "typed", True),
                          "[Yidhari avatar · typed · approvals on]\n\nsix")
-        self.assertEqual(await self.routed_text("seven"),
-                         "[Yidhari avatar · voice · approvals off]\n\nseven")
+        self.assertEqual(await self.routed_text("seven"), framed("seven", "voice"))
+        self.assertEqual(await self.routed_text("eight", "typed", True), framed("eight", "typed", True))
+        self.assertEqual(await self.routed_text("nine", approval=True), framed("nine", "voice", True))
+        self.assertEqual(await self.routed_text("ten", approval=True),
+                         "[Yidhari avatar · voice · approvals on]\n\nten")
 
     async def test_every_overrides_a_previous_tag_and_reattaching_resets_notes(self):
         first = await self.start()

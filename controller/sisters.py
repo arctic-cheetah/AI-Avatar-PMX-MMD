@@ -13,6 +13,7 @@ and nothing in a registration can name another session or another host.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -47,7 +48,16 @@ MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 COPILOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 # Antigravity / Gemini conversation IDs are UUIDs too (#363).
 GEMINI_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot", "gemini")
+# Claude Code gives its MCP servers CLAUDE_CODE_SESSION_ID; a standalone Codex
+# listener knows its CODEX_THREAD_ID (#387). Both are UUIDs.
+CLAUDE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+CODEX_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# "sister" is her stable ID (#387). The raw claude and codex IDs only derive it
+# and are never kept, so a resume ID never reaches the page or a saved chat.
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot", "gemini", "sister")
+# Which ID names her, best first: the one that outlives the most restarts.
+SISTER_ID_ORDER = ("paseo", "muse", "copilot", "gemini", "claude", "codex", "session")
+SISTER_ID_LENGTH = 16  # hex digits of the hash: a key for the page, not a secret
 
 # A running copilot-runtime claims its session with inuse.<pid>.hold in the
 # session's dir; while the holder lives, the CLI refuses to resume it (#363).
@@ -134,6 +144,30 @@ def sister_label(source, session, branch=None, paseo=None, muse=None, gemini=Non
     return head + tail
 
 
+def sister_id(ids):
+    """#387: her stable ID, an opaque hash of the best host ID she has.
+
+    Paseo first, then the host's own conversation (Muse, Copilot, Gemini,
+    Claude Code, Codex), else the session token, which is new each time her
+    MCP server starts. The kind is hashed in, so one UUID from two hosts names
+    two sisters. Hashing keeps resume IDs out of the page and saved chats."""
+    for kind in SISTER_ID_ORDER:
+        value = ids.get(kind)
+        if value:
+            digest = hashlib.sha256(f"yidhari-sister:{kind}:{value}".encode()).hexdigest()
+            return digest[:SISTER_ID_LENGTH]
+    raise ValueError("a sister needs at least a session")
+
+
+def _host_id(request, name, pattern, what):
+    value = request.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(f"{name} must be a {what}")
+    return value.lower()
+
+
 def clean(text):
     """Drop control and format characters, then collapse whitespace. Line breaks
     and tabs are control characters too, but they separate words."""
@@ -162,7 +196,7 @@ def _label(value):
 
 
 def clean_registration(request):
-    """Check a listen request; return its nine fields or raise ValueError."""
+    """Check a listen request; return its ten fields or raise ValueError."""
     session = request.get("session")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("session must be 16 to 32 lowercase hex digits")
@@ -193,6 +227,10 @@ def clean_registration(request):
         if not isinstance(gemini, str) or not GEMINI_ID.fullmatch(gemini):
             raise ValueError("gemini must be a Gemini conversation ID")
         gemini = gemini.lower()
+    claude = _host_id(request, "claude", CLAUDE_ID, "Claude Code session ID")
+    codex = _host_id(request, "codex", CODEX_ID, "Codex thread ID")
+    sister = sister_id({"paseo": paseo, "muse": muse, "copilot": copilot, "gemini": gemini,
+                        "claude": claude, "codex": codex, "session": session})
     return {
         "session": session,
         "source": source,
@@ -203,6 +241,7 @@ def clean_registration(request):
         "muse": muse,
         "copilot": copilot,
         "gemini": gemini,
+        "sister": sister,
     }
 
 

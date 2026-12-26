@@ -234,7 +234,27 @@ changing the catalog, since hosts read tool lists once per session. An unknown
 mood is refused before it reaches the bridge.
 
 `say` text goes through the same tag parser as LLM replies, so inline tags such
-as `[relieved]` work and unknown brackets are dropped. `mood` is the mood for
+as `[relieved]` work and unknown brackets are dropped.
+
+### Gentle moods: inline strength (#351)
+
+An inline tag can carry its own strength from 0 to 1: `[soft-smile:0.5] Done.
+[thinking:0.4] One more check.` The strength for a tag without `:n` depends on
+the tool:
+
+| Tool | `[mood]` without `:n` | `[mood:n]` |
+| --- | --- | --- |
+| `say` | The call's `weight` argument (`1.0` when it is not given). | `n` wins over `weight`. |
+| `report` narration | Full strength (`1.0`). `report` has no `weight` argument. | `n` is used. |
+
+So `say(text="[happy] Hi.", weight=0.5)` shows `happy` at `0.5`, and
+`say(text="[happy:0.3] Hi.", weight=0.8)` shows it at `0.3`. Without a `weight`
+and without `:n` nothing changes (`1.0`). `weight` still sets the strength of
+the optional start `mood`. Quiet moods at a soft weight (about 0.4 to 0.6) are
+the default; use full strength only when the words carry that feeling. In
+`report` narration, write `[mood:0.5]` for a gentle expression. The new
+`get_avatar_state` field `target_weight` shows the result.
+ `mood` is the mood for
 the start of the text. Mood names are checked against
 [expressions.json](../renderer/expressions.json). Old names of renamed moods,
 such as `sad-v2`, still work in inline tags and on the agent socket. The MCP

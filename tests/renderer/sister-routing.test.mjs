@@ -46,9 +46,15 @@ test('a muse sister is a known adapter (#363)', () => {
   assert.deepEqual(parseSisters({ type: 'sisters', chat: false, sisters: [muse] }).sisters, [muse]);
 });
 
+test('a copilot sister is a known adapter (#363)', () => {
+  const copilot = { session: 'd'.repeat(16), label: 'Yidhari Copilot · feat/363-x', ticket: '363', source: 'Copilot', adapter: 'copilot' };
+  assert.deepEqual(parseSisters({ type: 'sisters', chat: false, sisters: [copilot] }).sisters, [copilot]);
+});
+
 test('a routed reply is checked', () => {
   assert.equal(parseRouted({ type: 'routed', ref: 'r1', result: 'sent', label: 'Yidhari X', session: A }).result, 'sent');
   assert.deepEqual(parseRouted({ type: 'routed', ref: 'r1', result: 'choose', sisters: [SISTER_A] }).sisters, [SISTER_A]);
+  assert.equal(parseRouted({ type: 'routed', ref: 'r1', result: 'live', label: 'Yidhari Copilot' }).result, 'live');
   assert.throws(() => parseRouted({ type: 'routed', ref: 'r1', result: 'teleported' }));
   assert.throws(() => parseRouted({ type: 'routed', ref: 7, result: 'sent' }));
 });
@@ -64,8 +70,9 @@ test('each result has a plain status', () => {
   assert.equal(routedStatus({ result: 'none', reason: 'gone' }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'gone', label }), 'That sister has gone · it stayed here');
   assert.equal(routedStatus({ result: 'none', reason: 'no-sisters' }), 'No sister is listening · it stayed here');
-  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel, through Paseo or in Muse`);
+  assert.equal(routedStatus({ result: 'no-adapter', label }), `I can't reach ${label} · start her as a channel, through Paseo, in Muse or with a Copilot session ID`);
   assert.equal(routedStatus({ result: 'error', message: 'agent not found' }), "Couldn't send: agent not found");
+  assert.equal(routedStatus({ result: 'live', label }), `${label} is live in a Copilot chat · talk to her there, or wait until it closes · it stayed here`);
 });
 
 test('who gets a message: an address, then the picker, then chat', () => {

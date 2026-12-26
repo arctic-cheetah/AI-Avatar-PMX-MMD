@@ -1,11 +1,12 @@
 """Delivery (#353 R3): send a routed message to the one sister R2 picked.
 
-Three adapters. A sister started as a Claude Code channel gets the message
+Four adapters. A sister started as a Claude Code channel gets the message
 down her listening line, and her mcp_server.py turns it into a channel event.
 A sister with a Paseo agent ID gets it through `paseo send`, queued behind
 her current turn. A Muse sister (#363) gets the same framed prompt through
-`muse session-message send`, on stdin, also queued. A message is never
-sent to any other sister.
+`muse session-message send`, on stdin, also queued. A Copilot sister (#363)
+gets it as a new turn on her session through `copilot --resume <id> -p @file`.
+A message is never sent to any other sister.
 Docs: docs/talk-with-yidhari.md (R3 · Delivery).
 """
 
@@ -20,7 +21,15 @@ import secrets
 import shutil
 import tempfile
 
-from controller.sisters import MUSE_ID, PASEO_ID, TICKET, clean, resolve
+from controller.sisters import (
+    COPILOT_ID,
+    MUSE_ID,
+    PASEO_ID,
+    TICKET,
+    clean,
+    copilot_session_live,
+    resolve,
+)
 from controller.utterances import SESSION_ID
 
 MAX_MESSAGE = 4000  # characters in one routed message
@@ -29,6 +38,11 @@ VIA = ("voice", "typed")
 MAX_ROUTING = 8  # messages one page may have on their way at once
 PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
 MUSE_TIMEOUT = 15.0  # seconds for one `muse session-message send`
+COPILOT_TIMEOUT = 120.0  # seconds for one `copilot -p` turn, which runs a model
+# Explicit dispatch order (#363 / #392 review): live native doors first
+# (Claude Code channel, live Muse queue, live Paseo-managed queue), then idle
+# standalone Copilot --resume (which cannot reach a live chat).
+ADAPTER_ORDER = ("channel", "muse", "paseo", "copilot")
 REF = re.compile(r"[A-Za-z0-9_-]{1,32}")  # the page's own name for one routed message
 NOTES = ("once", "every")  # #372: how often the full note goes to a queued sister
 # The words may hold a bracketed line of their own, such as a copied tag.
@@ -69,6 +83,10 @@ class PaseoError(Exception):
 
 class MuseError(Exception):
     """`muse session-message send` could not queue the message."""
+
+
+class CopilotError(Exception):
+    """`copilot --resume <id> -p` could not be queued."""
 
 
 def clean_message(text, via):
@@ -193,14 +211,67 @@ async def run_muse(session_id, prompt, muse=None, env=None, timeout=MUSE_TIMEOUT
     raise MuseError(detail or fallback)
 
 
+async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILOT_TIMEOUT):
+    """Queue a turn for one Copilot session (#363). `copilot --resume <id>` has
+    no push into a live window: it starts a headless run that appends the turn
+    to that session's history, like `paseo send`. The prompt goes in a private
+    file, attached as `-p @file`, so only "@path" shows in the process list —
+    a bare `-p <text>` would expose it and `-p -` does not read stdin
+    (spiked 2026-12-27, Copilot CLI 1.0.129)."""
+    if not isinstance(session_id, str) or not COPILOT_ID.fullmatch(session_id):
+        raise CopilotError("not a Copilot session ID")  # it goes on the command line
+    copilot = copilot or shutil.which("copilot")
+    if not copilot:
+        raise CopilotError("copilot is not installed")
+    env = dict(os.environ if env is None else env)
+    env.pop("COPILOT_SESSION_ID", None)  # the message is from a person, not from a session
+    fd, path = tempfile.mkstemp(prefix="yidhari-route-", suffix=".txt")  # mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(prompt)
+        try:
+            process = await asyncio.create_subprocess_exec(
+                copilot, "--resume", session_id, "-p", f"@{path}",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, env=env,
+            )
+        except OSError as error:
+            raise CopilotError(f"cannot run copilot ({error.strerror or error})") from None
+        try:
+            _, err = await asyncio.wait_for(process.communicate(), timeout)
+        except asyncio.TimeoutError:
+            await _stop(process)
+            raise CopilotError(f"copilot did not answer in time ({timeout:g} s)") from None
+        except BaseException:  # cancelled: the page went away, and its prompt file goes too
+            await _stop(process)
+            raise
+        if process.returncode != 0:
+            full_err = clean(err.decode("utf-8", errors="replace"))
+            if "SessionInUseError" in full_err:
+                # A hold appeared after the page's live check: say what it means.
+                detail = "her Copilot chat is holding the session live"
+            else:
+                detail = full_err[:200]
+            raise CopilotError(detail or f"copilot exited with {process.returncode}")
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
 async def _queued(registry, session, target, sender, error, adapter, text, via,
-                  approval, note, message_id):
-    """The Paseo approval flow (#372), shared by Paseo and Muse: the full
-    framed note once, then a short tag, one message at a time in order."""
+                  approval, note, message_id, live=None):
+    """The Paseo approval flow (#372), shared by Paseo, Muse and Copilot: the
+    full framed note once, then a short tag, one message at a time in order.
+    live (only Copilot passes one) says the session is held by a running host:
+    --resume cannot touch it, so the message stays undelivered but honestly."""
     key = (via, bool(approval))
     async with registry.lock(session):  # else a slow call is overtaken by the next
         if registry.get(session) is None:
             return {"result": "gone"}  # she left while this one waited
+        if live is not None and live(target):
+            return {"result": "live", "adapter": adapter, "id": message_id}
         full = note == "every" or not registry.has_note(session, key)
         prompt = framed(text, via, approval, short=not full)
         try:
@@ -213,11 +284,14 @@ async def _queued(registry, session, target, sender, error, adapter, text, via,
 
 
 async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=run_muse,
-                  approval=False, note="once"):
+                  send_copilot=run_copilot, approval=False, note="once",
+                  copilot_live=copilot_session_live):
     """Send one message to that sister. Returns {"result": sent | queued |
-    no-adapter | gone | error, ...}; it never tries another sister. approval
-    and note are #372: whether the user declared approval, and whether her full
-    note goes once (then a tag) or with every message."""
+    live | no-adapter | gone | error, ...}; it never tries another sister.
+    approval and note are #372: whether the user declared approval, and whether
+    her full note goes once (then a tag) or with every message. copilot_live
+    (#363) checks her session is not held by a running copilot-runtime:
+    --resume refuses a live session, so "live" answers without spawning one."""
     try:
         text, via = clean_message(text, via)
     except ValueError as error:
@@ -240,6 +314,10 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
     if sister["paseo"]:
         return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
                              "paseo", text, via, approval, note, message_id)
+    if sister.get("copilot"):
+        return await _queued(registry, session, sister["copilot"], send_copilot, CopilotError,
+                             "copilot", text, via, approval, note, message_id,
+                             live=copilot_live)
     if sister["channel"]:
         return {"result": "gone"}  # her line broke while we pushed
     return {"result": "no-adapter"}
@@ -264,7 +342,8 @@ def parse_route(request):
             "approval": approval, "note": note}
 
 
-async def route_message(request, registry, stage, send_paseo=run_paseo, send_muse=run_muse):
+async def route_message(request, registry, stage, send_paseo=run_paseo, send_muse=run_muse,
+                        send_copilot=run_copilot, copilot_live=copilot_session_live):
     """#353 R4: resolve a route frame to one sister and deliver it there.
     Returns the routed frame for the page; raises ValueError for a bad frame."""
     route = parse_route(request)
@@ -280,17 +359,16 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
     if answer["route"] == "none":
         return {**reply, "result": "none", "reason": answer["reason"]}
     result = await deliver(registry, answer["session"], route["text"], route["via"],
-                           send_paseo=send_paseo, send_muse=send_muse,
-                           approval=route["approval"], note=route["note"])
+                           send_paseo=send_paseo, send_muse=send_muse, send_copilot=send_copilot,
+                           approval=route["approval"], note=route["note"], copilot_live=copilot_live)
     return {**reply, **result, "session": answer["session"], "label": answer["label"]}
 
 
 def _adapter(sister):
-    if sister["channel"]:
-        return "channel"
-    if sister.get("muse"):
-        return "muse"
-    return "paseo" if sister["paseo"] else None
+    for name in ADAPTER_ORDER:
+        if sister.get(name):
+            return name
+    return None
 
 
 def sisters_frame(registry, chat):

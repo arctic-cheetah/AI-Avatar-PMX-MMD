@@ -634,7 +634,9 @@ does not break an old page.
   - 🧭 Auto: the sister who spoke last, or "Which of me?";
   - each sister by label.
 
-  Its default is Chat in `--mode llm`, otherwise Auto.
+  Its default is Chat in `--mode llm`, otherwise Auto. While it shows, the
+  chat bar widens from 560 to 720 pixels, so the message box keeps its room.
+  Long labels end in "…".
 - **Addressing by name.**
   - Typing `@57 …` or `@OPS-57 …` sends the rest of the message to that
     ticket, whatever the picker says.

@@ -445,10 +445,10 @@ systemd-run --user --unit=yidhari-codex-363 --collect --same-dir \
 systemctl --user status yidhari-codex-363
 ```
 
-Select **Yidhari Codex CLI · <branch> · <thread suffix>** in **To**.
+Select **Yidhari Codex CLI ·** `branch` **·** `thread suffix` in **To**.
 The last six characters of the Codex thread ID stay the same across
-listener restarts. Without a ticket the label reads **Yidhari Codex CLI ·
-thread <suffix>**. This suffix is only a visual hint. The bridge uses
+listener restarts. Without a ticket the label reads
+`Yidhari Codex CLI · thread abc123` for a thread ending in `abc123`. This suffix is only a visual hint. The bridge uses
 a fresh session token, so select the entry again after a restart. Keep it
 pinned for voice and typed follow-ups. The speech MCP server retains its
 own registration, so Auto can pick the speech-only entry after a reply.
@@ -492,10 +492,14 @@ systemctl --user stop yidhari-codex-363
   `codex app-server proxy` timed out. The control socket accepted a WebSocket
   handshake. On an isolated bridge, routing a synthetic typed message to
   ticket 363 changed this running CLI thread's queue from zero to one. A
-  read-back matched the test marker and safety note. This checks queueing.
-  Verify turn pickup and the microphone separately. The normal tests use a
-  fake Unix WebSocket. To include the real read-only check from a CLI thread,
-  set `YIDHARI_TEST_CODEX=1` when running the tests.
+  read-back matched the test marker and safety note. The queued message
+  then arrived as the next turn in the same CLI conversation.
+- Live voice messages from the avatar reached that conversation too. With
+  the page approval switch on, the first voice turn after reattaching carried
+  the full note. The next carried `[Yidhari avatar · voice · approvals on]`.
+  The approval reset and **Every message** checks used a fake Codex host.
+- The normal tests use a fake Unix WebSocket. To include the real read-only
+  check from a CLI thread, set `YIDHARI_TEST_CODEX=1` when running the tests.
 
 ### Router design (from the spike)
 

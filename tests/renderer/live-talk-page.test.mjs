@@ -163,11 +163,18 @@ test('a wake that arrives while she is replying nods instead of showing a line t
 });
 
 test('live talk cannot start while push-to-talk has the microphone', async (t) => {
+  let deny;
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'navigator', old); else delete globalThis.navigator; });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: {
+    getUserMedia: () => new Promise((_, reject) => { deny = () => reject(new Error('denied')); }),
+  } } });
   const { page, button, live } = open(t);
-  page.nodes.get('#chat-mic').emit('click'); // starting: the permission prompt is open
+  page.nodes.get('#chat-mic').emit('click'); // the permission prompt is open
   assert.equal(button.disabled, true);
   button.emit('click');
   assert.deepEqual(live.calls, []);
-  await new Promise((resolve) => setImmediate(resolve)); // no microphone in tests: back to idle
-  assert.equal(button.disabled, false);
+  deny();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.disabled, false, 'free again once push-to-talk is idle');
 });

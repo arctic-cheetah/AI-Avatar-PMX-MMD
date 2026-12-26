@@ -297,3 +297,15 @@ for (const [name, drop] of [
     assert.equal(routes().at(-1).approval, undefined);
   });
 }
+
+test('an address stays on the message unless it is ambiguous and no question is open: a pin alone would answer the ask', (t) => {
+  const { page, picker, routes, type } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B] });
+  picker.value = B;
+  type('@353 hi');
+  assert.deepEqual([routes().at(-1).address, routes().at(-1).pinned], ['353', undefined], 'only one sister fits');
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B, KEYED] });
+  page.receive({ type: 'agent', kind: 'ask', source: 'Claude Code', id: 'abc123', text: 'Commit?' });
+  type('@353 hi');
+  assert.deepEqual([routes().at(-1).address, routes().at(-1).pinned], ['353', undefined], 'an ask is open');
+});

@@ -308,7 +308,7 @@ input  m  ──route(m)──────► exactly one s ∈ S, or nobody (an
 
 | Input | Goes to |
 | --- | --- |
-| An `ask` is open | The sister who asked (as today) |
+| An `ask` is open and the message names nobody | The sister who asked (as today). A named sister still gets her message |
 | "Hi Yidhari!" or a typed message, no address | The **active** sister: pinned in the UI, otherwise the one who spoke last |
 | "Hi Yidhari-57!" / "Yidhari fifty-seven" | The sister whose ticket is 57. If `57` and `OPS-57` both match, she asks which |
 | Two or more sisters match | She asks "Which of me?" and lists them; nothing is sent until you choose |
@@ -402,7 +402,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | Feature | What it does |
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
-| R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
+| R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
 | R3 · Delivery | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
@@ -466,6 +466,38 @@ line closes   → she is unregistered
   labels.
 - **Nothing is delivered yet.** Messages pushed down the line are only logged
   until R3.
+
+### R2 · The resolver
+
+`resolve()` in `controller/sisters.py` is a pure function. It takes the
+address from the wake matcher (or `@57` typed, in R4), the listening sisters,
+the pinned sister and whether an `ask` is open. It returns exactly one of four
+answers:
+
+| Answer | When |
+| --- | --- |
+| `ask` | An `ask` is open and the message names nobody: it answers the question, as today |
+| `sister` + session | Exactly one sister fits |
+| `choose` + sisters | Two or more fit: she asks "Which of me?" and nothing is sent until you pick one |
+| `none` + reason | Nobody fits: she says why, and the message stays in the chat |
+
+The rules, in order:
+
+1. **An address wins.** "Yidhari fifty-seven" goes to the sister whose ticket
+   is `57`, even while another sister's `ask` is open. A number also matches a
+   keyed ticket, so `57` fits `57` and `OPS-57` (then she asks which).
+   `OPS-57` fits only `OPS-57`. Nobody on that ticket → `none`, reason
+   `no-match`.
+2. **An open `ask`** takes a message that names nobody.
+3. **A pinned sister** takes it. If she has gone, the answer is `none`,
+   reason `gone`. It never falls through to another sister.
+4. **The sister who spoke last** takes it.
+5. **The only sister listening** takes it.
+6. **Several sisters, and none has spoken yet** → `choose` from all of them.
+7. **No sister listening** → `none`, reason `no-sisters`.
+
+The answer only names a session. Delivering it is R3, and the page shows the
+choice in R4.
 
 ### Try the spike yourself
 

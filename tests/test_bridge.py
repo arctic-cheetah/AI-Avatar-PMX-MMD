@@ -22,6 +22,14 @@ class ParserTests(unittest.TestCase):
             e for e in events if e["type"] == "expression"
         ]
 
+    def test_default_weight_for_untagged_strength(self):
+        # #351: a tag without :n takes default_weight; an explicit :n wins; 1.0 as before.
+        def weights(**kw):
+            parser = TagParser(load_catalog(), **kw)
+            return [e["weight"] for e in parser.feed("[happy] a [happy:0.3] b [happy:0] c") if e["type"] == "expression"]
+        self.assertEqual(weights(default_weight=0.5), [0.5, 0.3, 0.0])
+        self.assertEqual(weights(), [1.0, 0.3, 0.0])
+
     def test_every_split(self):
         expected = self.parse([DEMO])
         for i in range(len(DEMO) + 1):

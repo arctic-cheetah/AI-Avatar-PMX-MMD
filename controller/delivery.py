@@ -85,8 +85,11 @@ def clean_message(text, via):
     return text, via
 
 
-def framed(text, via, approval=False):
-    """The queued prompt (Paseo and Muse): a bracketed line saying where it came from, then the words."""
+def framed(text, via, approval=False, *, short=False):
+    """The queued prompt (Paseo, Muse and Codex): a bracketed line saying
+    where it came from, then the words. short gives the follow-up tag."""
+    if short:
+        return f"{note_tag(via, approval)}\n\n{text}"
     return f"{(APPROVAL_FRAME if approval else FRAME)[via]}\n\n{text}"
 
 
@@ -199,7 +202,7 @@ async def _queued(registry, session, target, sender, error, adapter, text, via,
         if registry.get(session) is None:
             return {"result": "gone"}  # she left while this one waited
         full = note == "every" or not registry.has_note(session, key)
-        prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
+        prompt = framed(text, via, approval, short=not full)
         try:
             await sender(target, prompt)
         except error as caught:
@@ -226,6 +229,8 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
     if sister["channel"]:
         message = {"type": "message", "id": message_id, "text": text, "via": via,
                    "approval": bool(approval)}
+        if note == "every":
+            message["note"] = note  # older channel frames imply the default "once"
         if registry.push(session, message):
             # Claude Code does not confirm channel events: she has it once she answers.
             return {"result": "sent", "adapter": "channel", "id": message_id}

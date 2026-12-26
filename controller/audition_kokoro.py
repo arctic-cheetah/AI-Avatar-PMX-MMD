@@ -48,6 +48,7 @@ async def audition(args) -> None:
                              hesitation_question_bend=args.hesitation_question_bend,
                              affection_intensifier_bend=args.affection_intensifier_bend,
                              question_rise_bend=args.question_rise_bend,
+                             question_pitch_fill=args.question_pitch_fill,
                              quote_voice=args.quote_voice, quote_bend=args.quote_bend,
                              quote_pace=args.quote_pace,
                              dynamic_emphasis=args.dynamic_emphasis, drawl_bend=args.drawl_bend,
@@ -70,7 +71,8 @@ async def audition(args) -> None:
                          'moodProsody': args.mood_prosody, 'bendCeilingHz': args.bend_ceiling_hz,
                          'punctuationCadence': args.punctuation_cadence,
                          'emphasis': args.emphasis,
-                         'interjectionContours': args.interjection_contours}
+                         'interjectionContours': args.interjection_contours,
+                         'questionPitchFill': args.question_pitch_fill}
         for mood, weight in args.mood or [('soft-smile', 0.6)]:
             for number, text in enumerate(texts, 1):
                 # Split like the live bridge, so each sentence gets its own clip and tail.
@@ -157,6 +159,8 @@ def main() -> None:
     parser.add_argument('--affection-intensifier-bend', type=float, default=7.0,
                         help='Semitones of the fond "so"/"too" before a fond word (-12 to 12).')
     parser.add_argument('--question-rise-bend', type=float, default=9.0)
+    parser.add_argument('--question-pitch-fill', action=argparse.BooleanOptionalAction, default=False,
+                        help='Give pitch to a breathy last question word RMVPE dropped (#314).')
     parser.add_argument('--quote-voice', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--quote-bend', type=float, default=-2.0)
     parser.add_argument('--quote-pace', type=float, default=0.8,

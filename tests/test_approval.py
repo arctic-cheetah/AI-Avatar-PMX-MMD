@@ -106,6 +106,14 @@ class ChannelApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(note.params["meta"]["approval"], "on")
         self.assertEqual(note.params["content"], "yes")
 
+    async def test_the_bridge_forwards_every_to_a_channel_listener(self):
+        registry = SisterRegistry()
+        pushed = []
+        registry.register(info(A, channel=True), pushed.append)
+        await deliver(registry, A, "hello", "voice", note="every")
+        self.assertEqual(pushed[0].get("note"), "every")
+        self.assertEqual(channel_notification(pushed[0]).params["content"], "hello")
+
     def test_the_channel_instructions_explain_approval(self):
         for words in ('approval="on"', "read the exact action back aloud", "clear yes",
                       'approval="off"'):

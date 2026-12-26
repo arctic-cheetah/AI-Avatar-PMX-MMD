@@ -40,7 +40,8 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
     "ci", "style", "revert", "release", "hotfix", "bugfix", "bug", "issue", "wip",
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel")
+MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse")
 UPDATABLE = ("ticket", "label")
 
 
@@ -60,15 +61,19 @@ def ticket_from_branch(branch):
 SHORT_ID = 6  # characters of a Paseo agent ID or session token at the end of a label
 
 
-def sister_label(source, session, branch=None, paseo=None):
+def sister_label(source, session, branch=None, paseo=None, muse=None):
     """How a sister is shown: provider plus branch, then a short ID so two
     sisters on one branch never look alike, for example
     "Yidhari Claude Code · feat/353-registry · ae9348". The ID is her Paseo
-    agent ID's prefix, else her session's. Without a ticket she is shown by a
-    short session, plus her Paseo prefix if she has one."""
+    agent ID's prefix, else the end of her Muse session ID (#363, stable
+    across MCP restarts), else her session's. Without a ticket she is shown
+    by a short session, plus her Paseo or Muse suffix if she has one."""
     paseo_id = paseo.lower()[:SHORT_ID] if paseo else None
+    muse_id = muse.lower()[-SHORT_ID:] if muse else None
     if ticket_from_branch(branch):
-        head, short = f"Yidhari {source} · {branch}", paseo_id or session[:SHORT_ID]
+        head, short = f"Yidhari {source} · {branch}", paseo_id or muse_id or session[:SHORT_ID]
+    elif muse_id and not paseo_id:
+        head, short = f"Yidhari {source} · muse {muse_id}", None
     else:
         head, short = f"Yidhari {source} · session {session[:SHORT_ID]}", paseo_id
     tail = f" · {short}" if short else ""
@@ -121,6 +126,11 @@ def clean_registration(request):
     channel = request.get("channel", False)
     if not isinstance(channel, bool):
         raise ValueError("channel must be true or false")
+    muse = request.get("muse")
+    if muse is not None:
+        if not isinstance(muse, str) or not MUSE_ID.fullmatch(muse):
+            raise ValueError("muse must be a Muse session ID")
+        muse = muse.lower()
     return {
         "session": session,
         "source": source,
@@ -128,6 +138,7 @@ def clean_registration(request):
         "label": _label(request.get("label")) or sister_label(source, session),
         "paseo": paseo,
         "channel": channel,
+        "muse": muse,
     }
 
 
@@ -170,7 +181,7 @@ class SisterRegistry:
         handle = object()
         previous = self.sisters.get(session)
         self.sisters[session] = {
-            "info": {key: info[key] for key in FIELDS},
+            "info": {key: info.get(key) for key in FIELDS},  # older servers send no muse
             "push": push,
             "close": close,
             "handle": handle,

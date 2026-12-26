@@ -717,7 +717,8 @@ the pronunciation of the full name. Clips: `assets/private/speech/375/`.
 sound wrong, without saying how. After hearing the clips, before and after RVC,
 they said both sound correct. For "I read the sentence and it was funny." they
 said it should be *red*, so a past-tense "read" now has a rule (see Heteronyms
-below). The softened r and "a lead pipe" (still "leed") were left as they are.
+below). They called the clips made with the finished rule, including
+"reed-only", perfect. The softened r and "a lead pipe" (still "leed") were left as they are.
 What the investigation found:
 
 - *Sense.* espeak does say `ɹˈɛd` after *have*, *I've* and *was*, but gives

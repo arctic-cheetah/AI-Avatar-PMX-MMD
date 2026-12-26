@@ -65,7 +65,7 @@ transcriber and the wake matcher. The page wiring is F4.
 ```text
 off ──start──► starting ──mic open──► waiting ──wake phrase──► listening
  ▲                                       ▲                         │
- └────────────stop (any state)───────────┴── message sent or timeout (8 s)
+ └────────────stop (any state)───────────┴── message sent or timeout (15 s)
 ```
 
 | State | What happens to an utterance |
@@ -79,7 +79,7 @@ off ──start──► starting ──mic open──► waiting ──wake phr
 - **Message.** `onMessage({ text, request, address })`: `text` is your full
   words, `request` the part after her name (the same as `text` for a
   follow-up), and `address` the ticket from the wake phrase.
-- **Follow-up window.** 8 s (`FOLLOW_UP_MS`). It is paused while she speaks,
+- **Follow-up window.** 15 s (`FOLLOW_UP_MS`), long enough to answer while driving or cleaning (8 s until 26 Dec 2026). It is paused while she speaks,
   so it starts when her greeting ends. When it runs out, she goes back to
   waiting, and the status line says so.
 - **Muted while she speaks.** `setSpeaking(true)` throws away any utterance in
@@ -148,7 +148,7 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
 2. Open the renderer, wait for **Connected · ready**, and click
    **🎙️ Talk with Yidhari**. Allow the microphone.
 3. Say **"Hi Yidhari!"**. She replies, and the button reads
-   `🔴 Live · listening`. Say your follow-up within 8 s of her finishing.
+   `🔴 Live · listening`. Say your follow-up within 15 s of her finishing.
 
 In `--mode agent` there is no chat LLM, so a follow-up only helps when an agent
 has an open `ask`. Otherwise the status line says: "Heard you, but chat is
@@ -205,6 +205,10 @@ How it behaves:
   name** also wakes her, when punctuation or an address follows it:
   "Yidhari!", "Yidhari, run the tests", "Yidhari-57". A sentence that only
   mentions her ("Yidhari is sleeping", "Say hi to Yidhari") never does.
+- **Her nickname, `Idhari`,** works anywhere her name does: "Hi Idhari!",
+  "Idhari, run the tests", "Idhari-57". The "y" is easy to drop with a
+  Japanese or Mandarin accent (added 26 Dec 2026). "Hidari" (左, left) and
+  "Idharia" never match.
 - **Honorifics** are part of her name: "Hi Yidhari-chan!", "Ohayou, Yidhari-san."
   A possessive ("Yidhari's voice") is not a call.
 - **Whole name only.** The match runs after the STT worker's name-spelling fix,
@@ -235,6 +239,8 @@ How it behaves:
 
 Known limits:
 
+- **How Whisper spells the nickname is not measured yet.** If it writes
+  "Idari" or "Edhari" for your voice, add that spelling after a real-mic check.
 - A comma or full stop ends the name. Without one, a number straight after her
   name is read as an address: "Hi Yidhari 57 tests failed" → address `57`.
   A pause after her name may make Whisper write a comma; F5 will check this.

@@ -16,7 +16,7 @@
 const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohai?y(?:ou|o|ō|u)(?:\s+gozaimasu)?)`;
 /** Her whole name, with an optional honorific; a possessive ("Yidhari's") is not a call. */
 // Whisper sometimes adds "'s" at the very end ("Hi Yidhari's."); only there is it still a call.
-const NAME = String.raw`yidhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?:['’]s(?=[\s.,!?…]*$))?(?![\p{L}\p{N}'’])`;
+const NAME = String.raw`y?idhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?:['’]s(?=[\s.,!?…]*$))?(?![\p{L}\p{N}'’])`;
 const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}`, 'iu');
 const BARE = new RegExp(String.raw`^${NAME}`, 'iu');
 /** After her name alone, a call ends or carries on after punctuation: "Yidhari!", "Yidhari, run the tests". */

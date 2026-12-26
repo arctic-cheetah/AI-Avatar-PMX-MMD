@@ -251,3 +251,11 @@ test('a wake phrase with a request and an address keeps all three', async () => 
   await h.talk.settled();
   assert.deepEqual(h.calls.message, [{ text: 'Hi Yidhari-57, status?', request: 'status?', address: '57' }]);
 });
+
+test('the follow-up window gives you 15 seconds, long enough to answer while driving or cleaning', async () => {
+  const h = harness({ transcripts: ['Hi Yidhari!'] });
+  await h.talk.start();
+  h.utter();
+  await h.talk.settled();
+  assert.deepEqual([...h.timers.values()].map((t) => t.ms), [15_000]);
+});

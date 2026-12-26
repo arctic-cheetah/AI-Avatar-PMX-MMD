@@ -19,7 +19,7 @@ import { browserMicrophone, cleanTranscript, microphoneError } from './voice-inp
 import { matchWake } from './wake-phrase.js';
 import { UtteranceDetector, PcmRecorder, levelDb, downsample, encodeWav } from './utterance-detector.js';
 
-export const FOLLOW_UP_MS = 8000;
+export const FOLLOW_UP_MS = 15_000;  // long enough to answer while driving or cleaning (8 s until 26 Dec)
 export const STT_RATE = 16_000;
 
 /**

@@ -75,6 +75,9 @@ off ──start──► starting ──mic open──► waiting ──wake phr
 - **Wake.** `onWake({ address, request })` asks the page to greet back. If the
   wake phrase carries a request ("Hi Yidhari, what's the time?"), it is sent at
   once as the message, with no listening window.
+- **Message.** `onMessage({ text, request, address })`: `text` is your full
+  words, `request` the part after her name (the same as `text` for a
+  follow-up), and `address` the ticket from the wake phrase.
 - **Follow-up window.** 8 s (`FOLLOW_UP_MS`). It is paused while she speaks,
   so it starts when her greeting ends. When it runs out, she goes back to
   waiting, and the status line says so.
@@ -116,7 +119,12 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
     reply, not over another greeting, and not within 1.5 s (`WAKE_INTERVAL`)
     of the last one.
 - **A request in the wake phrase skips the greeting.** "Hi Yidhari, what's the
-  time?" goes straight to the chat path.
+  time?" goes straight to the chat path, and she gives a small nod
+  (`nod-yes`) so you can see she heard you.
+- **Your bubble shows your full words**, wake phrase included ("Hi Yidhari,
+  say something cute and funny"), and the same words are sent. The matcher
+  still hands over `request` (the part after her name) and `address` for the
+  router.
 - **The follow-up** goes down the same path as a typed message. It answers an
   agent's open `ask`, or starts a chat reply. If she is busy, the text waits in
   the chat box ("press Send when she is free"), as with 🎤 Talk.
@@ -142,8 +150,9 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
    `🔴 Live · listening`. Say your follow-up within 8 s of her finishing.
 
 In `--mode agent` there is no chat LLM, so a follow-up only helps when an agent
-has an open `ask`; otherwise the bridge says chat is unavailable. Routing it to
-a coding session is #353.
+has an open `ask`. Otherwise the status line says: "Heard you, but chat is
+unavailable in agent-only mode, and routing to a sister session comes with
+#353." Routing it to a coding session is #353.
 
 Checked so far: unit tests, plus a page load with `?bridge=off`, which shows
 the button disabled beside 🎤 Talk. Not yet tried with a real microphone.

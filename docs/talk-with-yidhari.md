@@ -537,7 +537,7 @@ Each `mcp_server.py` opens one **listening line** on the agent socket when it
 starts. The line stays open for as long as the session runs:
 
 ```text
-mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, copilot, gemini, channel}──► bridge
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, muse, copilot, gemini, claude, codex, channel}──► bridge
 bridge        ──{"result":"listening"}──► mcp_server.py
 bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
 mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
@@ -558,6 +558,24 @@ line closes   → she is unregistered
   ID to its MCP servers, so opt in via that variable or run
   `python -m controller.gemini_chat` from inside the conversation (where
   `ANTIGRAVITY_CONVERSATION_ID` is set). `channel` stays `false` until R3.
+- **Her stable ID (#387).** The bridge gives each sister a `sister` ID: 16 hex
+  digits, a SHA-256 hash of the best host ID she sent. Her label and her session
+  token can change, but this ID stays the same, so the chat log can keep one
+  conversation per sister. The order, best first:
+
+  | Host ID | Where it comes from | Survives |
+  | --- | --- | --- |
+  | `paseo` | `PASEO_AGENT_ID` | restarts, branch changes |
+  | `muse`, `copilot`, `gemini` | as above | restarts of her MCP server |
+  | `claude` | `CLAUDE_CODE_SESSION_ID`, which Claude Code gives its MCP servers (checked on 27 Dec 2026 in Claude Code desktop and the SDK CLI) | restarts of her MCP server |
+  | `codex` | `CODEX_THREAD_ID`, sent only by the standalone `controller.codex_chat` listener | restarts of that listener |
+  | `session` | the server's own token | nothing: a restart is a new sister |
+
+  The host's kind is hashed in, so one UUID from two hosts names two sisters.
+  The bridge keeps only the hash and drops the raw `claude` and `codex` IDs,
+  so a resume ID never reaches the page or a saved chat. Codex's own MCP
+  servers get no thread ID (checked on 27 Dec 2026), so a Codex sister started
+  that way falls back to her session token until Codex exports one.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -618,7 +636,7 @@ line closes   → she is unregistered
   to a line that is closing, or has over 256 KiB unread, fails instead of being
   lost or buffered.
 - **Untrusted fields.** The bridge checks every field. A bad session, ticket,
-  Paseo ID, source or `channel` value refuses the line with
+  Paseo ID, Claude Code or Codex ID, source or `channel` value refuses the line with
   `{"result":"error: …"}` and closes it. Control characters are removed from
   labels.
 - **Nothing is delivered yet.** Messages pushed down the line are only logged

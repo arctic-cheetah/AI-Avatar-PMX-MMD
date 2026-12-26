@@ -57,6 +57,8 @@ PRONUNCIATIONS = {
     # The nickname, said like Yidhari without the y; espeak's was heard as "Eid Hari" (#375, 26 Dec 2026)
     'idhari': Pronunciation('aɪdhˈɑːɹɹi', 'iːdhˈɑːɹɹi'),
     "idhari's": Pronunciation('aɪdhˈɑːɹɹiz', 'iːdhˈɑːɹɹiz'),
+    # espeak says "red-only" after words such as "is" and "has" (#375, 27 Dec 2026)
+    'read-only': Pronunciation('ɹˈɛdˈoʊnli', 'ɹˈiːdˈoʊnli'),
 }
 SPAN_PUNCTUATION = frozenset(',.!?…;:—"\'()')
 CLAUSE_ENDS = tuple(',.!?…;:—–"“”()')  # a word ending in one of these ends its clause
@@ -152,10 +154,40 @@ def _live_sense(words: list[str], index: int) -> str | None:
     return None
 
 
+# "read": espeak says ɹɛd after "have" and "was", but ɹiːd for a plain past tense ("I read it yesterday"). These
+# clues show the past; without one the word could be either, so espeak's guess stays (#375, docs/pronunciation.md).
+READ_ADVERBS = LIVE_ADVERBS | {'first', 'once', 'even'}
+READ_PAST = frozenset({
+    'was', 'were', "wasn't", "weren't", 'said', 'told', 'thought', 'felt', 'found', 'knew', 'went', 'laughed',
+    'loved', 'liked', 'enjoyed', 'noticed', 'learned', 'realised', 'realized', 'agreed', 'wanted'})
+READ_HABIT = frozenset({'every', 'always', 'usually', 'often', 'sometimes', 'daily', 'whenever', 'tomorrow'})
+READ_LAST = frozenset({'night', 'week', 'month', 'year', 'time', 'weekend'})
+
+
+def _read_sense(words: list[str], index: int) -> str | None:
+    before, _ = _clause(words, index)
+    leading = [w for w in before if w not in READ_ADVERBS]
+    if not leading or LIVE_HELPERS.intersection(before):  # "Did she read", "want to read"
+        return None
+    subject = leading[-1]
+    if subject in ('he', 'she'):
+        return 'past'  # the present is "she reads"
+    others = [_core(w) for i, w in enumerate(words) if i != index]
+    if READ_HABIT.intersection(others):
+        return None
+    timed = 'yesterday' in others or 'ago' in others or any(
+        a == 'last' and b in READ_LAST for a, b in zip(others, others[1:]))
+    # Not "you" with only a past word: "After you read this, tell me what was wrong" is still to come.
+    if subject in ('i', 'we', 'they') and (timed or READ_PAST.intersection(others)) or subject == 'you' and timed:
+        return 'past'
+    return None
+
+
 # Words said two ways, picked by their neighbours (#313). English voices only; both accents share these.
 HETERONYMS = {
     'live': Heteronym({'verb': 'lɪv', 'adjective': 'laɪv'}, _live_sense),
     'lives': Heteronym({'verb': 'lɪvz', 'adjective': 'laɪvz'}, _live_sense),
+    'read': Heteronym({'present': 'ɹiːd', 'past': 'ɹɛd'}, _read_sense),
 }
 MAX_EMPHASIS = 3          # emphasised words per sentence
 MAX_EMPHASIS_PAUSE = 0.3  # seconds
@@ -275,26 +307,17 @@ def _table_phonemes(word: str, lang: str) -> str | None:
     return entry.said if entry else None
 
 
-def _swap_misreadings(text: str, phonemes: str, lang: str) -> str:
-    """Fix the table words of a text that does not line up, wherever espeak's exact reading of them appears.
-
-    espeak joins words such as "in the" (ɪnðə), so these words cannot be matched by position.
-    """
-    swaps = dict(entry for word in text.split() if (entry := _pronunciation(word, lang)))
-    if not swaps:
-        return phonemes
-    return ' '.join(token.replace(core, swaps[core]) if (core := token.strip(WORD_EDGES)) in swaps else token
-                    for token in phonemes.split(' '))
-
-
 def _heteronym(word: str, lang: str) -> Heteronym | None:
     return HETERONYMS.get(word.strip(WORD_EDGES).lower()) if lang.startswith('en') else None
 
 
+def _unstressed(phonemes: str) -> str:
+    return ''.join(char for char in phonemes if char not in STRESS_MARKS)
+
+
 def _heteronym_phonemes(heteronym: Heteronym, sense: str | None, core: str) -> str | None:
     """The reading for sense in place of espeak's core, keeping espeak's stress mark; None keeps espeak's."""
-    plain = ''.join(char for char in core if char not in STRESS_MARKS)
-    if sense is None or plain not in heteronym.readings.values():
+    if sense is None or _unstressed(core) not in heteronym.readings.values():
         return None
     reading = heteronym.readings[sense]
     marks = [(i, char) for i, char in enumerate(core) if char in STRESS_MARKS]
@@ -302,6 +325,32 @@ def _heteronym_phonemes(heteronym: Heteronym, sense: str | None, core: str) -> s
         return reading
     at, mark = marks[0]
     return reading[:at] + mark + reading[at:]
+
+
+def _respell_by_sound(text: str, phonemes: str, lang: str) -> str:
+    """Fix table words and heteronyms of a text that does not line up, by their sound.
+
+    espeak joins words such as "in the" (ɪnðə), so words cannot be matched by position. A table word is
+    found by espeak's exact reading. The words of one heteronym are matched in order, only when there are
+    as many tokens with one of its readings as there are such words.
+    """
+    words = [word for word in text.split() if _is_word(word)]
+    swaps = dict(entry for word in words if (entry := _pronunciation(word, lang)))
+    heteronyms = {_core(word): heteronym for word in words if (heteronym := _heteronym(word, lang))}
+    if not swaps and not heteronyms:
+        return phonemes
+    tokens = phonemes.split(' ')
+    cores = [token.strip(WORD_EDGES) for token in tokens]
+    said = {i: swaps[core] for i, core in enumerate(cores) if core in swaps}
+    for name, heteronym in heteronyms.items():
+        positions = [i for i, word in enumerate(words) if _core(word) == name]
+        heard = [i for i, core in enumerate(cores) if _unstressed(core) in heteronym.readings.values()]
+        if len(positions) == len(heard):
+            for position, i in zip(positions, heard):
+                reading = _heteronym_phonemes(heteronym, heteronym.sense(words, position), cores[i])
+                if reading is not None:
+                    said[i] = reading
+    return ' '.join(token.replace(cores[i], said[i]) if i in said else token for i, token in enumerate(tokens))
 
 
 def needs_respelling(text: str, lang: str = 'en-us') -> bool:
@@ -318,10 +367,10 @@ def respell_phonemes(text: str, phonemes: str, lang: str = 'en-us') -> str:
     said like espeak's own "Hmm" (hm → həm) or as m sounds (mm, mmm), keeping the punctuation around it.
 
     Applied when the phoneme words line up with the text's spoken words. Otherwise only PRONUNCIATIONS
-    words are fixed, where espeak's exact reading of them appears.
+    and HETERONYMS words are fixed, found by their sound.
     """
     if not aligned(text, phonemes):
-        return _swap_misreadings(text, phonemes, lang)
+        return _respell_by_sound(text, phonemes, lang)
     # The comma pause can land before the /t/ release, making "honey" sound
     # like "tunny". Give Kokoro a stronger boundary without changing the words.
     if lang == 'en-us' and SWEET_HONEY.search(text):

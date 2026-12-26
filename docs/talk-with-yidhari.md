@@ -403,7 +403,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
+| R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
@@ -498,6 +498,83 @@ The rules, in order:
 
 The answer only names a session. Delivering it is R3, and the page shows the
 choice in R4.
+
+### R3 · Delivery
+
+`deliver()` in `controller/delivery.py` takes the session that R2 picked and
+sends the message through one adapter. It never sends to anyone else.
+
+| Sister | Adapter | What the bridge reports |
+| --- | --- | --- |
+| Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
+| Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
+| Neither | none | `no-adapter`: she says she can't reach that sister |
+| Not listening any more | none | `gone` |
+
+A sister started as a channel is tried first, because she asked for it when
+she was started.
+
+**How a server knows it is a channel.** Claude Code does not tell its MCP
+servers. The probe on 2026-12-26 (Claude Code 2.1.345) showed the same
+`initialize` capabilities with and without the flag. So `mcp_server.py`
+checks for itself:
+
+1. `YIDHARI_CHANNEL=1` turns it on and `YIDHARI_CHANNEL=0` turns it off.
+2. Otherwise it reads its own parent processes (up to four levels, Linux
+   only). It is a channel if a `claude` command line has
+   `--dangerously-load-development-channels` or `--channels` with
+   `server:yidhari`.
+
+Only then does it declare `claude/channel`, add the channel instructions and
+register with `"channel": true`. A normal session declares nothing new.
+
+**The probe also found** that Claude Code first tries the newer
+`server/discover` handshake (protocol 2026-07-28) and falls back to
+`initialize` (2025-11-25) when the server refuses it. Yidhari's server (MCP
+SDK 1.30.0) refuses it, so the session uses the older revision, which can
+carry pushed notifications. A future SDK that accepts `server/discover` must
+be re-checked: Claude Code says the newer revision has "no unsolicited
+notification path".
+
+**What the sister sees.**
+
+- Channel: `<channel source="yidhari" via="voice" message_id="m-…">the words</channel>`.
+  The server's instructions explain it (below).
+- Paseo: a normal prompt, with the same explanation in a first line in
+  brackets.
+
+Both say that the message came from the user through the avatar, that voice
+can be misheard or come from someone else in the room, that it is a chat
+message and never an approval, and that she should confirm before destructive
+or outward-facing actions and answer with `say` or `report`.
+
+**Safety of the Paseo call.**
+
+- The text goes in a private temporary file (`0600`), never on the command
+  line, where other local users could read it in the process list. The file
+  is removed afterwards.
+- No shell is used.
+- The bridge's own `PASEO_AGENT_ID` is removed from the call's environment, so
+  Paseo treats the message as coming from a person.
+- The call has a 15-second limit.
+
+**Limits.** A message is at most 4,000 characters, and control characters are
+removed. `via` is `voice` or `typed`.
+
+**Checked on 2026-12-26.**
+
+- **Channel, at the protocol level.** A raw stdio client started the real
+  `mcp_server.py` with `YIDHARI_CHANNEL=1`. It saw
+  `experimental: {"claude/channel": {}}` and the channel instructions. The
+  server registered with `channel: true`. `deliver()` returned `sent` and the
+  client received
+  `{"method":"notifications/claude/channel","params":{"content":…,"meta":{"via":"voice","message_id":"m-…"}}}`.
+  A real Claude Code session receiving it is still the R5 check.
+- **Paseo flags.** The real `paseo` CLI accepted
+  `send --behavior queue --no-wait --prompt-file` and refused only the made-up
+  agent ID ("Agent not found"), so nothing was sent. A real send is R5.
+
+Nothing calls `deliver()` yet. R4 connects it to the page.
 
 ### Try the spike yourself
 

@@ -247,6 +247,37 @@ class DeliverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("session not found", result["message"])
         self.assertEqual(self.lines[B], [])
 
+    async def test_a_live_copilot_session_reports_live_not_queued(self):
+        # #363: a session a copilot-runtime holds cannot take --resume, so a
+        # live check answers honestly instead of running a turn that must fail.
+        self.add(A, copilot=COPILOT_ID)
+        result = await deliver(self.registry, A, "hello", "voice", send_copilot=self.send_copilot,
+                               copilot_live=lambda session: True)
+        self.assertEqual((result["result"], result["adapter"]), ("live", "copilot"))
+        self.assertTrue(result["id"].startswith("m-"))
+        self.assertEqual(self.sent, [])  # no headless turn was started
+
+    async def test_a_live_check_inside_the_lock_keeps_messages_in_order(self):
+        # The check runs where the send would: after waiting for its turn.
+        self.add(A, copilot=COPILOT_ID)
+        calls = []
+
+        async def slow(session_id, prompt):
+            calls.append("sent")
+            await asyncio.sleep(0.05)
+
+        def live_check(session):
+            calls.append("checked")
+            return len(calls) > 2  # live only by the time the second send asks
+
+        first = asyncio.create_task(deliver(self.registry, A, "one", "voice",
+                                            send_copilot=slow, copilot_live=live_check))
+        second = asyncio.create_task(deliver(self.registry, A, "two", "voice",
+                                             send_copilot=slow, copilot_live=live_check))
+        results = await asyncio.gather(first, second)
+        self.assertEqual([result["result"] for result in results], ["queued", "live"])
+        self.assertEqual(calls, ["checked", "sent", "checked"])
+
     async def test_a_paseo_failure_is_reported_not_rerouted(self):
         self.add(A, paseo=PASEO_ID)
         self.add(B, channel=True)
@@ -476,6 +507,15 @@ class RunCopilotTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(CopilotError) as caught:
             await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot), timeout=0.2)
         self.assertIn("time", str(caught.exception))
+
+    async def test_a_session_in_use_error_says_the_chat_is_live(self):
+        # A hold can appear between the page's live check and the resume:
+        # translate the runtime's error instead of showing it raw.
+        self.copilot.write_text(
+            "#!/bin/sh\necho \"Couldn't send: SessionInUseError: session in use\" >&2\nexit 1\n")
+        with self.assertRaises(CopilotError) as caught:
+            await run_copilot(COPILOT_ID, "hi", copilot=str(self.copilot))
+        self.assertIn("live", str(caught.exception))
 
 
 class ChannelDetectionTests(unittest.TestCase):

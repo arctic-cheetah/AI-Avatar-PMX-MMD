@@ -551,5 +551,40 @@ class ServeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["stopped"], 1)  # awaited before the server returns
 
 
+class CopilotSessionLiveTests(unittest.TestCase):
+    """#363: a session dir a live process holds cannot take `copilot --resume`."""
+
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.session = Path(self.root.name) / "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+
+    def test_no_state_or_session_dir_means_not_live(self):
+        from controller.sisters import copilot_session_live
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name) / "none"))
+        self.session.mkdir()
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+
+    def test_only_a_live_hold_counts(self):
+        from controller.sisters import copilot_session_live
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.session.mkdir()
+        (self.session / "inuse.999999.hold").write_text("copilot-runtime")
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+        (self.session / f"inuse.{os.getpid()}.hold").write_text("copilot-runtime")
+        self.assertTrue(copilot_session_live(session_id, state_root=Path(self.root.name)))
+
+    def test_other_files_and_bad_ids_are_ignored(self):
+        from controller.sisters import copilot_session_live
+        self.session.mkdir()
+        (self.session / "inuse.hold").write_text("copilot-runtime")  # no pid
+        (self.session / f"inuse.{os.getpid()}.hold.bak").write_text("copilot-runtime")
+        session_id = "c33a719b-b3cb-4e56-96cc-b7bb0c53531e"
+        self.assertFalse(copilot_session_live(session_id, state_root=Path(self.root.name)))
+        for bad in ("../..", "", "not-a-session"):
+            self.assertFalse(copilot_session_live(bad, state_root=Path(self.root.name)), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

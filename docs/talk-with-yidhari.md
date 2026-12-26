@@ -1,0 +1,141 @@
+# 🎙️ Talk with Yidhari: live mic, wake phrase and sister routing
+
+> **Status: design.** Nothing here is built yet. This page sets out the intended
+> behaviour for [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352)
+> (live mic and wake phrase) and
+> [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353)
+> (routing to a sister session). Update it as each part lands.
+
+Today, voice input is push-to-talk: click **🎤 Talk**, speak, click **■ Stop**
+([voice-input.md](voice-input.md)). This design adds a hands-free way to talk:
+
+1. **🎙️ Talk with Yidhari** turns on a live microphone.
+2. Saying **"Hi Yidhari!"** wakes her. She greets you back and listens.
+3. What you say next reaches **one** session: the sister you addressed.
+
+The typed **Message Yidhari** box uses the same router, so typed and spoken
+messages behave the same.
+
+## 🧭 Build order
+
+The work is built one step at a time, in this order:
+
+| Step | Ticket | What it delivers |
+| --- | --- | --- |
+| 1 | #352 | Live mic button, speech detection, wake matcher, fixed greeting, follow-up window into today's chat path |
+| 2 | #353 spike | Find out how each host can receive a message while it is idle |
+| 3 | #353 | Session registry, one router for spoken and typed input, sister picker |
+
+Step 1 is useful by itself and does not depend on how many sisters are running.
+
+### Feature list for step 1 (#352)
+
+Step 1 is built feature by feature, as a stack of pull requests on top of this
+design. Each feature goes test first (a failing test, then the code that passes
+it), then its docs. The last PR closes #352.
+
+| Feature | What it does | Where |
+| --- | --- | --- |
+| F1 · Wake matcher | Finds "Hi Yidhari", an optional address and any request in a transcript | `renderer/wake-phrase.js` |
+| F2 · Utterance detector | Turns microphone levels into speech start and end events | `renderer/utterance-detector.js` |
+| F3 · Live-talk state machine | Off → waiting for wake → greeting → follow-up window, muted while she speaks | `renderer/live-talk.js` |
+| F4 · Button and greeting | The 🎙️ Talk with Yidhari button, the wake greeting spoken by the bridge, and wiring into the chat | `renderer/index.html`, `renderer/bridge-client.js`, `renderer/main.js`, `controller/bridge.py` |
+| F5 · Measurements | False wakes and wake hits, recorded on this page | this page |
+
+## 1️⃣ Live mic and wake phrase (#352)
+
+```text
+🎙️ Talk with Yidhari (on)
+   → browser speech detection splits the mic stream into utterances
+   → POST /stt (local Whisper, as today; no new audio path)
+   → wake matcher on the transcript
+        no wake phrase, no open window → drop it (not shown, logged or kept)
+        "Hi Yidhari!"                  → fixed greeting + gesture, open follow-up window
+        "Hi Yidhari, <request>"        → greeting, and <request> is the follow-up
+   → follow-up → the router (step 3); until then, today's chat path
+```
+
+### States
+
+```text
+off ──button on──► waiting for wake ──"Hi Yidhari"──► greeting ──► follow-up window
+ ▲                      ▲                                             │
+ └──button off──────────┴───────── timeout (~8 s) or message sent ────┘
+```
+
+- The mic is **muted while she speaks**, so she never wakes herself or hears her
+  own voice.
+- The button is **off by default**. Its state is always shown in text and with a
+  🔴 indicator. Turning it off releases the microphone at once.
+- The greeting is a **fixed line** with a gesture, and no LLM call, like the
+  page-open greeting.
+- The push-to-talk hotkey stays in #69. #352 delivers the hands-free half of #69.
+
+### Wake matcher
+
+- A greeting word (`hi`, `hey`, `hello`, `ohayou`), then `Yidhari`. The match
+  runs after the existing name-spelling fix, so `Yidari` and `Yiddhari` count,
+  while real words such as "yet, hurry" and "Yiddish" never do.
+- An optional **address** after the name, such as `Yidhari-57` or
+  `Yidhari fifty-seven`. It is used by the router in step 3.
+- Measure false wakes on control clips and a few minutes of ordinary speech,
+  and wake hits on Kokoro clips and the user's own voice. Record the numbers here.
+
+## 2️⃣ Many sisters, one face (#353)
+
+Each sister is its own MCP server process with its own random session token
+(#57). Sessions map onto one avatar, many to one. To answer, we need the other
+direction for each message: a rule that picks **exactly one** sister for each
+input. That needs a selection rule (a right inverse), not a one-to-one mapping:
+
+```text
+sisters S ──(many → one)──► 🐙 avatar
+input  m  ──route(m)──────► exactly one s ∈ S, or nobody (and she says why)
+```
+
+### Routing rule
+
+| Input | Goes to |
+| --- | --- |
+| An `ask` is open | The sister who asked (as today) |
+| "Hi Yidhari!" or a typed message, no address | The **active** sister: pinned in the UI, otherwise the one who spoke last |
+| "Hi Yidhari-57!" / "Yidhari fifty-seven" | The sister whose label names ticket 57 |
+| Two or more sisters match | She asks "Which of me?" and lists them; nothing is sent until you choose |
+| Nothing matches, or that sister has gone | She says so; the message is never sent to a different sister |
+
+- **Labels are not identity.** A display name such as `Yidhari-57` helps you
+  address a sister, but routing uses the session token. See #345.
+- **One router for every input.** Spoken follow-ups and the typed chat box go
+  through the same resolver.
+
+### Delivering to an idle session
+
+Today a message reaches a sister only when she is waiting in `ask`. An idle
+session needs a way to receive a message. Candidates for the spike:
+
+| Option | Notes |
+| --- | --- |
+| Claude Code MCP channels (a server pushes a message into the session) | Not yet verified in the installed CLI. Check first |
+| Paseo `send_agent_prompt` | Already targets one agent by ID |
+| A tool that blocks while it waits | Rejected: it ties up the sister |
+
+For a host that cannot receive messages, she says "I can't reach that sister"
+instead of sending the message somewhere else.
+
+## 🛡️ Security and privacy
+
+- **Always-on mic.** It is opt-in and always visibly on. Speech without the wake
+  phrase is dropped without being shown or logged, and audio is deleted after
+  transcription, as in [voice-input.md](voice-input.md).
+- **Voice is an input path into agents that have tools.** A video playing in the
+  room can say "Hi Yidhari, push to master". A routed message is shown in the
+  chat before it is delivered and is marked as voice or typed. It is only a chat
+  message: it can never approve a permission prompt. See #76.
+- **No misdelivery.** A message for one session is never delivered to another,
+  and a reconnect never silently redirects it (#60).
+- **Out of scope:** speaker verification (telling your voice from someone else's).
+
+## 🔗 Related
+
+#25 (STT), #69 (push-to-talk and hands-free), #60 (output routing),
+#323 (voice barge-in), #345 (sister protocol), #76 (untrusted text).

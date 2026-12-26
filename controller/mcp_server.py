@@ -9,8 +9,14 @@ agent socket, and the bridge's reply is the tool result. Start the bridge with
 # No `from __future__ import annotations`: the tool signatures use the Mood type
 # built from the catalog at run time, which FastMCP must see as a real type.
 import argparse
+import asyncio
+import inspect
+import json
+import logging
 import math
+import os
 import secrets
+import subprocess
 import sys
 from pathlib import Path
 from typing import Literal
@@ -27,6 +33,11 @@ from controller.agent import (
 )
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
+from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
+
+LOG = logging.getLogger(__name__)
+LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
+BRANCH_CHECK = 30.0  # seconds between checks of the git branch for a new ticket
 
 INSTRUCTIONS = (
     "You are Yidhari, a warm, lovable, concise companion speaking aloud for the coding agent. "
@@ -138,7 +149,91 @@ def _pose_line(pose):
     return f"- pose:{pose['name']}{speech}" + (f', from its file: "{about}"' if about else "")
 
 
-def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None):
+def current_branch(cwd=None):
+    """The git branch this session works on, or None outside a repository."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=cwd, capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def registration(session, source, branch=None, env=None):
+    """#353: the listen line that tells the bridge who this sister is."""
+    env = os.environ if env is None else env
+    ticket = ticket_from_branch(branch)
+    paseo = env.get("PASEO_AGENT_ID")
+    return {
+        "tool": "listen",
+        "session": session,
+        "source": source,
+        "ticket": ticket,
+        "label": sister_label(source, session, branch),
+        "paseo": paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None,
+        "channel": False,
+    }
+
+
+async def _session_line(path, registration_fn, on_message, check_every):
+    """One listening line: register, then read pushed messages until it closes."""
+    sent = await asyncio.to_thread(registration_fn)
+    reader, writer = await asyncio.open_unix_connection(str(path))
+    pending = None
+    try:
+        writer.write(json.dumps(sent, ensure_ascii=False).encode() + b"\n")
+        await writer.drain()
+        reply = json.loads(await reader.readline() or b"null")
+        if not isinstance(reply, dict) or reply.get("result") != "listening":
+            LOG.warning("The bridge refused this sister: %s", reply)
+            return
+        pending = asyncio.ensure_future(reader.readline())
+        while True:
+            done, _ = await asyncio.wait({pending}, timeout=check_every)
+            if not done:
+                latest = await asyncio.to_thread(registration_fn)
+                if (latest["ticket"], latest["label"]) != (sent["ticket"], sent["label"]):
+                    update = {"tool": "update", "ticket": latest["ticket"], "label": latest["label"]}
+                    writer.write(json.dumps(update).encode() + b"\n")
+                    await writer.drain()
+                    sent = latest
+                continue
+            line = pending.result()
+            if not line:
+                return
+            pending = asyncio.ensure_future(reader.readline())
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                result = on_message(message)
+                if inspect.isawaitable(result):
+                    await result
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+        writer.close()
+
+
+async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
+                         check_every=BRANCH_CHECK):
+    """#353: keep one listening line open to the bridge, reconnecting after it restarts."""
+    while True:
+        try:
+            await _session_line(path, registration_fn, on_message, check_every)
+        except asyncio.CancelledError:
+            raise
+        except (OSError, ValueError, asyncio.IncompleteReadError):
+            pass  # no bridge yet, or it went away: try again shortly
+        await asyncio.sleep(retry)
+
+
+def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None):
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
@@ -156,7 +251,7 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
         f"- {name}: {entry['description']}" for name, entry in catalog.items()
     )
     # #57: one token per server process scopes utterance status to this agent session.
-    session = secrets.token_hex(8)
+    session = session or secrets.token_hex(8)
     server = FastMCP(
         "yidhari",
         instructions=INSTRUCTIONS.format(
@@ -277,9 +372,26 @@ def main():
         help="Blender poses listed in the play_action description (default: assets/poses).",
     )
     args = parser.parse_args()
-    build_server(
-        args.socket or default_socket_path(), args.name, poses_dir=args.poses_dir
-    ).run()
+    socket_path = args.socket or default_socket_path()
+    session = secrets.token_hex(8)
+    server = build_server(socket_path, args.name, poses_dir=args.poses_dir, session=session)
+    asyncio.run(_run(server, socket_path, session, args.name))
+
+
+def _pushed(message):
+    # R1 only registers: delivery into the session is #353 R3.
+    LOG.debug("Bridge message for this session: %s", message.get("type"))
+
+
+async def _run(server, socket_path, session, source):
+    """Serve MCP on stdio while one listening line tells the bridge who we are (#353)."""
+    listening = asyncio.create_task(listen_forever(
+        socket_path, lambda: registration(session, source, branch=current_branch()), _pushed
+    ))
+    try:
+        await server.run_stdio_async()
+    finally:
+        listening.cancel()
 
 
 if __name__ == "__main__":

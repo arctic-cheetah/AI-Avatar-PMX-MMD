@@ -26,6 +26,7 @@ from pathlib import Path
 from controller.actions import POSE_PREFIX, pose_name, resolve_action
 from controller.bridge import THINKING, THINKING_WEIGHT, TagParser, resolve_mood, speak_segments
 from controller.replay_store import new_turn_id
+from controller.sisters import SisterRegistry, clean_registration, clean_update
 from controller.utterances import (
     CANCELLED,
     DEFAULT_SESSION,
@@ -61,6 +62,7 @@ FALLBACK = {  # spoken when no summariser is available or it fails
 }
 MAX_SOURCE = 40  # characters of agent name on chat bubbles
 MAX_QUEUED = 10  # agent items queued or speaking per renderer
+SPOKEN_TOOLS = ("say", "report")  # calls that make a sister the last to speak (#353)
 MAX_LINE = 262144  # bytes in one socket request (a 16 KiB report plus JSON escapes)
 MAX_SOCKET_PATH = 107  # bytes; Linux sun_path holds 108 including the final NUL
 MIN_INTERVAL = {
@@ -668,6 +670,7 @@ class AgentRouter:
         self.utterances = UtteranceRegistry(clock)  # #57
         self.states = {}  # stage -> (its latest checked snapshot, when it arrived) (#322)
         self.senses = {}  # stage -> True once its user switched the self-state sense on
+        self.sisters = SisterRegistry(clock)  # listening agent sessions (#353)
 
     def attach(self, stage):
         self.stages.append(stage)
@@ -733,6 +736,8 @@ class AgentRouter:
                 raise AgentError("session must be 16 to 32 lowercase hex digits")
         except AgentError as error:
             return f"error: {error}"
+        if call["tool"] in SPOKEN_TOOLS:
+            self.sisters.spoke(session)  # #353: an unaddressed reply goes to her
         if call["tool"] == "get_utterance_status":
             return await self._status(session, call)
         if call["tool"] == "get_avatar_state":
@@ -945,10 +950,60 @@ def _peer_uid(writer):
     return struct.unpack("3i", creds)[1]
 
 
+class AgentServer:
+    """The agent socket server. Closing it also closes the listening lines (#353),
+    which would otherwise keep wait_closed() waiting for ever."""
+
+    def __init__(self, server, lines):
+        self.server, self.lines = server, lines
+
+    def close(self):
+        self.server.close()
+        for writer in list(self.lines):
+            writer.close()
+
+    async def wait_closed(self):
+        await self.server.wait_closed()
+
+
+def _line(message):
+    return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+
+
+async def _listen(reader, writer, router, request, lines):
+    """#353: hold a sister's listening line open until she or the bridge closes it."""
+    try:
+        info = clean_registration(request)
+        handle = router.sisters.register(info, lambda message: writer.write(_line(message)))
+    except ValueError as error:
+        writer.write(_line({"result": f"error: {error}"}))
+        await writer.drain()
+        return
+    lines.add(writer)
+    try:
+        writer.write(_line({"result": "listening"}))
+        await writer.drain()
+        LOG.info("Sister %s is listening", info["label"] or info["session"])
+        while line := await reader.readline():
+            try:
+                update = json.loads(line)
+                if isinstance(update, dict) and update.get("tool") == "update":
+                    router.sisters.update(handle, clean_update(update))
+            except ValueError as error:
+                LOG.warning("Ignored a bad line from a listening sister: %s", error)
+    except (ValueError, asyncio.LimitOverrunError):
+        LOG.warning("Closed a listening line that sent an over-long line")
+    finally:
+        lines.discard(writer)
+        router.sisters.unregister(handle)
+
+
 async def serve(path, router):
-    """Listen on the agent socket; one JSON request and one JSON reply per connection."""
+    """Listen on the agent socket; one JSON request and one JSON reply per
+    connection, except a sister's listening line, which stays open (#353)."""
     path = Path(path)
     prepare_socket_dir(path)
+    lines = set()
 
     async def client(reader, writer):
         try:
@@ -961,6 +1016,9 @@ async def serve(path, router):
             except (ValueError, asyncio.LimitOverrunError, asyncio.TimeoutError):
                 result = "error: request must be one JSON line"
             else:
+                if isinstance(request, dict) and request.get("tool") == "listen":
+                    await _listen(reader, writer, router, request, lines)
+                    return
                 result = await router.handle(request)
             writer.write(json.dumps({"result": result}).encode() + b"\n")
             await writer.drain()
@@ -975,7 +1033,7 @@ async def serve(path, router):
     finally:
         os.umask(previous)
     os.chmod(path, 0o600)
-    return server
+    return AgentServer(server, lines)
 
 
 async def call_bridge(path, request, timeout=10.0):

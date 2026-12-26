@@ -4,7 +4,8 @@
 > the follow-up are unit-tested, but not yet tried on a real microphone (F5).
 > Sister routing,
 > [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), has a
-> delivery route (Claude Code channels, checked on the server side) and a design. Tracked in
+> delivery route (Claude Code channels, checked on the server side), a design
+> and its first feature, the sister registry (R1). Tracked in
 > [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352).
 
 Today, voice input is push-to-talk: click **🎤 Talk**, speak, click **■ Stop**
@@ -309,7 +310,7 @@ input  m  ──route(m)──────► exactly one s ∈ S, or nobody (an
 | --- | --- |
 | An `ask` is open | The sister who asked (as today) |
 | "Hi Yidhari!" or a typed message, no address | The **active** sister: pinned in the UI, otherwise the one who spoke last |
-| "Hi Yidhari-57!" / "Yidhari fifty-seven" | The sister whose label names ticket 57 |
+| "Hi Yidhari-57!" / "Yidhari fifty-seven" | The sister whose ticket is 57. If `57` and `OPS-57` both match, she asks which |
 | Two or more sisters match | She asks "Which of me?" and lists them; nothing is sent until you choose |
 | Nothing matches, or that sister has gone | She says so; the message is never sent to a different sister |
 
@@ -400,7 +401,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 
 | Feature | What it does |
 | --- | --- |
-| R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself. The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
+| R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
 | R3 · Delivery | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
 | R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
@@ -410,6 +411,61 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 `PASEO_WORKSPACE_ID`) in the agent's environment. `mcp_server.py` inherits it
 from its host, so it can register "reach me through Paseo agent X" without the
 user doing anything. This session, for example, runs under Paseo.
+
+### R1 · The sister registry (built)
+
+Each `mcp_server.py` opens one **listening line** on the agent socket when it
+starts. The line stays open for as long as the session runs:
+
+```text
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, channel}──► bridge
+bridge        ──{"result":"listening"}──► mcp_server.py
+bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
+mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
+line closes   → she is unregistered
+```
+
+- **Who she is.** `session` is the server's own token, the one it already
+  sends with `say` and `report`. `source` is her provider, from the host's
+  `--name` (`Claude Code`, `Codex`, …). `paseo` is `PASEO_AGENT_ID` when it is
+  a valid Paseo agent ID. `channel` stays `false` until R3.
+- **Her ticket.** `ticket` comes from the git branch. A tracker's project key
+  is kept, so tickets from two trackers never share a name:
+
+  | Branch | Ticket |
+  | --- | --- |
+  | `feat/353-registry`, `issue_57_fix` | `353`, `57` |
+  | `alice/ops-1234-retry-banner`, `OPS-1234` | `OPS-1234` |
+  | `feat-353-registry`, `my-branch-353-x` | `353` (a commit type or a word in the middle is not a key) |
+  | `master`, `feat/v2-router`, `release-2026.12` | none |
+
+- **Her label.** She is shown by provider plus branch, or by provider plus a
+  short session when she has no ticket. Labels are at most 80 characters; a
+  long branch is cut with `…`.
+
+  ```text
+  Yidhari Claude Code · feat/353-registry
+  Yidhari Codex · session 3fa91c
+  ```
+
+  The short spoken name stays "Yidhari fifty-seven". The label is for the
+  screen; routing still uses the session token.
+- **Branch changes.** The server checks its branch every 30 seconds and sends
+  an `update` when the ticket changes. An update can only change the ticket and
+  label, and an empty label keeps the one she has.
+- **Reconnects.** If the bridge is not running or restarts, the server tries
+  again every 2 seconds. A new line for the same session replaces the old one.
+  The old line closing late does not remove the new one.
+- **Who spoke last.** A `say` or `report` with a session marks that sister as
+  the last to speak. R2 uses this for an unaddressed reply.
+- **Limits.** At most 16 sisters listen at once. Each line is still limited to
+  256 KiB, and the socket's owner-only and peer-uid checks apply to it.
+- **Untrusted fields.** The bridge checks every field. A bad session, ticket,
+  Paseo ID, source or `channel` value refuses the line with
+  `{"result":"error: …"}` and closes it. Control characters are removed from
+  labels.
+- **Nothing is delivered yet.** Messages pushed down the line are only logged
+  until R3.
 
 ### Try the spike yourself
 

@@ -722,11 +722,14 @@ Her `mcp_server.py` checks all of this again.
   into a live interactive session exists: `--acp` hands the process to an ACP
   client, and neither the CLI binary nor the bundled VS Code Copilot host
   handles a channel notification. Copilot does not export a session ID to its
-  MCP servers, so `mcp_server.py` self-registers: it finds the live session
-  whose `workspace.yaml` `cwd` matches its own working folder under
-  `~/.copilot/session-state/` (most recently updated wins; the `inuse.<pid>`
-  hold must name a running process). `COPILOT_SESSION_ID` still takes
-  precedence when set explicitly (for example a detached or remote session).
+  MCP servers, so `mcp_server.py` self-registers. Exact path: a session whose
+  `inuse.<pid>.hold` names one of the server's ancestor processes — the agent
+  host that spawned it (a `copilot-runtime` child server gets its own session
+  exactly, even when several chats share one folder). Fallback: the most
+  recently updated live session whose `workspace.yaml` `cwd` matches the
+  server's folder, for hosts that spawn the server outside the agent's
+  process tree. `COPILOT_SESSION_ID` still takes precedence when set
+  explicitly (for example a detached or remote session).
 - **Adapter.** `deliver()` to a session through the real `copilot` CLI
   returned `{"result": "queued", "adapter": "copilot"}` with the framed
   (#372) prompt in the private file. "Queued" here means the headless turn

@@ -40,6 +40,34 @@ class CopilotSessionIdTests(unittest.TestCase):
     def test_no_match_returns_none(self):
         self.assertIsNone(self.detect())
 
+    def test_an_ancestor_hold_names_my_session_exactly(self):
+        """#363: a session whose inuse.<pid>.hold names one of my ancestors is
+        claimed exactly — this is how a copilot-runtime-spawned server finds
+        itself even when several chats share one working folder."""
+        write_session(self.root, SESSION, str(self.root), holds=(8888,))
+        write_session(self.root, OTHER, str(self.work), holds=(9999,))
+        found = copilot_session_id(
+            cwd=str(self.work), state_root=self.root,
+            pid_alive=self.alive.__contains__, self_pids=[8888])
+        self.assertEqual(found, SESSION)
+
+    def test_ancestor_match_beats_folder_fallback(self):
+        """When an ancestor claims a session elsewhere, that is exact — the
+        cwd fallback must not override it with a same-folder session."""
+        write_session(self.root, SESSION, "/somewhere/else", holds=(8888,))
+        write_session(self.root, OTHER, str(self.work), holds=(9999,))
+        found = copilot_session_id(
+            cwd=str(self.work), state_root=self.root,
+            pid_alive=self.alive.__contains__, self_pids=[8888])
+        self.assertEqual(found, SESSION)
+
+    def test_no_ancestors_falls_back_to_folder(self):
+        write_session(self.root, SESSION, str(self.work))
+        found = copilot_session_id(
+            cwd=str(self.work), state_root=self.root,
+            pid_alive=self.alive.__contains__, self_pids=[])
+        self.assertEqual(found, SESSION)
+
     def test_live_session_in_this_folder_wins(self):
         write_session(self.root, SESSION, str(self.work))
         self.assertEqual(self.detect(), SESSION)

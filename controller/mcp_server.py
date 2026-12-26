@@ -233,28 +233,80 @@ def _pid_alive(pid):
     return True
 
 
-def copilot_session_id(cwd=None, state_root=None, pid_alive=_pid_alive):
+def _self_ancestor_pids(levels=6):
+    """PIDs of this process's ancestors, nearest first (Linux /proc). The
+    agent host that spawned the server is one of them; an inuse.<pid>.hold
+    naming any of these is this server's own session."""
+    pids, pid = [], os.getppid()
+    for _ in range(levels):
+        if pid <= 1:
+            break
+        pids.append(pid)
+        try:
+            status = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            break
+        try:
+            pid = int(status.rpartition(")")[2].split()[1])
+        except (ValueError, IndexError):
+            break
+    return pids
+
+
+def _session_id_of(entry):
+    """The id declared by a session dir's workspace.yaml, or None."""
+    try:
+        text = (entry / "workspace.yaml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = _ID_LINE.search(text)
+    return match.group(1).lower() if match else None
+
+
+def _holds_any(entry, pids):
+    """True when an inuse.<pid>.hold names one of pids."""
+    try:
+        holds = list(entry.iterdir())
+    except OSError:
+        return False
+    for hold in holds:
+        match = _INUSE_HOLD.match(hold.name)
+        if match and int(match.group(1)) in pids:
+            return True
+    return False
+
+
+def copilot_session_id(cwd=None, state_root=None, pid_alive=_pid_alive, self_pids=None):
     """#363: this server's own Copilot session (resume) ID, or None.
 
-    A session is claimed when its workspace.yaml cwd equals the agent's folder
-    and an inuse.<pid>.hold names a still-running process. The most recently
-    updated matching session wins, so a worktree's own chat beats a stale one.
+    Exact path first: a session whose inuse.<pid>.hold names one of this
+    server's ancestor processes (the agent host that spawned it — a
+    copilot-runtime child server). Falls back to a live session whose
+    workspace.yaml cwd matches the server's folder (newest wins) for hosts
+    that spawn the server outside the agent's process tree.
     """
-    if cwd is not None:
-        folder = cwd
-    else:
-        # The server's own folder is the chat's project; the parent (the agent
-        # host) may run from a different folder, so it is only a fallback.
-        folder = os.getcwd() or agent_cwd()
-    if not folder:
-        return None
-    folder = os.path.realpath(folder)
     root = Path(state_root) if state_root is not None else COPILOT_SESSION_STATE
-    best = None  # (mtime, session_id)
     try:
         entries = list(root.iterdir())
     except OSError:
         return None
+    # Exact: my own ancestors are the agent host(s) that hold sessions.
+    ancestors = self_pids if self_pids is not None else _self_ancestor_pids()
+    if ancestors:
+        for entry in entries:
+            if _holds_any(entry, ancestors):
+                found = _session_id_of(entry)
+                if found:
+                    return found
+    # Fallback: a live session claiming this folder.
+    if cwd is not None:
+        folder = cwd
+    else:
+        folder = os.getcwd() or agent_cwd()
+    if not folder:
+        return None
+    folder = os.path.realpath(folder)
+    best = None  # (mtime, session_id)
     for entry in entries:
         yaml_path = entry / "workspace.yaml"
         try:

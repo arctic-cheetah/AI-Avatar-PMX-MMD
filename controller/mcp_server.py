@@ -37,6 +37,8 @@ from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
 from controller.sisters import (
+    CLAUDE_ID,
+    CODEX_ID,
     COPILOT_ID,
     COPILOT_SESSION_STATE,
     GEMINI_ID,
@@ -435,7 +437,7 @@ async def push_channel(write_stream, message):
 
 
 def registration(session, source, branch=None, env=None, channel=False, detect_copilot=None,
-                 *, thread_suffix=None):
+                 *, thread_suffix=None, codex=None):
     """#353: the listen line that tells the bridge who this sister is.
 
     detect_copilot defaults to True when env is omitted (live server) and
@@ -459,6 +461,10 @@ def registration(session, source, branch=None, env=None, channel=False, detect_c
         copilot = copilot_session_id()
     raw_gemini = env.get("GEMINI_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID")
     gemini = raw_gemini.lower() if isinstance(raw_gemini, str) and GEMINI_ID.fullmatch(raw_gemini) else None
+    # #387: the host's own conversation ID keeps her one sister across restarts.
+    claude = env.get("CLAUDE_CODE_SESSION_ID")
+    claude = claude.lower() if isinstance(claude, str) and CLAUDE_ID.fullmatch(claude) else None
+    codex = codex.lower() if isinstance(codex, str) and CODEX_ID.fullmatch(codex) else None
     return {
         "tool": "listen",
         "session": session,
@@ -471,6 +477,8 @@ def registration(session, source, branch=None, env=None, channel=False, detect_c
         "muse": muse,
         "copilot": copilot,
         "gemini": gemini,
+        "claude": claude,
+        "codex": codex,
     }
 
 

@@ -112,7 +112,7 @@ async def attach(bridge, socket, thread, branch=None):
 
     def who():
         return registration(session, SOURCE, branch or current_branch(), env={}, channel=True,
-                            thread_suffix=thread[-SHORT_ID:])
+                            thread_suffix=thread[-SHORT_ID:], codex=thread)
 
     async def receive(message):
         nonlocal sent_notes

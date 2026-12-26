@@ -65,7 +65,9 @@ class CleanRegistrationTests(unittest.TestCase):
                 "ticket": "353", "label": "Yidhari-353", "paseo": PASEO_ID, "channel": False, **extra}
 
     def test_a_good_registration_is_kept(self):
-        self.assertEqual(clean_registration(self.good()), {
+        info = clean_registration(self.good())
+        self.assertRegex(info.pop("sister"), r"^[0-9a-f]{16}$")  # #387
+        self.assertEqual(info, {
             "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
             "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None,
         })
@@ -76,6 +78,7 @@ class CleanRegistrationTests(unittest.TestCase):
 
     def test_optional_fields_may_be_missing(self):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
+        self.assertRegex(info.pop("sister"), r"^[0-9a-f]{16}$")  # #387: from the session alone
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
                                 "label": "Yidhari Coding agent · session aaaaaa",
                                 "paseo": None, "channel": False, "muse": None, "copilot": None, "gemini": None})
@@ -185,7 +188,8 @@ class RegistrationPayloadTests(unittest.TestCase):
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
                                    "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
-                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None})
+                                   "paseo": PASEO_ID, "channel": False, "muse": None, "copilot": None, "gemini": None,
+                                   "claude": None, "codex": None})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})

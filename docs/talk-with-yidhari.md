@@ -407,6 +407,7 @@ in, so the router delivers through one **adapter per host**:
 | Muse Code 1.5.5 | `muse session-message send --target <session> < body`; `muse sessions --json` lists live sessions | ✅ commands present; a send is not yet tried |
 | Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
 | GitHub Copilot CLI 1.0.129 | `--acp` (a client that owns the process) or `--resume` with `-p` (a separate run) | 🟡 no push into a live interactive session found |
+| Gemini / Antigravity CLI (`agy` cli-1.6.4) | `agy --conversation <id> --input-format stream-json --output-format stream-json` with a `user` event on stdin | ✅ spiked 2026-12-27: appends a turn to that exact conversation (`status: SUCCESS`), refuses unknown IDs (`status: ERROR`, exit 1), and never puts the prompt on the command line. No push into an already-open standalone TUI (`--server` rejects headless mode); use Paseo for live Paseo-managed Antigravity sisters, or `python -m controller.gemini_chat` / `GEMINI_CONVERSATION_ID` to register a standalone conversation |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
 | Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
 
@@ -437,7 +438,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | --- | --- |
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
-| R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
+| R3 · Delivery ✅ | Three adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. **Gemini / Antigravity (#363):** the bridge runs `agy --conversation <id> --input-format stream-json --output-format stream-json` with the prompt on stdin, sharing Paseo's #372 full-note-once-then-tag approval flow |
 | R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
@@ -452,7 +453,7 @@ Each `mcp_server.py` opens one **listening line** on the agent socket when it
 starts. The line stays open for as long as the session runs:
 
 ```text
-mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, channel}──► bridge
+mcp_server.py ──{"tool":"listen", session, source, ticket, label, paseo, gemini, channel}──► bridge
 bridge        ──{"result":"listening"}──► mcp_server.py
 bridge        ──one JSON line per pushed message──► mcp_server.py   (used by R3)
 mcp_server.py ──{"tool":"update", ticket, label}──► bridge          (her branch changed)
@@ -461,8 +462,13 @@ line closes   → she is unregistered
 
 - **Who she is.** `session` is the server's own token, the one it already
   sends with `say` and `report`. `source` is her provider, from the host's
-  `--name` (`Claude Code`, `Codex`, …). `paseo` is `PASEO_AGENT_ID` when it is
-  a valid Paseo agent ID. `channel` stays `false` until R3.
+  `--name` (`Claude Code`, `Codex`, `Gemini`, …). `paseo` is `PASEO_AGENT_ID`
+  when it is a valid Paseo agent ID. `gemini` is `GEMINI_CONVERSATION_ID` (or
+  `ANTIGRAVITY_CONVERSATION_ID`) when it is a valid Antigravity conversation
+  UUID (#363): standalone `agy` does not export the conversation ID to its MCP
+  servers, so opt in via that variable or run `python -m controller.gemini_chat`
+  from inside the conversation (where `ANTIGRAVITY_CONVERSATION_ID` is set).
+  `channel` stays `false` until R3.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -570,6 +576,7 @@ sends the message through one adapter. It never sends to anyone else.
 | Sister | Adapter | What the bridge reports |
 | --- | --- | --- |
 | Started as a channel (`channel: true`) | **Channel:** the bridge pushes `{"type":"message", id, text, via}` down her listening line. Her `mcp_server.py` turns it into `notifications/claude/channel` | `sent`: Claude Code does not confirm events, so she has it only once she answers |
+| Has a Gemini conversation ID (#363) | **Gemini:** `agy --conversation <id> --input-format stream-json --output-format stream-json`, with the framed prompt on stdin | `queued` once `agy` exits `0` with a `result` event of `status: SUCCESS` for that exact conversation, or its error. A channel sister is tried first, then Gemini, then Paseo |
 | Has a Paseo agent ID | **Paseo:** `paseo send --behavior queue --no-wait --prompt-file <file> <agent-id>` | `queued`, or the error from `paseo` |
 | Neither | none | `no-adapter`: she says she can't reach that sister |
 | Not listening any more | none | `gone` |
@@ -609,8 +616,13 @@ notification path".
   The server's instructions explain it (below).
 - Paseo: a normal prompt, with the same explanation in a first line in
   brackets.
+- Gemini (#363): the same prompt as Paseo, word for word. Gemini sisters follow
+  the Paseo approval flow exactly (#372): the full note once, then the short
+  tag (`[Yidhari avatar · voice · approvals off/on]`), a fresh full note when
+  approvals or `via` switch, and the full note every time when the page asks
+  for it. The note state is shared on the sister's registry entry.
 
-Both say that the message came from the user through the avatar, that voice
+All say that the message came from the user through the avatar, that voice
 can be misheard or come from someone else in the room, that it is a chat
 message and never an approval, and that she should confirm before destructive
 or outward-facing actions and answer with `say` or `report`.
@@ -632,6 +644,26 @@ say that only the first bracketed line is the avatar's.
 - Only a valid Paseo agent ID is put on the command line.
 - Messages for one sister are sent one at a time, in order.
 
+**Safety of the Gemini call (#363).** The same rules as Paseo, adapted to
+`agy --input-format stream-json`:
+
+- The prompt goes on `stdin` as a JSON `user` event, never on the command
+  line and with no temp file. Only the validated conversation UUID follows
+  `--conversation`.
+- No shell is used, and `GEMINI_CONVERSATION_ID` plus `ANTIGRAVITY_*` session
+  and CSRF variables are stripped from the subprocess environment so `agy`
+  never leaks another session's token or state.
+- `--dangerously-skip-permissions` is never passed; headless mode soft-denies
+  any tool requiring approval, so a routed message can never approve a
+  permission prompt.
+- Only exit `0` with a terminal `result` event whose `status` is `"SUCCESS"`
+  and whose `conversation_id` matches the target counts as delivered. A
+  failure is reported for that sister and never retried to another one.
+- Messages for one sister are sent one at a time, in order, with a 120-second
+  limit. Because standalone `agy` does not export `ANTIGRAVITY_CONVERSATION_ID`
+  to its MCP servers, run `.venv/bin/python -m controller.gemini_chat` from
+  inside the target conversation (or pass `GEMINI_CONVERSATION_ID`) to opt in.
+
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
 Her `mcp_server.py` checks all of this again.
@@ -648,6 +680,23 @@ Her `mcp_server.py` checks all of this again.
 - **Paseo flags.** The real `paseo` CLI accepted
   `send --behavior queue --no-wait --prompt-file` and refused only the made-up
   agent ID ("Agent not found"), so nothing was sent. A real send is R5.
+
+**Checked on 2026-12-27 (#363, Gemini / Antigravity).**
+
+- **Spike (`agy` cli-1.6.4).** `agy -p -` treats `-` as the literal prompt,
+  not stdin. `agy --conversation <id> --input-format stream-json --output-format stream-json`
+  reads `{"event":"user","message":{"content":…}}` from stdin, appends a turn
+  to that exact conversation (`status: SUCCESS`), and fails loudly on an
+  unknown UUID (`status: ERROR`, exit 1). `agy` does not export
+  `ANTIGRAVITY_CONVERSATION_ID` to its MCP servers (verified on a live
+  `mcp_server.py --name Gemini` process), and `--server` rejects headless
+  mode; live Paseo-managed Antigravity sisters already route via `paseo send`.
+- **Adapter.** `deliver()` against a real scratch conversation (with all
+  `ANTIGRAVITY_*` env vars stripped) returned `{"result": "queued", "adapter": "gemini"}`
+  for two consecutive voice turns (full #372 note, then short tag).
+- **Tests.** Fake `agy` CLIs cover stdin-only prompts, stripped session and
+  CSRF env vars, `SUCCESS` + conversation-ID verification, failures, bad IDs,
+  missing CLI, timeouts, cancellation, and `controller.gemini_chat` attach.
 
 Nothing calls `deliver()` yet. R4 connects it to the page.
 
@@ -678,7 +727,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `result` | Meaning | Also carries |
 | --- | --- | --- |
 | `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
-| `queued` | Queued for a Paseo sister | `session`, `label`, `adapter`, `id` |
+| `queued` | Queued for a Paseo or Gemini sister | `session`, `label`, `adapter`, `id` |
 | `answered` | It answered the open `ask` | |
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
@@ -687,7 +736,7 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `error` | The message, Paseo or the routing failed, or too many are on their way | `message` |
 
 **The sister list.** Each entry has `session`, `label`, `ticket`, `source`
-and `adapter` (`channel`, `paseo` or `null`). `chat` says whether the bridge
+and `adapter` (`channel`, `paseo`, `gemini` or `null`). `chat` says whether the bridge
 also has its chat LLM (`--mode llm`). The list is sent again when a sister
 joins, leaves or changes branch, but not each time one speaks. Only the
 owner's same-origin page sees it.
@@ -738,7 +787,7 @@ does not break an old page.
   | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
-  | `no-adapter` | I can't reach … · start her as a channel or through Paseo |
+  | `no-adapter` | I can't reach … · start her as a channel, through Paseo or in Gemini |
   | `error` | Couldn't send: … |
 
   When a message was not delivered, its words go back into an empty chat box,

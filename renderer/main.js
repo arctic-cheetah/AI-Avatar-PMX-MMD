@@ -88,7 +88,10 @@ import {
 // Served by renderer/serve.py from the workspace root. Do not rename the PMX.
 const MODEL_URL = "/yidhari-mmd/伊德海莉.pmx";
 /** Extra vertex morphs added after the PMX loads (#299, docs/extra-morphs.md), by status-line label. */
-const EXTRA_MORPHS = Object.freeze({ tongue: "/assets/morphs/tongue.json" });
+const EXTRA_MORPHS = Object.freeze({
+  tongue: "/assets/morphs/tongue.json",
+  lips: "/assets/morphs/lips.json", // the pout (#393)
+});
 /** Why an extra morph file was not added, for the ready status line. */
 let extraMorphNotes = [];
 // Gitignored. Create the track with controller/speech_align.py.

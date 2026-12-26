@@ -26,6 +26,9 @@
         <button id="chat-input-resizer" type="button" aria-label="Resize message box" tabindex="-1"></button>
       </span>
       <button id="chat-mic" type="button" aria-pressed="false" disabled>🎤 Talk</button>
+      <button id="chat-live" type="button" aria-pressed="false" disabled>🎙️ Talk with Yidhari</button>
+      <label class="sr-only" for="chat-to">Send to</label>
+      <select id="chat-to" title="Who gets your message: Chat, Auto, or one sister (or type @57 …)" hidden></select>
       <button id="chat-send" type="submit" disabled>Send</button>
     </form>
     <div id="camera-controls" role="group" aria-label="Camera framing">
@@ -77,6 +80,15 @@
           <button id="chat-import" type="button" title="Restore a chat saved as JSON (display only; Yidhari won't remember it)">Import chat</button>
           <input id="chat-import-file" type="file" accept=".json,application/json" hidden>
           <button id="chat-float" type="button" aria-pressed="false" title="Float the chat over the portrait">Float</button>
+        </div>
+        <div id="chat-approval" hidden>
+          <label title="Off again on reload or New chat. A spoken yes counts only after a read-back.">
+            <input id="chat-approve" type="checkbox" autocomplete="off"> ✅ Declare approval via voice and text</label>
+          <label class="sr-only" for="chat-note">Safety note</label>
+          <select id="chat-note" title="How often each sister gets the full safety note">
+            <option value="once" selected>Note once, then a tag</option>
+            <option value="every">Note every message</option>
+          </select>
         </div>
         <div id="chat-log" role="log" aria-label="Conversation" aria-live="polite"></div>
         <button id="chat-resizer" type="button" aria-label="Resize chat box"></button>

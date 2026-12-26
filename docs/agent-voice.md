@@ -43,6 +43,12 @@ Coding agent ──MCP stdio──► controller/mcp_server.py
 The MCP server opens no network port. The bridge opens no new TCP listener:
 the agent socket is a Unix domain socket that only your user can open.
 
+Each tool call is one connection with one request and one reply. Since #353,
+each `mcp_server.py` also keeps one **listening line** open on the same socket.
+It tells the bridge which sister it is, so the bridge can later route a message
+to her. See
+[Talk with Yidhari: the sister registry](talk-with-yidhari.md#r1--the-sister-registry-built).
+
 ## Quick start
 
 1. Install the requirements in the project venv (adds the `mcp` SDK):

@@ -56,6 +56,7 @@ MAX_RESET_TURNS = 1000  # turn IDs New chat may ask to delete (#152)
 MAX_FRAME = 65536 * 2  # TODO: largest accepted browser message (bytes)
 MAX_PROMPT = 4000  # TODO: longest accepted chat prompt (characters)
 MAX_GREETING = 500  # longest accepted page-open greeting (characters)
+WAKE_INTERVAL = 1.5  # seconds between spoken wake replies (#352)
 MAX_TOKENS = 1024 * 2
 MIN_CONTEXT = 65536  # smallest context window assumed or accepted (tokens)
 CONTEXT_MARGIN = 512  # tokens kept spare beyond the estimate
@@ -803,8 +804,11 @@ async def speak_segments(queue, send, worker, run=None, turn=None):
         await asyncio.gather(*leftovers, return_exceptions=True)
 
 
-def greeting_segments(request, catalog):
-    """Validate a page-open greeting (#129) and turn it into speech segments."""
+def greeting_segments(request, catalog, action=None):
+    """Validate a page-open greeting (#129) and turn it into speech segments.
+
+    action is an already-resolved gesture that starts with the words (#352).
+    """
     from controller.speech import Segmenter
 
     text, mood, weight = request.get("text"), request.get("mood"), request.get("weight")
@@ -823,8 +827,20 @@ def greeting_segments(request, catalog):
     segments = segmenter.feed(
         {"type": "expression", "name": mood, "weight": max(0.0, min(1.0, weight))}
     )
+    if action is not None:
+        segments += segmenter.feed({"type": "action", "name": action})
     segments += segmenter.feed({"type": "say", "text": text})
     return segments + segmenter.finish()
+
+
+def wake_segments(request, catalog):
+    """Validate a reply to "Hi Yidhari!" (#352): a greeting with an optional speech-safe gesture."""
+    action = request.get("action")
+    if action is not None:
+        action = resolve_action(action)
+        if action is None:
+            raise ValueError("Invalid wake")
+    return greeting_segments(request, catalog, action)
 
 
 async def handle_connection(socket, args, catalog):
@@ -1033,8 +1049,48 @@ async def handle_connection(socket, args, catalog):
     task = None
     greeting = None
     greeted = False
+    last_wake = -math.inf
+    routing = set()  # #353 R4: route frames being delivered (Paseo can take seconds)
+    listing = set()  # the sister list being sent again
+    stop_watching = None
     pages.add(send)
+
+    async def send_sisters():
+        from controller.delivery import sisters_frame
+
+        try:
+            await send(sisters_frame(router.sisters, chat=args.mode == "llm"))
+        except ConnectionClosed:
+            pass
+
+    def sisters_changed():
+        listing_task = asyncio.create_task(send_sisters())
+        listing.add(listing_task)
+        listing_task.add_done_callback(listing.discard)
+
+    async def send_route_error(request, message):
+        try:
+            await send({"type": "routed", "ref": request.get("ref"), "result": "error",
+                        "message": message})
+        except ConnectionClosed:
+            pass
+
+    async def route(request):
+        from controller.delivery import route_message
+
+        try:
+            await send(await route_message(request, router.sisters, stage))
+        except ConnectionClosed:
+            pass
+        except Exception:
+            LOG.exception("Routing a message failed")
+            await send_route_error(request, "routing failed")  # else the page waits for ever
+
     try:
+        if router is not None and stage is not None:
+            # #353 R4: the page's sister list, now and whenever it changes.
+            stop_watching = router.sisters.watch(sisters_changed)
+            await send_sisters()
         async for raw in socket:
             try:
                 if not isinstance(raw, str):
@@ -1045,12 +1101,29 @@ async def handle_connection(socket, args, catalog):
                     "reset",
                     "answer",
                     "greet",
+                    "wake",
                     "settings",
                     "playback",
                     "state",
                     "senses",
+                    "route",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "route":
+                    # #353 R4: a voice or typed message for one sister, resolved and
+                    # delivered without holding up this page's other frames.
+                    from controller.delivery import MAX_ROUTING, parse_route
+
+                    if stage is None:
+                        raise ValueError("Routing needs the agent socket")
+                    parse_route(request)
+                    if len(routing) >= MAX_ROUTING:
+                        await send_route_error(request, "too many messages are still on their way")
+                        continue
+                    routing_task = asyncio.create_task(route(request))
+                    routing.add(routing_task)
+                    routing_task.add_done_callback(routing.discard)
+                    continue
                 if request["type"] == "playback":
                     # #57: the page confirms what it played. The stage accepts only IDs it
                     # gave this page, and only as a forward step.
@@ -1113,6 +1186,21 @@ async def handle_connection(socket, args, catalog):
                     greeted = True
                     greeting = asyncio.create_task(speak_greeting(segments))
                     continue
+                if request["type"] == "wake":
+                    # #352: a fixed reply to "Hi Yidhari!", spoken without the LLM. Unlike the
+                    # page-open greeting it may come again, but not over a reply or too often.
+                    segments = wake_segments(request, catalog)
+                    now = asyncio.get_running_loop().time()
+                    if (
+                        worker is None
+                        or now - last_wake < WAKE_INTERVAL
+                        or (task is not None and not task.done())
+                        or (greeting is not None and not greeting.done())
+                    ):
+                        continue
+                    last_wake = now
+                    greeting = asyncio.create_task(speak_greeting(segments))
+                    continue
                 if request["type"] == "answer":
                     # The user's reply to an agent's ask (#27); never starts a chat reply.
                     text = request.get("text")
@@ -1148,8 +1236,9 @@ async def handle_connection(socket, args, catalog):
                 await send(
                     {
                         "type": "error",
-                        "text": "Chat is unavailable in agent-only mode. "
-                        "Use your MCP host or restart with --mode llm.",
+                        "text": "Heard you, but chat is unavailable in agent-only mode "
+                        "and no sister session is listening. Start a session with "
+                        "Yidhari's MCP server, or restart with --mode llm.",
                     }
                 )
                 continue
@@ -1183,7 +1272,9 @@ async def handle_connection(socket, args, catalog):
         pass
     finally:
         pages.discard(send)
-        for pending in (task, greeting):
+        if stop_watching is not None:
+            stop_watching()
+        for pending in (task, greeting, *routing, *listing):
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)

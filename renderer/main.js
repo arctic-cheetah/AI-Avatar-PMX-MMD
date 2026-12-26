@@ -1739,8 +1739,22 @@ async function replayTurn(turn) {
   playNextSpeech();
 }
 
+/**
+ * #352: live talk ignores the microphone while she speaks or a reply streams,
+ * so she never hears or wakes herself. Called on every speech change below and
+ * once per frame as a backstop; it only tells the page when the answer changes.
+ */
+let liveTalkMuted = false;
+function syncLiveTalkMute() {
+  const muted = chatResponding || !speechIdle();
+  if (muted === liveTalkMuted) return;
+  liveTalkMuted = muted;
+  bridgeControls?.setSpeaking(muted);
+}
+
 /** Keep replay out of the shared speech lane while playback or a chat reply is busy. */
 function syncReplayControls() {
+  syncLiveTalkMute();
   const retained = lastSpeech.entries.length > 0;
   replayButton.disabled = !speech || !retained || chatResponding || !speechIdle();
   bridgeControls?.setReplayEnabled(Boolean(speech) && !chatResponding && speechIdle());
@@ -2868,6 +2882,7 @@ function animate() {
   takeTentacleWaveOff();
   applyPhysics(delta);
   applyTentacleWave(delta);
+  syncLiveTalkMute();
   audition?.update(delta);
   audition?.apply();
   // A held preview wins the frame so a visual check is not overwritten by the mood loop.

@@ -1,5 +1,6 @@
 /** Bridge client: chat input, voice input, text preview, moods, and (with bridge --speech) spoken clip IDs. */
-import { VoiceInput, voiceSupported } from './voice-input.js';
+import { VoiceInput, requestTranscript, voiceSupported } from './voice-input.js';
+import { LiveTalk, browserLiveMicrophone, liveTalkSupported, wakeReply } from './live-talk.js';
 import { renderMarkdown, plainText } from './markdown.js';
 import { ChatHistory } from './chat-history.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
@@ -7,6 +8,7 @@ import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.j
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
 import { UTTERANCE_ID } from './utterance-tracker.js';
 import { sensesFrame, stateFrame } from './avatar-state.js';
+import { MAX_LABEL, chooseTarget, parseRouted, parseSisters, routeFrame, routeProblem, routedStatus, typedAddress, undelivered } from './sister-routing.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -78,6 +80,11 @@ export function greetFrame({ text, mood, weight }) {
   return JSON.stringify({ type: 'greet', text, mood, weight });
 }
 
+/** Reply to "Hi Yidhari!" (#352): a fixed phrase and gesture, spoken without the LLM. */
+export function wakeFrame({ text, mood, weight, action }) {
+  return JSON.stringify({ type: 'wake', text, mood, weight, action });
+}
+
 /**
  * Validate a coding agent's event (#27): a say line or a full report for the chat log, or a rest mood.
  * @returns {{ kind: 'say', source: string, text: string } |
@@ -87,7 +94,9 @@ export function greetFrame({ text, mood, weight }) {
  */
 export function agentEvent(event, catalog) {
   if (typeof event.source !== 'string') throw new Error('Invalid agent source');
-  const source = event.source.slice(0, MAX_SOURCE);
+  // #353: a listening sister's bubble shows her label, such as "Yidhari Claude Code · feat/353-x".
+  const source = typeof event.label === 'string' && event.label.trim()
+    ? event.label.slice(0, MAX_LABEL) : event.source.slice(0, MAX_SOURCE);
   if (event.kind === 'say') {
     if (typeof event.text !== 'string') throw new Error('Invalid agent text');
     return { kind: 'say', source, text: event.text.slice(0, MAX_REPLY), ...turnOf(event), ...confidenceField(event) };
@@ -127,7 +136,8 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
-  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true }) {
+  onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, history = new ChatHistory(), win = globalThis, bridge = true,
+  createLiveTalk = (deps) => new LiveTalk(deps), voiceAvailable = null }) {
   const button = document.querySelector('#bridge-start');
   const status = document.querySelector('#bridge-status');
   const chatBar = document.querySelector('#chat-bar');
@@ -135,6 +145,26 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   const chatInputResizer = document.querySelector('#chat-input-resizer');
   const chatSend = document.querySelector('#chat-send');
   const chatMic = document.querySelector('#chat-mic');
+  const chatLive = document.querySelector('#chat-live');
+  const chatTo = document.querySelector('#chat-to');
+  // #372: "Declare approval via voice and text", for this page session only.
+  const approvalRow = document.querySelector('#chat-approval');
+  const approveBox = document.querySelector('#chat-approve');
+  const noteSelect = document.querySelector('#chat-note');
+  /** #353: who is listening, whether the bridge has its chat LLM, and messages awaiting a routed reply. */
+  let sisters = [];
+  let chatAvailable = true;
+  const routing = new Map();
+  /** The sister picked in To, kept so she can be shown as gone. */
+  let pickedSister = null;
+  let routeCount = 0;
+  updatePicker();  // hidden until a sister listens
+  // Injected by tests; the browser checks for a recorder (🎤 Talk) or an AudioWorklet (live talk).
+  const micSupported = () => (voiceAvailable ? voiceAvailable() : voiceSupported());
+  const liveSupported = () => (voiceAvailable ? voiceAvailable() : liveTalkSupported());
+  /** @type {LiveTalk | null} set below; the 🎤 button's first update runs before it exists. */
+  let liveTalk = null;
+  let wakes = 0;
   const chatLog = document.querySelector('#chat-log');
   const chatNew = document.querySelector('#chat-new');
   const chatSave = document.querySelector('#chat-save');
@@ -176,7 +206,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     line.className = `chat-line chat-${who}`;
     const label = document.createElement('span');
     label.className = 'chat-who';
-    label.textContent = who === 'you' ? 'You' : who === 'tool' ? 'Status' : who === 'agent' ? `Yidhari · for ${source}` : 'Yidhari';
+    label.textContent = who === 'you' ? 'You' : who === 'tool' ? 'Status'
+      : who === 'agent' ? (source.startsWith('Yidhari ') ? source : `Yidhari · for ${source}`) : 'Yidhari';
     const body = document.createElement('div');
     body.className = who === 'you' || who === 'tool' ? 'chat-text' : 'chat-text chat-md';
     line.append(label, body);
@@ -384,9 +415,109 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     chatInput.style.overflowY = capped ? 'auto' : 'hidden';
   }
 
-  /** Show a prompt as the user's bubble and start a reply; false if the bridge cannot take it now. */
-  function sendPrompt(prompt) {
-    if (!prompt || !canSend()) return false;
+  /**
+   * #353: the To picker, rebuilt from the bridge's sister list. A picked sister
+   * stays picked, even once she has gone: her messages then come back with
+   * "gone" instead of quietly going to someone else.
+   */
+  function updatePicker(next = sisters) {
+    const listed = [...next, ...sisters];
+    sisters = next;
+    if (approvalRow) approvalRow.hidden = sisters.length === 0;
+    if (sisters.length === 0) setApproval(false);  // never left on without its switch (#372)
+    if (typeof chatTo?.replaceChildren !== 'function') return;  // a page without the picker still routes @57
+    const previous = chatTo.value;
+    pickedSister = listed.find((sister) => sister.session === previous)
+      ?? (pickedSister?.session === previous ? pickedSister : null);
+    const gone = pickedSister && !sisters.includes(pickedSister) ? pickedSister : null;
+    const options = [
+      ...(chatAvailable ? [['chat', '💬 Chat']] : []),
+      ['auto', '🧭 Auto'],
+      ...sisters.map((sister) => [sister.session, sister.label]),
+      ...(gone ? [[gone.session, `⚠️ Gone · ${gone.label}`]] : []),
+    ];
+    chatTo.replaceChildren(...options.map(([value, text]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      return option;
+    }));
+    chatTo.hidden = sisters.length === 0 && !gone;
+    chatTo.value = options.some(([value]) => value === previous) ? previous : (chatAvailable ? 'chat' : 'auto');
+  }
+
+  chatTo?.addEventListener?.('change', () => updatePicker());  // picking someone else drops a gone sister
+
+  /** #372: true while the user has declared approval via voice and text. */
+  function approving() {
+    return approveBox?.checked === true;
+  }
+
+  /** #372: show the approval state on the chat bar and in the status line. */
+  function setApproval(on) {
+    if (approveBox) approveBox.checked = on;
+    chatBar.classList.toggle('approving', on);
+  }
+
+  // Off on every page load, even if the browser restores form state on reload (#372).
+  setApproval(false);
+
+  approveBox?.addEventListener?.('change', () => {
+    setApproval(approving());
+    status.textContent = approving()
+      ? '✅ Approvals on · typed messages may approve; a spoken yes needs a read-back first'
+      : 'Approvals off · messages are chat only';
+  });
+
+  /**
+   * The words to put back in the box if nobody gets them. A spoken address is
+   * written as @57, so sending again cannot reach someone else.
+   */
+  function returnedText(shown, via, address) {
+    return via === 'voice' && address ? `@${address} ${shown}` : shown;
+  }
+
+  /** #353: send a message to a sister through the bridge's router; your bubble shows first. */
+  function routePrompt(shown, text, via, address, pinned) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    const problem = routeProblem(text, address);
+    if (problem) {
+      // The bridge drops such a frame without a reply, so say it here and keep the words.
+      chatInput.value = shown;
+      fitChatInput();
+      status.textContent = `${problem} · it stayed here`;
+      return true;
+    }
+    onActivity?.();
+    show({ who: 'you', text: shown });
+    chatInput.value = '';
+    fitChatInput({ reset: true });
+    const ref = `r${++routeCount}`;
+    routing.set(ref, { text: returnedText(shown, via, address), address });
+    // A sister picked to settle "Which of me?" replaces the address, which the bridge would let win.
+    socket.send(routeFrame({ ref, text, via, address: pinned ? null : address, pinned, approval: approving(),
+      note: noteSelect?.value === 'every' ? 'every' : 'once' }));
+    status.textContent = address ? `Sending to ticket ${address}…` : 'Sending to a sister…';
+    return true;
+  }
+
+  /**
+   * Show a prompt as the user's bubble, then answer an open ask, route it to a
+   * sister (#353) or start a chat reply; false if the bridge cannot take it now.
+   */
+  function sendPrompt(prompt, { via = 'typed', address = null } = {}) {
+    if (!prompt) return false;
+    let text = prompt;
+    if (!address && via === 'typed') {
+      const typed = typedAddress(prompt);
+      if (typed) ({ address, text } = typed);
+    }
+    if (!(pendingAsk && !address)) {
+      const picked = !chatTo || chatTo.hidden ? null : chatTo.value;
+      const target = chooseTarget({ address, picked, sisters, asking: Boolean(pendingAsk) });
+      if (target.route) return routePrompt(prompt, text, via, address, target.pinned);
+    }
+    if (!canSend()) return false;
     onActivity?.();
     show({ who: 'you', text: prompt });
     chatInput.value = '';
@@ -404,23 +535,75 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
 
   const voice = new VoiceInput({
     onTranscript: (text) => {
-      if (!sendPrompt(text)) {
+      if (!sendPrompt(text, { via: 'voice' })) {
         chatInput.value = text;
         fitChatInput();
         status.textContent = 'Transcript ready · press Send when she is free';
       }
     },
     onStatus: (text) => { status.textContent = text; },
-    onState: () => { updateMic(); onActivity?.(); },
+    onState: () => { updateMic(); updateLive(); onActivity?.(); },
   });
 
   function updateMic() {
     const recording = voice.state === 'recording';
-    chatMic.disabled = !voiceSupported() || !(recording || (voice.state === 'idle' && canSend()));
+    const live = Boolean(liveTalk && liveTalk.state !== 'off');
+    chatMic.disabled = !micSupported() || live || !(recording || (voice.state === 'idle' && canSend()));
     chatMic.setAttribute('aria-pressed', String(recording));
     chatMic.classList.toggle('recording', recording);
     chatMic.textContent = recording ? '■ Stop' : voice.state === 'transcribing' ? '… Transcribing' : '🎤 Talk';
     chatMic.setAttribute('aria-label', recording ? 'Stop recording and send' : 'Talk to Yidhari (start voice input)');
+  }
+
+  /** #352: her fixed reply to "Hi Yidhari!", shown like the page-open greeting and spoken by the bridge. */
+  function wakeGreeting() {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (busy) {
+      // The bridge drops a wake line over a reply, so only nod: she heard you.
+      onAction?.('nod-yes', 'chat');
+      return;
+    }
+    const reply = wakeReply(wakes++);
+    const body = addLine('yidhari');
+    body.textContent = reply.text;
+    greetingLine = body.parentElement;
+    onGreeting?.(reply);
+    socket.send(wakeFrame(reply));
+  }
+
+  liveTalk = createLiveTalk({
+    openMicrophone: browserLiveMicrophone,
+    transcribe: (wav) => requestTranscript(new Blob([wav], { type: 'audio/wav' })),
+    // A wake phrase that carries a request goes straight to onMessage: no greeting, just a
+    // nod, so you can see she heard you.
+    onWake: ({ request }) => { if (request) onAction?.('nod-yes', 'chat'); else wakeGreeting(); },
+    // Your full words, wake phrase included, are shown and sent (#352 feedback).
+    // "Yidhari fifty-seven, …" carries an address: the router sends it to that sister (#353).
+    onMessage: ({ text, address }) => {
+      const sent = sendPrompt(text, { via: 'voice', address: address ?? null });
+      if (!sent) {
+        chatInput.value = text;
+        fitChatInput();
+        status.textContent = 'Heard you · press Send when she is free';
+      }
+    },
+    onStatus: (text) => { status.textContent = text; },
+    onState: () => { updateLive(); updateMic(); onActivity?.(); },
+  });
+
+  function updateLive() {
+    const state = liveTalk.state;
+    const live = state !== 'off';
+    chatLive.disabled = !liveSupported() || (!live && (voice.state !== 'idle' || socket?.readyState !== WebSocket.OPEN));
+    chatLive.setAttribute('aria-pressed', String(live));
+    chatLive.classList.toggle('live', live);
+    chatLive.textContent = {
+      off: '🎙️ Talk with Yidhari',
+      starting: '… Starting',
+      waiting: '🔴 Live · say “Hi Yidhari”',
+      listening: '🔴 Live · listening',
+    }[state] ?? '🔴 Live';
+    chatLive.setAttribute('aria-label', live ? 'Turn live talk off and release the microphone' : 'Talk with Yidhari hands-free (turn the microphone on)');
   }
 
   function startGeneration(prompt) {
@@ -438,6 +621,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       button.disabled = false;
       chatBar.hidden = false;
       setChatEnabled(true);
+      updateLive();
       chatInput.focus();
       // Speech buffering (#278): this page's stored choice, or a query that changes nothing.
       socket.send(connectFrame(speechBuffering()));
@@ -459,7 +643,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       // Do not reset the expression here: while the bridge is down this
       // close/reconnect cycle repeats and would keep forcing neutral.
       busy = false; setPendingAsk(null); onFinish(); button.disabled = true; voice.cancel(); setChatEnabled(false);
+      if (liveTalk.state !== 'off') liveTalk.stop();
+      updateLive();
       onDisconnect?.();
+      routing.clear();  // their replies went with the connection
+      setApproval(false);  // #372: approvals never carry over to a new connection
       status.textContent = 'Disconnected · retrying…';
       // onExpression('neutral', 1);
       setTimeout(connect, 2000);
@@ -571,8 +759,29 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             // The bridge has forgotten every turn; clear what the user sees to match.
             busy = false; reply = null; replySource = ''; replyTurn = null; greetingLine = null; turns.clear();
             setPendingAsk(null); chatLog.replaceChildren(); history.clear(); onReset?.(); onFinish();
+            routing.clear();
+            setApproval(false);  // #372: a new chat starts with approvals off
             button.disabled = false; setChatEnabled(true);
             status.textContent = 'New chat · ready'; break;
+          case 'sisters': {
+            // #353: who is listening now; the To picker follows.
+            const list = parseSisters(event);
+            chatAvailable = list.chat;
+            updatePicker(list.sisters); break;
+          }
+          case 'routed': {
+            const routed = parseRouted(event);
+            const sent = routing.get(routed.ref);
+            if (!sent) break;
+            routing.delete(routed.ref);
+            status.textContent = routedStatus(routed, { address: sent.address });
+            if (undelivered(routed) && !chatInput.value) {
+              // Nobody got it: the words come back, ready to send again.
+              chatInput.value = sent.text;
+              fitChatInput();
+            }
+            break;
+          }
           default: throw new Error('Unknown event');
         }
       } catch (error) { console.warn('Dropped invalid bridge message', error); }
@@ -648,9 +857,15 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     event.preventDefault();
     sendPrompt(chatInput.value.trim());
   });
-  chatMic.title = voiceSupported() ? '' : 'Voice input needs microphone recording support in this browser';
+  chatMic.title = micSupported() ? '' : 'Voice input needs microphone recording support in this browser';
   chatMic.addEventListener('click', () => voice.toggle(canSend()));
   updateMic();
+  chatLive.title = liveSupported() ? '' : 'Live talk needs microphone and AudioWorklet support in this browser';
+  chatLive.addEventListener('click', () => {
+    if (liveTalk.state !== 'off') liveTalk.stop();
+    else if (voice.state === 'idle') liveTalk.start();  // one recorder at a time
+  });
+  updateLive();
   // #105: rebuild the log saved before a refresh. Display only: no speech,
   // moods, tools or open questions, and the bridge's memory starts fresh.
   const saved = history.load();
@@ -675,6 +890,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     status.textContent = 'Bridge off (test page)';
   }
   return {
+    /** #352: she started or stopped speaking; live talk mutes its microphone path meanwhile. */
+    setSpeaking(speaking) {
+      liveTalk.setSpeaking(speaking);
+    },
     /** Confirm an agent utterance's playback to the bridge (#57). */
     sendPlayback(id, state, counts = null) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(playbackFrame(id, state, counts));

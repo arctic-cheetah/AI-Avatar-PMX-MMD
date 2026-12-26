@@ -878,7 +878,7 @@ async def handle_connection(socket, args, catalog):
             await pokes.status(False)
         await socket.send(json.dumps(event, ensure_ascii=False, allow_nan=False))
 
-    pokes = Pokes(send, worker, vars(args).setdefault("poke_clips", {}))
+    pokes = Pokes(send, worker)
 
     # Every connected page, so a speech buffering change reaches them all (#279 review).
     pages = vars(args).setdefault("connected_pages", set())

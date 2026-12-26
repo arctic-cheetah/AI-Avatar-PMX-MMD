@@ -3,6 +3,8 @@
 import asyncio
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from argparse import Namespace
 from unittest.mock import AsyncMock, patch
 
@@ -32,6 +34,12 @@ class Page:
 
 class PokeTests(unittest.IsolatedAsyncioTestCase):
     async def connect(self, worker):
+        from controller.poke_cache import PokeCache
+
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        if worker:
+            worker = Namespace(settings=Namespace(tts_provider="edge"))
+            self.enterContext(patch("controller.pokes.PokeCache", return_value=PokeCache(worker.settings, self.directory)))
         page = Page()
         args = Namespace(mode="demo", speech_worker=worker)
         task = asyncio.create_task(handle_connection(page, args, load_catalog()))
@@ -52,6 +60,8 @@ class PokeTests(unittest.IsolatedAsyncioTestCase):
         page = await self.connect(object())
         self.assertTrue((await page.next())["ready"])
         clip = "abcd012345678901"
+        for ext in ("wav", "visemes.json"):
+            (self.directory / f"{clip}.{ext}").write_bytes(b"test")
         with patch("controller.speech.synthesise", side_effect=[RuntimeError(), (clip, {})]) as synth:
             page.requests.put_nowait({"type": "poke", "region": "invalid", "ref": 9})
             for ref, expected in enumerate([None, clip, clip], 1):
@@ -105,7 +115,7 @@ class PokeTests(unittest.IsolatedAsyncioTestCase):
 
         worker = Namespace(settings=Namespace(tts_provider="kokoro"))
         with patch("controller.speech.synthesise", slow):
-            pokes = Pokes(AsyncMock(), worker, {})
+            pokes = Pokes(AsyncMock(), worker)
             pokes.subscribed = True
             await pokes.status(True)
             await asyncio.wait_for(started.wait(), 2)

@@ -379,7 +379,7 @@ async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
 
 def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None,
                  channel=False):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import Context, FastMCP
     from mcp.types import ToolAnnotations
 
     catalog = load_catalog() if catalog is None else catalog
@@ -496,7 +496,7 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
     async def get_avatar_state() -> str:
         return await call_bridge(socket_path, {"tool": "get_avatar_state", "source": source})
     @server.tool()
-    async def probe_chat_reachability(ctx) -> str:
+    async def probe_chat_reachability(ctx: Context) -> str:
         """Diagnostic (#363): which server→client doors does this host offer?
 
         Reports the client's advertised capabilities, then tries the two doors

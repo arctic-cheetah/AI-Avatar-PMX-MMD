@@ -223,3 +223,22 @@ test('frames after stopping are ignored', async () => {
   await h.talk.settled();
   assert.equal(h.calls.wavs.length, 0);
 });
+
+test('wake replies are short fixed lines with real moods and speech-safe gestures', async () => {
+  const { WAKE_REPLIES, wakeReply } = await import('../../renderer/live-talk.js');
+  const { readFile } = await import('node:fs/promises');
+  const moods = JSON.parse(await readFile(new URL('../../renderer/expressions.json', import.meta.url)));
+  const actions = JSON.parse(await readFile(new URL('../../renderer/actions.json', import.meta.url)));
+  assert.ok(WAKE_REPLIES.length >= 2);
+  for (const reply of WAKE_REPLIES) {
+    assert.ok(reply.text.length > 0 && reply.text.length <= 80, reply.text);
+    assert.doesNotMatch(reply.text, /[[\]]/, 'no inline tags: the frame carries mood and gesture');
+    assert.ok(reply.mood in (moods.expressions ?? moods), `${reply.mood} is a mood`);
+    assert.ok(reply.weight > 0 && reply.weight <= 1);
+    const action = (actions.actions ?? actions)[reply.action];
+    assert.ok(action?.speech, `${reply.action} plays while speaking`);
+  }
+  // They take turns, so she doesn't say the same line every time.
+  assert.notDeepEqual(wakeReply(0), wakeReply(1));
+  assert.deepEqual(wakeReply(WAKE_REPLIES.length), wakeReply(0));
+});

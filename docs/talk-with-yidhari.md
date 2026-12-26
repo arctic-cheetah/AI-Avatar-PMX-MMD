@@ -1,10 +1,11 @@
 # 🎙️ Talk with Yidhari: live mic, wake phrase and sister routing
 
-> **Status: design.** Nothing here is built yet. This page sets out the intended
-> behaviour for [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352)
-> (live mic and wake phrase) and
-> [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353)
-> (routing to a sister session). Update it as each part lands.
+> **Status:** step 1 (#352) is built through F4. The button, the wake phrase and
+> the follow-up are unit-tested, but not yet tried on a real microphone (F5).
+> Sister routing,
+> [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), is
+> still a design. Tracked in
+> [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352).
 
 Today, voice input is push-to-talk: click **🎤 Talk**, speak, click **■ Stop**
 ([voice-input.md](voice-input.md)). This design adds a hands-free way to talk:
@@ -39,7 +40,7 @@ it), then its docs. The last PR closes #352.
 | F1 · Wake matcher | Finds "Hi Yidhari", an optional address and any request in a transcript | `renderer/wake-phrase.js` |
 | F2 · Utterance detector | Turns microphone levels into speech start and end events, and records each utterance as WAV | `renderer/utterance-detector.js` |
 | F3 · Live-talk state machine | Off → waiting for wake → greeting → follow-up window, muted while she speaks | `renderer/live-talk.js` |
-| F4 · Button and greeting | The 🎙️ Talk with Yidhari button, the wake greeting spoken by the bridge, and wiring into the chat | `renderer/index.html`, `renderer/bridge-client.js`, `renderer/main.js`, `controller/bridge.py` |
+| F4 · Button and greeting | The 🎙️ Talk with Yidhari button, browser mic capture, the wake greeting spoken by the bridge, and wiring into the chat | `renderer/index.html`, `renderer/bridge-client.js`, `renderer/live-talk.js`, `renderer/live-mic-worklet.js`, `renderer/main.js`, `controller/bridge.py` |
 | F5 · Measurements | False wakes and wake hits, recorded on this page | this page |
 
 ## 1️⃣ Live mic and wake phrase (#352)
@@ -89,14 +90,63 @@ off ──start──► starting ──mic open──► waiting ──wake phr
   transcription is reported in the status line, and live talk keeps listening.
 - **Status line.** It never shows what was said while waiting.
 
-### Button and greeting (F4, planned)
+### Button and greeting (F4, built)
 
-- The **🎙️ Talk with Yidhari** button is **off by default**. Its state is
-  always shown in text and with a 🔴 indicator. Turning it off releases the
-  microphone at once.
-- The greeting is a **fixed line** with a gesture, and no LLM call, like the
-  page-open greeting.
-- The push-to-talk hotkey stays in #69. #352 delivers the hands-free half of #69.
+```text
+🎙️ Talk with Yidhari ──click──► LiveTalk.start() ──► AudioWorklet (20 ms frames, live-mic-worklet.js)
+"Hi Yidhari!" ──► wake bubble + {"type":"wake", text, mood, weight, action} ──► bridge speaks it (no LLM)
+follow-up     ──► your bubble ──► the open ask's answer, or a chat prompt (same path as typing)
+```
+
+- **The button** sits beside 🎤 Talk. It is **off on every page load** (nothing
+  is stored, so the microphone never opens by itself). While on, it reads
+  `🔴 Live · say “Hi Yidhari”` or `🔴 Live · listening`, with a red background
+  and `aria-pressed="true"`, so colour is never the only cue. Clicking again,
+  or a bridge disconnect, turns it off and releases the microphone.
+- **🎤 Talk is disabled while live talk is on**, so two recorders never share
+  the microphone.
+- **The wake greeting** is one of four fixed lines, taking turns, each with a
+  quiet mood and a speech-safe gesture (`WAKE_REPLIES` in
+  [live-talk.js](../renderer/live-talk.js)). The page shows it like the
+  page-open greeting. The bridge speaks it without the LLM
+  (`wake_segments` in [bridge.py](../controller/bridge.py)):
+  - It checks the text, mood and weight like the greeting, and accepts only a
+    speech-safe gesture.
+  - Unlike the page-open greeting, it may come again, but not over a chat
+    reply, not over another greeting, and not within 1.5 s (`WAKE_INTERVAL`)
+    of the last one.
+- **A request in the wake phrase skips the greeting.** "Hi Yidhari, what's the
+  time?" goes straight to the chat path.
+- **The follow-up** goes down the same path as a typed message. It answers an
+  agent's open `ask`, or starts a chat reply. If she is busy, the text waits in
+  the chat box ("press Send when she is free"), as with 🎤 Talk.
+- **Addresses are not routed yet.** "Hi Yidhari-57, status?" still goes to this
+  chat, and the status line says that sister routing comes with #353.
+- **Muted while she speaks.** The page calls `setSpeaking(true)` while speech
+  plays or a reply streams: on every speech change, and once per frame as a
+  backstop.
+
+### Try it
+
+1. Start the renderer **with STT** and restart the bridge, so it knows the
+   `wake` frame:
+
+   ```bash
+   .venv/bin/python renderer/serve.py --stt
+   .venv/bin/python controller/bridge.py --mode agent --speech --tts kokoro   # or your usual flags
+   ```
+
+2. Open the renderer, wait for **Connected · ready**, and click
+   **🎙️ Talk with Yidhari**. Allow the microphone.
+3. Say **"Hi Yidhari!"**. She replies, and the button reads
+   `🔴 Live · listening`. Say your follow-up within 8 s of her finishing.
+
+In `--mode agent` there is no chat LLM, so a follow-up only helps when an agent
+has an open `ask`; otherwise the bridge says chat is unavailable. Routing it to
+a coding session is #353.
+
+Checked so far: unit tests, plus a page load with `?bridge=off`, which shows
+the button disabled beside 🎤 Talk. Not yet tried with a real microphone.
 
 ### Utterance detector (F2, built)
 

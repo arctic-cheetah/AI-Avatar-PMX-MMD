@@ -404,7 +404,7 @@ sisters (channels)** and **sisters started through Paseo**. Other hosts are
 | R1 · Registry ✅ | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token, label and route. It is shown by provider and branch, such as `Yidhari Claude Code · feat/353-registry`, and the ticket keeps a tracker's project key (`OPS-1234`). The route is a channel, Paseo (from `PASEO_AGENT_ID`), or none |
 | R2 · Resolver | A pure function for the routing table above: address, open `ask`, pinned or last-spoken sister, ambiguity, gone |
 | R3 · Delivery ✅ | Two adapters. **Channel:** `mcp_server.py` declares `claude/channel` and turns routed messages into channel events. **Paseo:** the bridge runs `paseo send <agent-id> --behavior queue --no-wait`, so the message waits for the sister's current turn instead of interrupting it. Both carry instructions that voice may be misheard or come from someone else in the room |
-| R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
+| R4 · Page (bridge side ✅) | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
 | R5 · End to end | A Paseo sister and a Claude Code session started with the development flag, plus measurements and docs |
 
 **Paseo sisters are found automatically.** Paseo sets `PASEO_AGENT_ID` (and
@@ -575,6 +575,56 @@ removed. `via` is `voice` or `typed`.
   agent ID ("Agent not found"), so nothing was sent. A real send is R5.
 
 Nothing calls `deliver()` yet. R4 connects it to the page.
+
+### R4 · The page and the bridge
+
+R4 comes in two parts. **R4a (bridge)** is built; **R4b (page)** uses it.
+
+```text
+page ──{"type":"route", ref, text, via, address?, pinned?}──► bridge
+bridge: resolve → deliver (in a task, so Paseo's few seconds hold nothing up)
+bridge ──{"type":"routed", ref, result, …}──► page
+bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect and on every change)
+```
+
+**The route frame.**
+
+- `text` is at most 4,000 characters, and `via` is `voice` or `typed`.
+- `address` is a ticket such as `57` or `OPS-57`.
+- `pinned` is a session from the sister list.
+- `ref` is the page's own name for the message (up to 32 letters, digits,
+  `_` or `-`). It comes back in the reply, so the page can mark the right
+  bubble.
+- A bad frame is dropped. The page stays connected.
+
+**The routed reply.** `result` is one of:
+
+| `result` | Meaning | Also carries |
+| --- | --- | --- |
+| `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
+| `queued` | Queued for a Paseo sister | `session`, `label`, `adapter`, `id` |
+| `answered` | It answered the open `ask` | |
+| `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
+| `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
+| `no-adapter` | That sister has no way in | `session`, `label` |
+| `gone` | She left while it was being sent | `session`, `label` |
+| `error` | The message or Paseo failed | `message` |
+
+**The sister list.** Each entry has `session`, `label`, `ticket`, `source`
+and `adapter` (`channel`, `paseo` or `null`). `chat` says whether the bridge
+also has its chat LLM (`--mode llm`). The list is sent again when a sister
+joins, leaves or changes branch, but not each time one speaks. Only the
+owner's same-origin page sees it.
+
+**Bubbles.** When a listening sister uses `say` or `report`, her bubble's
+event carries `label`, such as `Yidhari Claude Code · feat/353-registry`.
+
+**Agent-only mode with nobody listening.** A chat message gets: "Heard you,
+but chat is unavailable in agent-only mode and no sister session is
+listening."
+
+**Older pages** log a frame type they don't know and drop it, so a new bridge
+does not break an old page.
 
 ### R5 · End to end (delivery checked 2026-12-26)
 

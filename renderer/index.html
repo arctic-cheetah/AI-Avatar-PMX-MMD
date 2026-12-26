@@ -70,6 +70,15 @@
         </select>
       </div>
       <p id="speech-buffering-status" class="note" role="status">Stream speaks each sentence when it is ready. Wait for full reply holds them until all are ready. Adaptive waits just long enough to avoid pauses.</p>
+      <div class="slider-row" title="Gives pitch to a breathy last word of a question so it can rise (Kokoro voice).">
+        <label for="question-fill">Question rise fill · 語尾</label>
+        <select id="question-fill" aria-describedby="question-fill-status">
+          <option value="">Bridge default</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <p id="question-fill-status" class="note" role="status">Off by default. On gives a quiet, breathy last word of a question its pitch back, so the question rise can act. Kokoro voice only.</p>
       <button id="speech-replay" type="button" aria-describedby="speech-replay-status" disabled>↻ Replay last speech</button>
       <p id="speech-replay-status" class="note" role="status">No speech to replay yet.</p>
       <div id="chat-box">

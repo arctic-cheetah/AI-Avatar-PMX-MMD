@@ -80,6 +80,7 @@ import { TENTACLE_ACTIONS, TENTACLE_WAVE_KEY, TentacleWave, bindTentacleHeight, 
 import { bindStoredToggle } from "./stored-toggle.js";
 import { CertaintyTell, confidenceOf, unsureTilt } from "./certainty-tell.js";
 import { bindBufferingSelect, bufferingLabel, storedBuffering } from "./speech-buffering.js";
+import { bindQuestionFillSelect, questionFillLabel, storedQuestionFill } from "./voice-options.js";
 import {
   HAIR_FOLLOW, RIGID_STRANDS, blendWeights, pinTargets, pinnedBones, sameMotionAs, stiffStrands,
 } from "./weight-pins.js";
@@ -2392,8 +2393,19 @@ function onModelLoaded(loaded, data) {
     speechBuffering = mode;
     bridgeControls?.setSpeechBuffering(mode);
   });
+  // Question rise fill (#314): opt-in, sent on every connect; applies from the next sentence.
+  let questionPitchFill = storedQuestionFill();
+  const fillStatus = document.querySelector('#question-fill-status');
+  bindQuestionFillSelect(document.querySelector('#question-fill'), (value) => {
+    questionPitchFill = value;
+    bridgeControls?.setQuestionPitchFill(value);
+  });
   bridgeControls = connectBridge({
     speechBuffering: () => speechBuffering,
+    questionPitchFill: () => questionPitchFill,
+    onVoice: ({ questionPitchFill: value }) => {
+      if (fillStatus) fillStatus.textContent = `Bridge is using: ${questionFillLabel(value)}. Changes apply from the next sentence.`;
+    },
     onSettings: ({ speechBuffering: mode }) => {
       if (bufferingStatus) bufferingStatus.textContent = `Bridge is using: ${bufferingLabel(mode)}. Changes apply from the next reply.`;
     },

@@ -777,6 +777,249 @@ vowels are the same in American and British English, so the rule applies to
 both. Further heteronyms (*lead*, *wind*, *tear*) are new table entries
 with their own rule.
 
+## 2j. Question pitch fill (#314)
+
+**Opt-in, off by default.** The user chose to keep it opt-in after the first
+listening (27 December 2026). It needs `--tts kokoro` with word lifts on
+(the default). Turn it on in either of these ways:
+
+- **Chat panel → Question rise fill · 語尾** (in the browser): *Bridge default*,
+  *On* or *Off*. The choice is saved in this browser (`localStorage`, key
+  `yidhari.question-pitch-fill`) and sent to the bridge whenever the page
+  connects. With no stored choice the page only asks, so it never resets
+  another page's choice. It applies from the next sentence, to chat and
+  agent speech alike, and every open page's note shows the value in use.
+  This works like Speech buffering (`docs/speech-buffering.md`).
+- **Launch flag:** `--question-pitch-fill` on `controller.bridge` sets the
+  bridge default (*Bridge default* in the panel returns to it), and on
+  `controller.audition_kokoro` for standalone clips:
+
+```bash
+.venv/bin/python -m controller.bridge --mode llm --speech --tts kokoro --question-pitch-fill
+```
+
+```bash
+.venv/bin/python -m controller.audition_kokoro --voice-profiles --question-pitch-fill \
+    --mood mischievous --text "Oh, so you finally remembered me?" \
+    --output-dir assets/private/speech/314-audition
+```
+
+Bridge protocol: `{"type": "voice"}` asks for the value in use;
+`{"type": "voice", "questionPitchFill": true | false | null}` sets it (`null`
+returns to the launch flag), and every page receives
+`{"type": "voice", "questionPitchFill": <bool>}`. Other values are dropped.
+Voice options have no environment variable or config file; like the other
+voice flags, only the launch flag and this panel switch set it.
+
+A question's last word rises through a multiplicative bend on RMVPE's pitch
+track (§2e, punctuation lift). When Kokoro ends a question on a quiet,
+breathy vowel, RMVPE reports zero pitch for the whole word, the bend has
+nothing to multiply, and RVC renders the vowel as noise. Changing the bend's
+height or peak then makes no difference at all (§ Mischievous delivery, below).
+
+### Reproduction · 26 December 2026
+
+“Oh, so you finally remembered me?”, mischievous at weight 1 with
+`--voice-profiles` (American `af_heart:0.7,af_bella:0.3`, CPU ONNX Kokoro,
+RVC +1 semitone). Kokoro timed “me” at 1.95–2.14 s; the mischievous profile
+already paces it at 0.81, so a lengthened vowel alone does not help.
+
+| Measure on “me” (source) | “me” | earlier vowels |
+| --- | --- | --- |
+| RMVPE frames with pitch (threshold 0.03) | 0 of 19 | — |
+| Highest RMVPE salience | 0.025–0.028 | 0.7–0.95 |
+| Level re loudest 40 ms frame | −12 to −22 dB, fading to −41 dB by 2.14 s | 0 to −10 dB |
+| Normalised autocorrelation (broadband) | 0.36–0.58 | 0.75–0.80 |
+| pYIN voiced probability | ≤ 0.03 | up to 0.48 |
+| Energy share below 900 Hz | 0.81–0.96 | — |
+
+The vowel is present and voiced in its low band, not cut short, but weak and
+breathy. Its salience peaks just under Applio's fixed 0.03 RMVPE threshold.
+The /m/ before it reads as creak at about 81 Hz, an octave under the
+speaker's ~190 Hz. Unvoiced consonants have almost no low-band energy:
+/s/ in “so” 0.00–0.01 and /f/ in “finally” 0.03–0.09, while broadband
+autocorrelation reached 0.40 on /s/, so it cannot tell them apart.
+
+### Fixes tried on analysis copies
+
+Same source, bends and RVC seed; output measured with RMVPE at 0.03 over the
+word (RVC preserves timing). Rise is from the first voiced output frame to
+the word's peak.
+
+| Variant | Output frames with pitch | Output Hz | Rise |
+| --- | --- | --- | --- |
+| Current | 0 / 18 | — | — |
+| +6 dB local gain on the word | 2 / 18 | 98–99 | 0.3 st |
+| +12 dB | 5 / 18 | 97–120 | 3.6 st, creaky |
+| +18 dB | 5 / 18 | 97–119 | 3.4 st, creaky |
+| Fill: hold the last plausible pitch (153 Hz) | 17 / 18 | 153 → 301 | 11.7 st |
+| Fill: RMVPE at threshold 0.005, plausible frames only | 17 / 18 | 195 → 339 | 9.5 st |
+
+Gain mostly finds the creak, an octave low. Stressing or lengthening the final
+vowel in Kokoro was already swept on 15 December (`assets/private/speech/phase1-me/stress_pitch.log`).
+Results were erratic: 0 to 14 voiced frames depending on pace, and sometimes
+creak at 77–83 Hz. The detector fill reaches the same 340 Hz target as
+questions that already rise (321–340 Hz).
+
+### How the fill works
+
+The bridge sends the question word's Kokoro span as `fill` next to its bend.
+Inside Applio's `get_f0`, before any bend, the worker:
+
+1. Gates each zero-pitch frame of the span: at most 35 dB under the clip's
+   loudest frame and at least 60 % of its energy below 900 Hz (40 ms window).
+   Silence and unvoiced consonants fail this gate and stay unpitched.
+2. Acts only when the gated frames are more than half of the word, that is
+   when RMVPE lost most of it. The edges of a silent word (whose 40 ms
+   windows reach into neighbouring speech) and questions that already rise
+   stay byte-identical.
+3. Fills from a second RMVPE pass at threshold 0.005 where that pitch is
+   within 7 semitones of the clip's median, which rejects creak and false
+   54 Hz frames. Other gated frames are interpolated geometrically between
+   plausible neighbours, held at the edges. With another pitch method only
+   interpolation is used.
+
+The question bend and its 340 Hz fit then act on the filled frames, with
+the filled word's rise capped at 5 st in steps of at most 1 st (see the
+27 December listening below).
+
+The gate removes each window's mean first: Kokoro left a near-DC offset
+under /f/ that a plain low-pass counted as low-band energy (0.23–0.37
+instead of 0.04–0.10). With the worker's fourth-order Butterworth gate, the
+fixture source measures /s/ 0.00–0.31 (the top value at the vowel edge),
+/f/ 0.04–0.10 and “me” 0.80–1.02.
+
+Without the gate and the majority rule, the fill also changed working
+questions: it added 3–11 frames, and “Did you miss me?” gained a second
+peak.
+
+### Results · 26 December 2026
+
+Real RVC model, fixed seeds, RMVPE at 0.03 on the converted audio over the
+last word (`tests/question_fill_probe.py`; the real-model test runs it).
+
+| Line (mischievous) | Fill off | Fill on |
+| --- | --- | --- |
+| “Oh, so you finally remembered me?” | 0 / 18 voiced | 17 / 18 voiced, 202 → 338 Hz, +8.9 st |
+| “Wait, you're back already?” | 27 / 45, +10.1 st | byte-identical |
+| “How did you know?” | 27 / 35, +7.3 st | byte-identical |
+| “Did you miss me?” | 17 / 29, +8.0 st | byte-identical |
+
+The fill took 0.12–0.15 s on CPU when it acted (most of it the second RMVPE
+pass) and 0.02 s when the gate declined. The trimmed clips last 2.23 s with
+and without it. Listening clips are in `assets/private/speech/314/`: for
+each line, `<line>-source.wav` (Kokoro alone, the same either way),
+`<line>-rvc-before.wav`, `<line>-rvc-after.wav` and
+`<line>-before-then-after.wav` (0.8 s apart), trimmed like the live path,
+not level-matched. Fixtures for the real-model test are under `fixtures/`.
+The default stayed off pending listening.
+
+**Listening · 27 December 2026.** On the before/after clips the listener
+said the rise sounds good. The fill stays opt-in (`--question-pitch-fill`)
+until the user decides whether to turn it on by default.
+
+
+### Wider question check · 27 December 2026
+
+Twenty questions across four moods (`--voice-profiles`, CPU ONNX Kokoro),
+each converted with the fill off and on from the same source with fixed RVC
+seeds. Columns give RMVPE (0.03) frames with pitch on the last word after
+RVC, the rise from its first voiced frame to its peak, the output range, and
+the largest step between neighbouring voiced frames.
+
+| Question | Mood | Fill off | Fill on |
+| --- | --- | --- | --- |
+| Do you remember me? | mischievous | 11/28, +5.2 st, 100–237 Hz | identical (12 gaps, below half) |
+| Will you stay with me? | mischievous | 24/26, +8.0 st, 115–297 Hz | identical |
+| What's this? | mischievous | 19/36, +3.7 st, 274–339 Hz | identical |
+| Why? | mischievous | 28/28, +4.2 st, 220–336 Hz | identical |
+| So you finally remembered me? | mischievous | **2/16, +0.3 st, 97–99 Hz** | **13/16, +9.5 st, 196–338 Hz, step 3.8 st** |
+| Oh, you came back for me? | mischievous | 11/23, +6.6 st, 133–219 Hz | identical |
+| Can you hear me? | soft-smile | 18/20, +12.6 st, 133–346 Hz | identical |
+| Is it really you? | soft-smile | 15/22, +8.7 st, 111–289 Hz | identical |
+| Are you sure about that? | soft-smile | 13/29, +10.8 st, 167–312 Hz | identical |
+| Shall we go? | soft-smile | 30/30, +6.7 st, 171–337 Hz | identical |
+| Did you forget me? | soft-smile | 14/20, +8.5 st, 145–267 Hz | identical |
+| Did you see? | thinking | 31/31, +5.8 st, 158–339 Hz | identical |
+| Can I ask? | thinking | 15/34, +8.7 st, 114–338 Hz | identical |
+| Is that it? | thinking | no question bend on “it” | — |
+| Hmm, did you finish the task? | thinking | 22/44, +8.8 st, 202–335 Hz | identical |
+| Are you still there? | thinking | 24/27, +11.4 st, 165–320 Hz | identical |
+| Me? | happy | 28/28, +4.3 st, 227–339 Hz | identical |
+| Is it ready? | happy | 32/32, +5.3 st, 186–336 Hz | identical |
+| How did you know? | happy | 26/27, +6.1 st, 120–337 Hz | identical |
+| Did you miss me? | happy | 16/20, +11.1 st, 99–320 Hz | identical |
+
+- **Where it acts.** The fill changed one of the 19 questions with a rise:
+  another “remembered me?”, with the same breathy ending as the original
+  line. It filled 16 frames from 177 to 210 Hz. Every other question,
+  including endings in voiceless consonants (“this”, “that”, “ask”,
+  “task”) and one-syllable endings (“Why?”, “Me?”), stayed byte-identical.
+- **Flag: a steeper step.** Where the fill acts, the largest step between
+  neighbouring output frames is 3.2–3.8 st, against 1–2 st on most
+  smooth rises. Neither line shows creak, but they need listening.
+- **Partial loss not covered.** In “Do you remember me?” RMVPE kept the
+  first 8 frames of the vowel and dropped the next 12 (−15 to −21 dB,
+  low-band share 0.91–0.98). Those 12 frames are less than half of the
+  28-frame span, so the fill declines and the output dips to creak around
+  100 Hz with a 5.2 st rise. On an analysis copy only, a relaxed rule (at
+  least 8 gaps that outnumber the pitched frames) filled them at
+  192–213 Hz. That gave 20/28 frames, +11.7 st, 173–339 Hz and a 3.2 st
+  step, with the other 18 questions still identical. The worker keeps the
+  more-than-half rule until listening decides.
+- **Not from the fill.** The 10–17 st steps on “Can you hear me?”, “Did you
+  miss me?”, “How did you know?”, “Can I ask?”, “Will you stay with me?”
+  and “Is it really you?” are octave-low creak frames (99–133 Hz) present
+  with the fill off. “Is that it?” has no rise because “it” gets no question
+  bend; that is separate from the fill.
+
+Clips are in `assets/private/speech/314/wider/`: `<line>-before-then-after.wav`
+for every question with a rise, plus `do-you-remember-me-before-then-relaxed.wav`
+for the analysis-only rule. Measurements are in `results-all.json`.
+
+**Listening · 27 December 2026.** On the wider clips the listener heard the
+filled rise as very breathy and rough, and asked to cap the jump at 5
+semitones. A filled word's rise is now limited:
+
+- **At most `FILL_MAX_RISE` (5 st)** above the word's own note: the pitch,
+  before any bend, of its first believable voiced frame. The bent contour
+  above that note is scaled down, so its shape stays the same with a lower
+  peak and no flat top.
+- **In steps of at most `FILL_MAX_STEP` (1 st)**, climbing from that note.
+  The bend peaks early, so measuring from the first bent frame would hide an
+  8–9 st jump at the onset.
+- **Creak is left alone.** Frames more than 7 st from the clip's median, such
+  as the 83 Hz creak at the start of “Do you remember me?”, are neither used
+  as the reference nor rescaled. The first capped take measured from that
+  creak and dragged the filled vowel down to 88–170 Hz (+0.1 st, 15 creak
+  frames). Measuring from the word's own note fixed it.
+
+Both apply only to a word the fill actually changed. Questions that keep
+their own pitch keep the full rise to the 340 Hz target and stay
+byte-identical. The default stays off, and the looser rule stays on analysis
+copies, until the listener has heard the capped takes.
+
+Capped takes, measured like the wider check. Creak counts voiced frames
+under 140 Hz on the last word.
+
+| Question | Rule | Uncapped | Capped |
+| --- | --- | --- | --- |
+| Oh, so you finally remembered me? | strict | 17/18, +8.9 st, 202–338 Hz | 17/18, +4.2 st, 187–239 Hz, step 1.1 st, creak 0 |
+| So you finally remembered me? | strict | 13/16, +9.5 st, 196–338 Hz, step 3.8 st | 14/16, +3.9 st, 189–236 Hz, step 1.1 st, creak 0 |
+| Do you remember me? | looser (copies only) | 20/28, +11.7 st, 173–339 Hz, step 3.2 st | 19/28, +6.8 st, 173–255 Hz, step 1.2 st, creak 0 |
+
+On “Do you remember me?” the capped output measures +6.8 st from its first
+voiced output frame. RVC renders the creaky opening frames at about 173 Hz,
+below the vowel's own note, while the filled frames rise less than 5 st
+above that note. With the fill off, the line has 4 creak frames; with the
+looser rule and the cap it has none. The other 18 questions stayed
+byte-identical under both rules. Clips: `*-capped.wav` in
+`assets/private/speech/314/wider/`; measurements in `results-capped.json`.
+
+**Listening · 27 December 2026.** On the capped takes the listener said the
+rise is perfect and less breathy. The cap is accepted. The fill stays opt-in
+(off by default), and the looser rule stays on analysis copies.
+
 ## 3. Test on the avatar
 
 Run these commands in separate terminals:
@@ -935,6 +1178,7 @@ level-matched WAVs. The RVC pitch track was zero in all 15 frames inside
 the reported “me” span (2.035–2.185 s). A multiplicative bend cannot lift
 zero. Check source voicing and pitch detection before tuning the global
 question rise. Private measurements are in `assets/private/speech/phase1-me/`.
+Cause and opt-in fix: §2j (#314).
 
 ### Thinking delivery · 15 December 2026
 

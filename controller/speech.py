@@ -167,6 +167,7 @@ class ApplioSettings:
     quote_bend: float = -2.0  # semitones at the quote's dip
     quote_pace: float = 0.8  # a quotation's speed × the sentence's, by per-token speed: 0.8 of 0.8/0.9/1 (14 Nov 2026)
     question_rise_bend: float = 9.0  # semitones a question's last word rises (peak at 70 %)
+    question_pitch_fill: bool = False  # voice a breathy last word RMVPE dropped (#314, opt-in)
     interjection_hold: float = 0.0  # seconds an "aww" is held; 0 keeps Kokoro's ~0.36 s (#84)
     exclaim_gain: float = 3.0  # dB louder for a clip ending in !, with punctuation_cadence
     # When ready clips are announced (#278): stream, full or adaptive; the renderer may change it.
@@ -997,7 +998,7 @@ class ApplioWorker:
         own = dict(fields or {})
         if prosody is not None:
             own["pitch"] = prosody.pitch
-        bends, bent, dipped = [], [], 0
+        bends, bent, dipped, fills = [], [], 0, []
         if spanned and source_metrics:
             spans = source_metrics.get("wordSpans", [])
             words = source_metrics.get("spanWords", list(spanned[: len(spans)]))
@@ -1014,6 +1015,8 @@ class ApplioWorker:
                     amount = self.settings.question_rise_bend
                     bends.append(profile.question(start, end, amount, QUESTION_PEAK) if profile
                                  else [start, end, amount, QUESTION_PEAK])
+                    if self.settings.question_pitch_fill and amount > 0:
+                        fills.append([start, end])
                 elif word in lifts:
                     lift = self.settings.endearment_bend if word in endearments else self.settings.word_lift_bend
                     if word == tender_word and lift == ApplioSettings.endearment_bend:
@@ -1041,6 +1044,8 @@ class ApplioWorker:
             bends = bends[:MAX_SPANS]
             if bends:
                 own["bend"] = bends
+            if fills:
+                own["fill"] = fills
         line = json.dumps(
             {
                 **own,

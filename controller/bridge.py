@@ -1105,6 +1105,7 @@ async def handle_connection(socket, args, catalog):
                     "greet",
                     "wake",
                     "settings",
+                    "voice",
                     "playback",
                     "state",
                     "senses",
@@ -1174,6 +1175,28 @@ async def handle_connection(socket, args, catalog):
                     LOG.info("Speech buffering: %s", mode)
                     # One voice, one mode: every page hears the change (#279 review).
                     reply = {"type": "settings", "speechBuffering": mode}
+                    for page in list(pages):
+                        try:
+                            await page(reply)
+                        except ConnectionClosed:
+                            pass
+                    continue
+                if request["type"] == "voice":
+                    # Opt-in voice options (#314): true/false, null for the launch flag,
+                    # or no key to ask which value is in use.
+                    if speech_settings is None:
+                        continue
+                    if "questionPitchFill" not in request:
+                        await send({"type": "voice", "questionPitchFill": speech_settings.question_pitch_fill})
+                        continue
+                    value = request["questionPitchFill"]
+                    if value is None:
+                        value = bool(getattr(args, "question_pitch_fill", False))
+                    if not isinstance(value, bool):
+                        raise ValueError("Invalid voice option")
+                    speech_settings.question_pitch_fill = value
+                    LOG.info("Question pitch fill: %s", "on" if value else "off")
+                    reply = {"type": "voice", "questionPitchFill": value}
                     for page in list(pages):
                         try:
                             await page(reply)
@@ -1666,6 +1689,13 @@ def build_parser():
         help="Question lift in semitones (-12 to 12). A non-default value overrides the 340 Hz target.",
     )
     parser.add_argument(
+        "--question-pitch-fill",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Kokoro: give pitch to a breathy last question word that RVC's pitch detector "
+             "dropped, so its rise can act (#314; opt-in pending listening).",
+    )
+    parser.add_argument(
         "--interjection-hold",
         type=float,
         default=0.0,
@@ -1774,6 +1804,7 @@ def speech_settings(args):
         hesitation_question_bend=args.hesitation_question_bend,
         affection_intensifier_bend=args.affection_intensifier_bend,
         question_rise_bend=args.question_rise_bend,
+        question_pitch_fill=args.question_pitch_fill,
         quote_voice=args.quote_voice and not plain,
         dynamic_emphasis=args.dynamic_emphasis and not plain,
         drawl_bend=args.drawl_bend,

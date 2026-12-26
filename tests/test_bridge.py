@@ -360,7 +360,8 @@ class WakeGreetingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_wake_is_spoken_with_its_mood_and_gesture(self):
         spoken, events = await self.exchange([(self.WAKE, True)])
-        self.assertEqual(spoken, [[("Yes? I'm listening.", "attentive", "lean-in")]])
+        # Spoken sentence by sentence, as a chat reply; the gesture starts with the first words.
+        self.assertEqual(spoken, [[("Yes?", "attentive", "lean-in"), ("I'm listening.", "attentive", None)]])
         # Its turn is marked like the greeting's, so the page binds it to the wake bubble.
         self.assertEqual([e["type"] for e in events], ["turn", "spoken"])
         self.assertIs(events[0]["greeting"], True)
@@ -368,7 +369,7 @@ class WakeGreetingTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_gesture_is_optional(self):
         frame = {key: value for key, value in self.WAKE.items() if key != "action"}
         spoken, _ = await self.exchange([(frame, True)])
-        self.assertEqual(spoken, [[("Yes? I'm listening.", "attentive", None)]])
+        self.assertEqual(spoken, [[("Yes?", "attentive", None), ("I'm listening.", "attentive", None)]])
 
     async def test_invalid_wakes_are_dropped(self):
         bad = [

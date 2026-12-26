@@ -76,7 +76,7 @@ test('"Hi Yidhari!" shows her fixed reply and asks the bridge to speak it with i
   const wake = frames().filter((frame) => frame.type === 'wake');
   assert.equal(wake.length, 1);
   assert.ok(wake[0].text && wake[0].mood && wake[0].action);
-  const lines = page.log().children;
+  const lines = [...page.log().children];
   assert.equal(lines.at(-1).children[1].textContent, wake[0].text);
   assert.deepEqual(moods, [wake[0].mood]);
   assert.equal(frames().filter((frame) => frame.type === 'start').length, 0, 'no LLM call for the greeting');
@@ -92,7 +92,7 @@ test('the follow-up goes down the chat path as your bubble', (t) => {
   const { live, frames, page } = open(t);
   live.deps.onMessage({ text: 'Run the tests, please.', address: null });
   assert.deepEqual(frames().filter((frame) => frame.type === 'start'), [{ type: 'start', prompt: 'Run the tests, please.' }]);
-  const you = page.log().children.find((line) => line.className.includes('chat-you'));
+  const you = [...page.log().children].find((line) => line.className.includes('chat-you'));
   assert.equal(you.children[1].textContent, 'Run the tests, please.');
 });
 
@@ -124,6 +124,7 @@ test('her speech state mutes the live microphone', (t) => {
 });
 
 test('a disconnect turns live talk off', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // Keep the reconnect timer from firing after the test.
   const { page, button, live } = open(t);
   button.emit('click');
   await Promise.resolve();

@@ -727,10 +727,8 @@ class BridgeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         async with ws_serve(handler, "127.0.0.1", 0, origins=[ORIGIN]) as server:
             url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
             async with connect(url, origin=ORIGIN) as ws:
-                for _ in range(50):
-                    if router.stages:
-                        break
-                    await asyncio.sleep(0.01)
+                # #353 R4: the sister list arrives first, on connect.
+                self.assertEqual(json.loads(await asyncio.wait_for(ws.recv(), 3))["type"], "sisters")
                 result = await router.handle(
                     {"tool": "say", "source": "Claude Code", "text": "Hello.", "mood": "happy"})
                 self.assertRegex(result, QUEUED)
@@ -756,10 +754,7 @@ class BridgeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         async with ws_serve(handler, "127.0.0.1", 0, origins=[ORIGIN]) as server:
             url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
             async with connect(url, origin=ORIGIN) as ws:
-                for _ in range(50):
-                    if router.stages:
-                        break
-                    await asyncio.sleep(0.01)
+                self.assertEqual(json.loads(await asyncio.wait_for(ws.recv(), 3))["type"], "sisters")
                 task = asyncio.create_task(router.handle({"tool": "ask", "question": "Commit?"}))
                 event = json.loads(await asyncio.wait_for(ws.recv(), 3))
                 self.assertEqual(event["kind"], "ask")

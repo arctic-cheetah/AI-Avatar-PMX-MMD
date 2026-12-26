@@ -794,6 +794,9 @@ class AgentRouter:
             if stage.pending >= MAX_QUEUED or self._limited(call["tool"]):
                 return "busy"
             event = {"type": "agent", "kind": call["tool"], "source": call["source"]}
+            sister = self.sisters.get(session)
+            if sister is not None:
+                event["label"] = sister["label"]  # #353: which sister, on her bubble
             if call["tool"] == "report":
                 event["status"] = call["kind"]
             event["text"] = call["text"]

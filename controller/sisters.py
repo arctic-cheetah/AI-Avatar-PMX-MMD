@@ -130,6 +130,16 @@ class SisterRegistry:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.sisters = {}  # session -> {"info", "push", "handle", "last_spoke"}
+        self.watchers = []  # called with no arguments when the list changes (#353 R4)
+
+    def watch(self, callback):
+        """Call back whenever a sister joins, leaves or changes; returns the stop function."""
+        self.watchers.append(callback)
+        return lambda: self.watchers.remove(callback) if callback in self.watchers else None
+
+    def _changed(self):
+        for callback in list(self.watchers):
+            callback()
 
     def register(self, info, push):
         """Hold a cleaned registration; return the handle that removes it."""
@@ -145,6 +155,7 @@ class SisterRegistry:
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
         }
+        self._changed()
         return handle
 
     def _find(self, handle):
@@ -158,6 +169,7 @@ class SisterRegistry:
         session, _ = self._find(handle)
         if session is not None:
             del self.sisters[session]
+            self._changed()
 
     def update(self, handle, fields):
         """Change a sister's ticket and label (her branch changed); nothing else."""
@@ -166,6 +178,7 @@ class SisterRegistry:
             for key in UPDATABLE:
                 if key in fields:
                     entry["info"][key] = fields[key]
+            self._changed()
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""

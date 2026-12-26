@@ -1050,8 +1050,38 @@ async def handle_connection(socket, args, catalog):
     greeting = None
     greeted = False
     last_wake = -math.inf
+    routing = set()  # #353 R4: route frames being delivered (Paseo can take seconds)
+    stop_watching = None
     pages.add(send)
+
+    async def send_sisters():
+        from controller.delivery import sisters_frame
+
+        try:
+            await send(sisters_frame(router.sisters, chat=args.mode == "llm"))
+        except ConnectionClosed:
+            pass
+
+    def sisters_changed():
+        routing_task = asyncio.create_task(send_sisters())
+        routing.add(routing_task)
+        routing_task.add_done_callback(routing.discard)
+
+    async def route(request):
+        from controller.delivery import route_message
+
+        try:
+            await send(await route_message(request, router.sisters, stage))
+        except ConnectionClosed:
+            pass
+        except Exception:
+            LOG.exception("Routing a message failed")
+
     try:
+        if router is not None and stage is not None:
+            # #353 R4: the page's sister list, now and whenever it changes.
+            stop_watching = router.sisters.watch(sisters_changed)
+            await send_sisters()
         async for raw in socket:
             try:
                 if not isinstance(raw, str):
@@ -1067,8 +1097,21 @@ async def handle_connection(socket, args, catalog):
                     "playback",
                     "state",
                     "senses",
+                    "route",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] == "route":
+                    # #353 R4: a voice or typed message for one sister, resolved and
+                    # delivered without holding up this page's other frames.
+                    from controller.delivery import parse_route
+
+                    if stage is None:
+                        raise ValueError("Routing needs the agent socket")
+                    parse_route(request)
+                    routing_task = asyncio.create_task(route(request))
+                    routing.add(routing_task)
+                    routing_task.add_done_callback(routing.discard)
+                    continue
                 if request["type"] == "playback":
                     # #57: the page confirms what it played. The stage accepts only IDs it
                     # gave this page, and only as a forward step.
@@ -1181,9 +1224,9 @@ async def handle_connection(socket, args, catalog):
                 await send(
                     {
                         "type": "error",
-                        "text": "Heard you, but chat is unavailable in agent-only mode, and "
-                        "routing to a sister session comes with #353. "
-                        "Use your MCP host or restart with --mode llm.",
+                        "text": "Heard you, but chat is unavailable in agent-only mode "
+                        "and no sister session is listening. Start a session with "
+                        "Yidhari's MCP server, or restart with --mode llm.",
                     }
                 )
                 continue
@@ -1217,7 +1260,9 @@ async def handle_connection(socket, args, catalog):
         pass
     finally:
         pages.discard(send)
-        for pending in (task, greeting):
+        if stop_watching is not None:
+            stop_watching()
+        for pending in (task, greeting, *routing):
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)

@@ -87,7 +87,7 @@ test('a routed reply shows its status, and an undelivered message comes back to 
   assert.equal(input.value, '');
   type('which one?');
   page.receive({ type: 'routed', ref: routes()[1].ref, result: 'choose', sisters: [SISTER_A, SISTER_B] });
-  assert.equal(status.textContent, 'Which of me? Pick a sister in To and press Send');
+  assert.equal(status.textContent, `Which of me? ${SISTER_A.label}, ${SISTER_B.label} · pick one in To and press Send`);
   assert.equal(input.value, 'which one?');
 });
 
@@ -166,3 +166,134 @@ test('#372: New chat switches approval off again', (t) => {
   type('hi');
   assert.equal(routes().at(-1).approval, undefined);
 });
+
+// Review follow-ups on #369 and #373.
+const C = 'c'.repeat(16);
+const KEYED = { session: C, label: 'Yidhari Codex · alice/ops-353-z', ticket: 'OPS-353', source: 'Codex', adapter: 'paseo' };
+
+test('a picked sister who leaves stays picked as gone, so nothing goes to another sister', (t) => {
+  const { page, picker, routes, type, status, input } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B] });
+  picker.value = B;
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  assert.equal(picker.value, B);
+  assert.match([...picker.children].at(-1).textContent, /^⚠️ Gone · Yidhari Codex/, 'said first, since long labels are cut');
+  type('just for you');
+  assert.equal(routes().at(-1).pinned, B, 'the bridge answers "gone"');
+  page.receive({ type: 'routed', ref: routes().at(-1).ref, result: 'none', reason: 'gone' });
+  assert.equal(status.textContent, 'That sister has gone · it stayed here');
+  assert.equal(input.value, 'just for you');
+});
+
+test('a picked sister who was the only one stays visible as gone, and her message never becomes a chat prompt', (t) => {
+  const { page, picker, routes, type, frames } = open(t);
+  page.receive({ type: 'sisters', chat: true, sisters: [SISTER_A] });
+  picker.value = A;
+  page.receive({ type: 'sisters', chat: true, sisters: [] });
+  assert.equal(picker.hidden, false);
+  type('just for you');
+  assert.equal(routes().at(-1).pinned, A);
+  assert.equal(frames().filter((frame) => frame.type === 'start').length, 0);
+  picker.value = 'chat';
+  picker.emit('change');
+  assert.deepEqual([...picker.children].map((option) => option.value), ['chat', 'auto'], 'choosing again drops her');
+  assert.equal(picker.hidden, true);
+});
+
+test('a gone sister who comes back is simply picked again', (t) => {
+  const { page, picker } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B] });
+  picker.value = B;
+  page.receive({ type: 'sisters', chat: false, sisters: [] });
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_B] });
+  assert.equal(picker.value, B);
+  assert.deepEqual([...picker.children].map((option) => option.textContent), ['🧭 Auto', SISTER_B.label]);
+});
+
+test('after "Which of me?", picking one of the matching sisters settles an @address', (t) => {
+  const { page, picker, routes, type, input } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B, KEYED] });
+  type('@353 hi');
+  assert.equal(routes().at(-1).address, '353');
+  page.receive({ type: 'routed', ref: routes().at(-1).ref, result: 'choose', sisters: [SISTER_B, KEYED] });
+  assert.equal(input.value, '@353 hi');
+  picker.value = C;
+  type(input.value);
+  const { ref, ...frame } = routes().at(-1);
+  assert.deepEqual(frame, { type: 'route', text: 'hi', via: 'typed', pinned: C });
+});
+
+test('pressing Send again without picking asks again; it never goes to whoever spoke last', (t) => {
+  const { page, picker, routes, type, input } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A, SISTER_B, KEYED] });
+  type('@353 hi');
+  page.receive({ type: 'routed', ref: routes().at(-1).ref, result: 'choose', sisters: [SISTER_B, KEYED] });
+  type(input.value);
+  assert.equal(routes().at(-1).address, '353');
+  picker.value = A; // not on ticket 353: the address still decides
+  type('@353 hi');
+  assert.deepEqual([routes().at(-1).address, routes().at(-1).pinned], ['353', undefined]);
+});
+
+test('a spoken address that reached nobody comes back with its address, not as a message for anyone', (t) => {
+  const { page, routes, live, input } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  live().onMessage({ text: 'Yidhari 57, status?', request: 'status?', address: '57' });
+  page.receive({ type: 'routed', ref: routes().at(-1).ref, result: 'none', reason: 'no-match' });
+  assert.equal(input.value, '@57 Yidhari 57, status?');
+});
+
+test('a message the bridge would drop is refused on the page and stays in the box', (t) => {
+  const { page, routes, type, input, status, lines, live } = open(t);
+  page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+  const before = lines().length;
+  type('x'.repeat(4001));
+  assert.match(status.textContent, /too long.*4000/i);
+  assert.equal(input.value.length, 4001);
+  type('\u200b\u200b');
+  assert.match(status.textContent, /nothing to send/i);
+  live().onMessage({ text: 'status?', request: 'status?', address: '0' });
+  assert.match(status.textContent, /not a ticket/i);
+  assert.equal(input.value, 'status?', 'spoken words are kept too');
+  assert.equal(routes().length, 0);
+  assert.equal(lines().length, before, 'no bubble for a message that was not sent');
+  type('🌸'.repeat(4000)); // the bridge counts characters, not UTF-16 units
+  assert.equal(routes().length, 1);
+});
+
+for (const [name, drop] of [
+  ['a disconnect', (page) => { page.socket.onclose(); page.socket.onopen(); }],
+  ['New chat', (page) => page.receive({ type: 'reset' })],
+]) {
+  test(`${name} forgets messages still waiting for a routed reply`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { page, routes, type, status, input } = open(t);
+    page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+    type('hello');
+    drop(page);
+    const before = status.textContent;
+    page.receive({ type: 'routed', ref: routes()[0].ref, result: 'none', reason: 'no-sisters' });
+    assert.equal(status.textContent, before);
+    assert.equal(input.value, '');
+  });
+}
+
+for (const [name, drop] of [
+  ['the last sister leaves', (page) => page.receive({ type: 'sisters', chat: false, sisters: [] })],
+  ['the bridge disconnects', (page) => { page.socket.onclose(); page.socket.onopen(); }],
+]) {
+  test(`#372: approvals switch off when ${name}, and do not come back on by themselves`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { page, routes, type } = open(t);
+    page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+    const box = page.nodes.get('#chat-approve');
+    box.checked = true;
+    box.emit('change');
+    drop(page);
+    assert.ok(!page.nodes.get('#chat-bar').classList.contains('approving'));
+    page.receive({ type: 'sisters', chat: false, sisters: [SISTER_A] });
+    assert.equal(box.checked, false);
+    type('hi');
+    assert.equal(routes().at(-1).approval, undefined);
+  });
+}

@@ -148,3 +148,26 @@ test('without the bridge the button stays disabled', (t) => {
   const { button } = open(t, { bridge: false });
   assert.equal(button.disabled, true);
 });
+
+// Review follow-ups on #359.
+test('a wake that arrives while she is replying nods instead of showing a line the bridge would drop', (t) => {
+  const actions = [];
+  const { live, frames, page, moods } = open(t, { onAction: (ref, from) => actions.push([ref, from]) });
+  page.receive({ type: 'start' });
+  const before = page.log().children.length;
+  live.deps.onWake({ address: null, request: '' });
+  assert.equal(page.log().children.length, before, 'no greeting bubble');
+  assert.deepEqual(moods, []);
+  assert.equal(frames().filter((frame) => frame.type === 'wake').length, 0);
+  assert.deepEqual(actions, [['nod-yes', 'chat']]);
+});
+
+test('live talk cannot start while push-to-talk has the microphone', async (t) => {
+  const { page, button, live } = open(t);
+  page.nodes.get('#chat-mic').emit('click'); // starting: the permission prompt is open
+  assert.equal(button.disabled, true);
+  button.emit('click');
+  assert.deepEqual(live.calls, []);
+  await new Promise((resolve) => setImmediate(resolve)); // no microphone in tests: back to idle
+  assert.equal(button.disabled, false);
+});

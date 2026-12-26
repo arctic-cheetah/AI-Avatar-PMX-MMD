@@ -790,9 +790,10 @@ Inside Applio's `get_f0`, before any bend, the worker:
 1. Gates each zero-pitch frame of the span: at most 35 dB under the clip's
    loudest frame and at least 60 % of its energy below 900 Hz (40 ms window).
    Silence and unvoiced consonants fail this gate and stay unpitched.
-2. Acts only when the gated frames outnumber the frames that already have
-   pitch, that is when RMVPE lost most of the word. Questions that already
-   rise stay byte-identical.
+2. Acts only when the gated frames are more than half of the word, that is
+   when RMVPE lost most of it. The edges of a silent word (whose 40 ms
+   windows reach into neighbouring speech) and questions that already rise
+   stay byte-identical.
 3. Fills from a second RMVPE pass at threshold 0.005 where that pitch is
    within 7 semitones of the clip's median, which rejects creak and false
    54 Hz frames. Other gated frames are interpolated geometrically between
@@ -801,11 +802,36 @@ Inside Applio's `get_f0`, before any bend, the worker:
 
 The question bend and its 340 Hz fit then act on the filled frames.
 
+The gate removes each window's mean first: Kokoro left a near-DC offset
+under /f/ that a plain low-pass counted as low-band energy (0.23–0.37
+instead of 0.04–0.10). With the worker's fourth-order Butterworth gate, the
+fixture source measures /s/ 0.00–0.31 (the top value at the vowel edge),
+/f/ 0.04–0.10 and “me” 0.80–1.02.
+
 Without the gate and the majority rule, the fill also changed working
-questions. It added 3–11 frames, and “Did you miss me?” gained a second
-peak. With them, “Wait, you're back already?”, “How did you know?” and
-“Did you miss me?” (mischievous) and “How did you know?” (surprised) were
-unchanged.
+questions: it added 3–11 frames, and “Did you miss me?” gained a second
+peak.
+
+### Results · 26 December 2026
+
+Real RVC model, fixed seeds, RMVPE at 0.03 on the converted audio over the
+last word (`tests/question_fill_probe.py`; the real-model test runs it).
+
+| Line (mischievous) | Fill off | Fill on |
+| --- | --- | --- |
+| “Oh, so you finally remembered me?” | 0 / 18 voiced | 17 / 18 voiced, 202 → 338 Hz, +8.9 st |
+| “Wait, you're back already?” | 27 / 45, +10.1 st | byte-identical |
+| “How did you know?” | 27 / 35, +7.3 st | byte-identical |
+| “Did you miss me?” | 17 / 29, +8.0 st | byte-identical |
+
+The fill took 0.12–0.15 s on CPU when it acted (most of it the second RMVPE
+pass) and 0.02 s when the gate declined. The trimmed clips last 2.23 s with
+and without it. Listening clips are in `assets/private/speech/314/`: for
+each line, `<line>-source.wav` (Kokoro alone, the same either way),
+`<line>-rvc-before.wav`, `<line>-rvc-after.wav` and
+`<line>-before-then-after.wav` (0.8 s apart), trimmed like the live path,
+not level-matched. Fixtures for the real-model test are under `fixtures/`.
+Listening verdict pending; the default stays off until then.
 
 ## 3. Test on the avatar
 

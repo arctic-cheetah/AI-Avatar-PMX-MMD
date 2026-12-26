@@ -831,7 +831,11 @@ each line, `<line>-source.wav` (Kokoro alone, the same either way),
 `<line>-rvc-before.wav`, `<line>-rvc-after.wav` and
 `<line>-before-then-after.wav` (0.8 s apart), trimmed like the live path,
 not level-matched. Fixtures for the real-model test are under `fixtures/`.
-Listening verdict pending; the default stays off until then.
+The default stayed off pending listening.
+
+**Listening · 27 December 2026.** On the before/after clips the listener
+said the rise sounds good. The fill stays opt-in (`--question-pitch-fill`)
+until the user decides whether to turn it on by default.
 
 ## 3. Test on the avatar
 

@@ -981,16 +981,40 @@ for the analysis-only rule. Measurements are in `results-all.json`.
 filled rise as very breathy and rough, and asked to cap the jump at 5
 semitones. A filled word's rise is now limited:
 
-- **At most `FILL_MAX_RISE` (5 st)** from the word's first voiced frame to its
-  peak. The bent contour above that first frame is scaled down, so its shape
-  stays the same with a lower peak and no flat top.
-- **In steps of at most `FILL_MAX_STEP` (1 st) between neighbouring frames**,
-  so the climb doesn't land in one steep jump.
+- **At most `FILL_MAX_RISE` (5 st)** above the word's own note: the pitch,
+  before any bend, of its first believable voiced frame. The bent contour
+  above that note is scaled down, so its shape stays the same with a lower
+  peak and no flat top.
+- **In steps of at most `FILL_MAX_STEP` (1 st)**, climbing from that note.
+  The bend peaks early, so measuring from the first bent frame would hide an
+  8–9 st jump at the onset.
+- **Creak is left alone.** Frames more than 7 st from the clip's median, such
+  as the 83 Hz creak at the start of “Do you remember me?”, are neither used
+  as the reference nor rescaled. The first capped take measured from that
+  creak and dragged the filled vowel down to 88–170 Hz (+0.1 st, 15 creak
+  frames). Measuring from the word's own note fixed it.
 
 Both apply only to a word the fill actually changed. Questions that keep
 their own pitch keep the full rise to the 340 Hz target and stay
 byte-identical. The default stays off, and the looser rule stays on analysis
 copies, until the listener has heard the capped takes.
+
+Capped takes, measured like the wider check. Creak counts voiced frames
+under 140 Hz on the last word.
+
+| Question | Rule | Uncapped | Capped |
+| --- | --- | --- | --- |
+| Oh, so you finally remembered me? | strict | 17/18, +8.9 st, 202–338 Hz | 17/18, +4.2 st, 187–239 Hz, step 1.1 st, creak 0 |
+| So you finally remembered me? | strict | 13/16, +9.5 st, 196–338 Hz, step 3.8 st | 14/16, +3.9 st, 189–236 Hz, step 1.1 st, creak 0 |
+| Do you remember me? | looser (copies only) | 20/28, +11.7 st, 173–339 Hz, step 3.2 st | 19/28, +6.8 st, 173–255 Hz, step 1.2 st, creak 0 |
+
+On “Do you remember me?” the capped output measures +6.8 st from its first
+voiced output frame. RVC renders the creaky opening frames at about 173 Hz,
+below the vowel's own note, while the filled frames rise less than 5 st
+above that note. With the fill off, the line has 4 creak frames; with the
+looser rule and the cap it has none. The other 18 questions stayed
+byte-identical under both rules. Clips: `*-capped.wav` in
+`assets/private/speech/314/wider/`; measurements in `results-capped.json`.
 
 ## 3. Test on the avatar
 

@@ -1,0 +1,220 @@
+"""#353 R1: the sister registry. Each mcp_server.py keeps one listening line to the bridge."""
+
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from controller.agent import AgentRouter, serve
+from controller.bridge import load_catalog
+from controller.sisters import (
+    MAX_SISTERS,
+    SisterRegistry,
+    clean_registration,
+    ticket_from_branch,
+)
+from controller.mcp_server import listen_forever, registration
+
+TOKEN_A = "a" * 16
+TOKEN_B = "b" * 16
+PASEO_ID = "ae9348bb-ab04-47c4-99c4-5c4ccd3915ed"
+
+
+class TicketFromBranchTests(unittest.TestCase):
+    def test_the_ticket_number_in_a_branch_name(self):
+        for branch, ticket in (
+            ("feat/352-wake-matcher", "352"),
+            ("docs/353-delivery-spike", "353"),
+            ("claude/327-certainty-signal-0352ef", "327"),
+            ("fix/100-speech-owner", "100"),
+            ("353-registry", "353"),
+            ("issue_57_fix", "57"),
+        ):
+            self.assertEqual(ticket_from_branch(branch), ticket, branch)
+
+    def test_no_ticket_without_a_clear_number(self):
+        for branch in ("master", "main", "HEAD", "", None, "feat/v2-router", "release-2026.12",
+                       "feat/0-nothing", "feat/1234567-too-long"):
+            self.assertIsNone(ticket_from_branch(branch), branch)
+
+
+class CleanRegistrationTests(unittest.TestCase):
+    def good(self, **extra):
+        return {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
+                "ticket": "353", "label": "Yidhari-353", "paseo": PASEO_ID, "channel": False, **extra}
+
+    def test_a_good_registration_is_kept(self):
+        self.assertEqual(clean_registration(self.good()), {
+            "session": TOKEN_A, "source": "Claude Code", "ticket": "353", "label": "Yidhari-353",
+            "paseo": PASEO_ID, "channel": False,
+        })
+
+    def test_optional_fields_may_be_missing(self):
+        info = clean_registration({"tool": "listen", "session": TOKEN_A})
+        self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
+                                "label": None, "paseo": None, "channel": False})
+
+    def test_bad_fields_are_refused(self):
+        for bad in (
+            {"session": "nope"}, {"session": None}, {"ticket": "abc"}, {"ticket": "0"},
+            {"ticket": "1234567"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
+            {"label": "x" * 81}, {"source": 3},
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                clean_registration(self.good(**bad))
+
+    def test_labels_are_cleaned_of_control_characters(self):
+        info = clean_registration(self.good(label="Yidhari\u0000-353\n"))
+        self.assertEqual(info["label"], "Yidhari-353")
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 100.0
+        self.registry = SisterRegistry(clock=lambda: self.now)
+        self.pushed = {TOKEN_A: [], TOKEN_B: []}
+
+    def add(self, token, **info):
+        base = {"session": token, "source": "Claude Code", "ticket": None, "label": None,
+                "paseo": None, "channel": False}
+        return self.registry.register({**base, **info}, self.pushed[token].append)
+
+    def test_register_list_and_unregister(self):
+        handle = self.add(TOKEN_A, ticket="353")
+        self.assertEqual([s["session"] for s in self.registry.list()], [TOKEN_A])
+        self.registry.unregister(handle)
+        self.assertEqual(self.registry.list(), [])
+
+    def test_a_reconnect_replaces_the_old_line_and_the_old_close_does_not_remove_it(self):
+        old = self.add(TOKEN_A, ticket="352")
+        self.add(TOKEN_A, ticket="353")
+        self.registry.unregister(old)  # the old connection closing late
+        self.assertEqual([s["ticket"] for s in self.registry.list()], ["353"])
+
+    def test_updates_change_the_label_and_ticket_only(self):
+        handle = self.add(TOKEN_A, ticket="352", paseo=PASEO_ID)
+        self.registry.update(handle, {"ticket": "353", "label": "Yidhari-353", "paseo": None, "session": TOKEN_B})
+        sister = self.registry.list()[0]
+        self.assertEqual((sister["session"], sister["ticket"], sister["label"], sister["paseo"]),
+                         (TOKEN_A, "353", "Yidhari-353", PASEO_ID))
+
+    def test_spoken_marks_the_last_sister_who_spoke(self):
+        self.add(TOKEN_A)
+        self.add(TOKEN_B)
+        self.now = 101.0
+        self.registry.spoke(TOKEN_A)
+        self.now = 102.0
+        self.registry.spoke(TOKEN_B)
+        self.registry.spoke("c" * 16)  # not registered: ignored
+        self.assertEqual(self.registry.get(TOKEN_B)["last_spoke"], 102.0)
+        self.assertEqual(self.registry.last_spoke()["session"], TOKEN_B)
+
+    def test_push_reaches_only_that_sister(self):
+        self.add(TOKEN_A)
+        self.add(TOKEN_B)
+        self.assertTrue(self.registry.push(TOKEN_B, {"text": "hi"}))
+        self.assertFalse(self.registry.push("c" * 16, {"text": "lost"}))
+        self.assertEqual(self.pushed, {TOKEN_A: [], TOKEN_B: [{"text": "hi"}]})
+
+    def test_the_registry_is_capped(self):
+        for i in range(MAX_SISTERS):
+            self.registry.register({"session": f"{i:016x}", "source": "x", "ticket": None, "label": None,
+                                    "paseo": None, "channel": False}, lambda m: None)
+        with self.assertRaises(ValueError):
+            self.add(TOKEN_A)
+
+
+class RegistrationPayloadTests(unittest.TestCase):
+    def test_built_from_the_branch_and_paseo_environment(self):
+        payload = registration(TOKEN_A, "Claude Code", branch="feat/353-registry",
+                               env={"PASEO_AGENT_ID": PASEO_ID})
+        self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
+                                   "ticket": "353", "label": "Yidhari-353", "paseo": PASEO_ID,
+                                   "channel": False})
+
+    def test_no_ticket_and_no_paseo(self):
+        payload = registration(TOKEN_A, "Codex", branch="master", env={})
+        self.assertEqual((payload["ticket"], payload["label"], payload["paseo"]), (None, None, None))
+
+    def test_a_malformed_paseo_id_is_left_out(self):
+        payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})
+        self.assertIsNone(payload["paseo"])
+
+
+class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.path = Path(self.root.name) / "yidhari" / "agent.sock"
+        self.router = AgentRouter(load_catalog())
+        self.server = await serve(self.path, self.router)
+        self.addAsyncCleanup(self._close)
+
+    async def _close(self):
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def eventually(self, check, seconds=2.0):
+        for _ in range(int(seconds / 0.02)):
+            if check():
+                return
+            await asyncio.sleep(0.02)
+        self.fail("condition not met in time")
+
+    async def test_a_listening_sister_is_registered_until_her_line_closes(self):
+        reader, writer = await asyncio.open_unix_connection(str(self.path))
+        writer.write(json.dumps({"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
+                                 "ticket": "353"}).encode() + b"\n")
+        await writer.drain()
+        self.assertEqual(json.loads(await reader.readline()), {"result": "listening"})
+        self.assertEqual([s["ticket"] for s in self.router.sisters.list()], ["353"])
+        # The bridge can push to her down the same line.
+        self.assertTrue(self.router.sisters.push(TOKEN_A, {"type": "message", "text": "hi"}))
+        self.assertEqual(json.loads(await asyncio.wait_for(reader.readline(), 2)),
+                         {"type": "message", "text": "hi"})
+        # She can update her label on the line.
+        writer.write(json.dumps({"tool": "update", "ticket": "354", "label": "Yidhari-354"}).encode() + b"\n")
+        await writer.drain()
+        await self.eventually(lambda: self.router.sisters.list()[0]["ticket"] == "354")
+        writer.close()
+        await self.eventually(lambda: self.router.sisters.list() == [])
+
+    async def test_a_bad_registration_is_refused_and_closed(self):
+        reader, writer = await asyncio.open_unix_connection(str(self.path))
+        writer.write(json.dumps({"tool": "listen", "session": "nope"}).encode() + b"\n")
+        await writer.drain()
+        reply = json.loads(await reader.readline())
+        self.assertTrue(reply["result"].startswith("error:"))
+        self.assertEqual(await reader.read(), b"")
+        self.assertEqual(self.router.sisters.list(), [])
+        writer.close()
+
+    async def test_saying_something_marks_her_as_the_last_to_speak(self):
+        reader, writer = await asyncio.open_unix_connection(str(self.path))
+        writer.write(json.dumps({"tool": "listen", "session": TOKEN_A}).encode() + b"\n")
+        await writer.drain()
+        await reader.readline()
+        await self.router.handle({"tool": "say", "source": "Claude Code", "text": "Hi", "session": TOKEN_A})
+        self.assertIsNotNone(self.router.sisters.get(TOKEN_A)["last_spoke"])
+        writer.close()
+
+    async def test_the_mcp_server_listens_and_reconnects_after_a_bridge_restart(self):
+        messages = []
+        task = asyncio.create_task(listen_forever(
+            self.path, lambda: registration(TOKEN_A, "Claude Code", branch="feat/353-x", env={}),
+            messages.append, retry=0.05))
+        self.addCleanup(task.cancel)
+        await self.eventually(lambda: len(self.router.sisters.list()) == 1)
+        self.router.sisters.push(TOKEN_A, {"type": "message", "text": "first"})
+        await self.eventually(lambda: messages == [{"type": "message", "text": "first"}])
+        # The bridge restarts: the old server goes away and a new one starts on the same path.
+        await self._close()
+        self.router = AgentRouter(load_catalog())
+        self.server = await serve(self.path, self.router)
+        await self.eventually(lambda: len(self.router.sisters.list()) == 1, seconds=3)
+
+
+if __name__ == "__main__":
+    unittest.main()

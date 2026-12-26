@@ -879,7 +879,9 @@ Inside Applio's `get_f0`, before any bend, the worker:
    plausible neighbours, held at the edges. With another pitch method only
    interpolation is used.
 
-The question bend and its 340 Hz fit then act on the filled frames.
+The question bend and its 340 Hz fit then act on the filled frames, with
+the filled word's rise capped at 5 st in steps of at most 1 st (see the
+27 December listening below).
 
 The gate removes each window's mean first: Kokoro left a near-DC offset
 under /f/ that a plain low-pass counted as low-band energy (0.23–0.37
@@ -974,7 +976,21 @@ the largest step between neighbouring voiced frames.
 Clips are in `assets/private/speech/314/wider/`: `<line>-before-then-after.wav`
 for every question with a rise, plus `do-you-remember-me-before-then-relaxed.wav`
 for the analysis-only rule. Measurements are in `results-all.json`.
-Listening verdict pending.
+
+**Listening · 27 December 2026.** On the wider clips the listener heard the
+filled rise as very breathy and rough, and asked to cap the jump at 5
+semitones. A filled word's rise is now limited:
+
+- **At most `FILL_MAX_RISE` (5 st)** from the word's first voiced frame to its
+  peak. The bent contour above that first frame is scaled down, so its shape
+  stays the same with a lower peak and no flat top.
+- **In steps of at most `FILL_MAX_STEP` (1 st) between neighbouring frames**,
+  so the climb doesn't land in one steep jump.
+
+Both apply only to a word the fill actually changed. Questions that keep
+their own pitch keep the full rise to the 340 Hz target and stay
+byte-identical. The default stays off, and the looser rule stays on analysis
+copies, until the listener has heard the capped takes.
 
 ## 3. Test on the avatar
 

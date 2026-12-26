@@ -34,6 +34,19 @@ class TicketFromBranchTests(unittest.TestCase):
         ):
             self.assertEqual(ticket_from_branch(branch), ticket, branch)
 
+    def test_a_project_key_is_kept_so_tickets_from_two_trackers_never_share_a_name(self):
+        for branch, ticket in (
+            ("alice/ops-1234-retry-banner", "OPS-1234"),
+            ("claude/web-77-followup", "WEB-77"),
+            ("OPS-1234", "OPS-1234"),
+            ("sec-3608-audit-log", "SEC-3608"),
+            # A commit type or a word in the middle of a branch is not a project key.
+            ("feat-353-registry", "353"),
+            ("issue-57", "57"),
+            ("my-branch-353-x", "353"),
+        ):
+            self.assertEqual(ticket_from_branch(branch), ticket, branch)
+
     def test_no_ticket_without_a_clear_number(self):
         for branch in ("master", "main", "HEAD", "", None, "feat/v2-router", "release-2026.12",
                        "feat/0-nothing", "feat/1234567-too-long"):
@@ -54,12 +67,16 @@ class CleanRegistrationTests(unittest.TestCase):
     def test_optional_fields_may_be_missing(self):
         info = clean_registration({"tool": "listen", "session": TOKEN_A})
         self.assertEqual(info, {"session": TOKEN_A, "source": "Coding agent", "ticket": None,
-                                "label": None, "paseo": None, "channel": False})
+                                "label": "Yidhari Coding agent · session aaaaaa",
+                                "paseo": None, "channel": False})
+
+    def test_a_project_ticket_is_accepted_in_capitals(self):
+        self.assertEqual(clean_registration(self.good(ticket="web-77"))["ticket"], "WEB-77")
 
     def test_bad_fields_are_refused(self):
         for bad in (
             {"session": "nope"}, {"session": None}, {"ticket": "abc"}, {"ticket": "0"},
-            {"ticket": "1234567"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
+            {"ticket": "1234567"}, {"ticket": "A-1"}, {"ticket": "OPS-"}, {"paseo": "not-a-uuid"}, {"paseo": 7}, {"channel": "yes"},
             {"label": "x" * 81}, {"source": 3},
         ):
             with self.assertRaises(ValueError, msg=bad):
@@ -131,12 +148,21 @@ class RegistrationPayloadTests(unittest.TestCase):
         payload = registration(TOKEN_A, "Claude Code", branch="feat/353-registry",
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
-                                   "ticket": "353", "label": "Yidhari-353", "paseo": PASEO_ID,
-                                   "channel": False})
+                                   "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry",
+                                   "paseo": PASEO_ID, "channel": False})
 
-    def test_no_ticket_and_no_paseo(self):
+    def test_no_ticket_names_her_by_provider_and_session(self):
         payload = registration(TOKEN_A, "Codex", branch="master", env={})
-        self.assertEqual((payload["ticket"], payload["label"], payload["paseo"]), (None, None, None))
+        self.assertEqual((payload["ticket"], payload["label"], payload["paseo"]),
+                         (None, "Yidhari Codex · session aaaaaa", None))
+
+    def test_a_long_branch_is_shortened_to_fit_the_label(self):
+        branch = "alice/ops-1234-" + "very-long-description-" * 6
+        payload = registration(TOKEN_A, "Claude Code", branch=branch, env={})
+        self.assertLessEqual(len(payload["label"]), 80)
+        self.assertTrue(payload["label"].startswith("Yidhari Claude Code · alice/ops-1234-"))
+        self.assertTrue(payload["label"].endswith("…"))
+        self.assertEqual(clean_registration(payload)["label"], payload["label"])
 
     def test_a_malformed_paseo_id_is_left_out(self):
         payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})
@@ -224,7 +250,7 @@ class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
         await self.eventually(lambda: [s["ticket"] for s in self.router.sisters.list()] == ["352"])
         branch[0] = "feat/353-registry"
         await self.eventually(lambda: [(s["ticket"], s["label"]) for s in self.router.sisters.list()]
-                              == [("353", "Yidhari-353")])
+                              == [("353", "Yidhari Claude Code · feat/353-registry")])
 
 
 if __name__ == "__main__":

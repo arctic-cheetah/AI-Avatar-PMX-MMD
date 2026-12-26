@@ -8,6 +8,7 @@ import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.j
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
 import { UTTERANCE_ID } from './utterance-tracker.js';
 import { sensesFrame, stateFrame } from './avatar-state.js';
+import { MAX_LABEL, chooseTarget, parseRouted, parseSisters, routeFrame, routedStatus, typedAddress, undelivered } from './sister-routing.js';
 
 const CLIP_ID = /^[0-9a-f]{16}$/;
 const TURN_ID = /^[0-9a-f]{16}$/;
@@ -93,7 +94,9 @@ export function wakeFrame({ text, mood, weight, action }) {
  */
 export function agentEvent(event, catalog) {
   if (typeof event.source !== 'string') throw new Error('Invalid agent source');
-  const source = event.source.slice(0, MAX_SOURCE);
+  // #353: a listening sister's bubble shows her label, such as "Yidhari Claude Code · feat/353-x".
+  const source = typeof event.label === 'string' && event.label.trim()
+    ? event.label.slice(0, MAX_LABEL) : event.source.slice(0, MAX_SOURCE);
   if (event.kind === 'say') {
     if (typeof event.text !== 'string') throw new Error('Invalid agent text');
     return { kind: 'say', source, text: event.text.slice(0, MAX_REPLY), ...turnOf(event), ...confidenceField(event) };
@@ -143,6 +146,13 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   const chatSend = document.querySelector('#chat-send');
   const chatMic = document.querySelector('#chat-mic');
   const chatLive = document.querySelector('#chat-live');
+  const chatTo = document.querySelector('#chat-to');
+  /** #353: who is listening, whether the bridge has its chat LLM, and messages awaiting a routed reply. */
+  let sisters = [];
+  let chatAvailable = true;
+  const routing = new Map();
+  let routeCount = 0;
+  updatePicker();  // hidden until a sister listens
   // Injected by tests; the browser checks for a recorder (🎤 Talk) or an AudioWorklet (live talk).
   const micSupported = () => (voiceAvailable ? voiceAvailable() : voiceSupported());
   const liveSupported = () => (voiceAvailable ? voiceAvailable() : liveTalkSupported());
@@ -190,7 +200,8 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     line.className = `chat-line chat-${who}`;
     const label = document.createElement('span');
     label.className = 'chat-who';
-    label.textContent = who === 'you' ? 'You' : who === 'tool' ? 'Status' : who === 'agent' ? `Yidhari · for ${source}` : 'Yidhari';
+    label.textContent = who === 'you' ? 'You' : who === 'tool' ? 'Status'
+      : who === 'agent' ? (source.startsWith('Yidhari ') ? source : `Yidhari · for ${source}`) : 'Yidhari';
     const body = document.createElement('div');
     body.className = who === 'you' || who === 'tool' ? 'chat-text' : 'chat-text chat-md';
     line.append(label, body);
@@ -398,9 +409,56 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     chatInput.style.overflowY = capped ? 'auto' : 'hidden';
   }
 
-  /** Show a prompt as the user's bubble and start a reply; false if the bridge cannot take it now. */
-  function sendPrompt(prompt) {
-    if (!prompt || !canSend()) return false;
+  /** #353: the To picker, rebuilt from the bridge's sister list; a picked sister stays picked. */
+  function updatePicker() {
+    if (typeof chatTo?.replaceChildren !== 'function') return;  // a page without the picker still routes @57
+    const previous = chatTo.value;
+    const options = [
+      ...(chatAvailable ? [['chat', '💬 Chat']] : []),
+      ['auto', '🧭 Auto'],
+      ...sisters.map((sister) => [sister.session, sister.label]),
+    ];
+    chatTo.replaceChildren(...options.map(([value, text]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      return option;
+    }));
+    chatTo.hidden = sisters.length === 0;
+    chatTo.value = options.some(([value]) => value === previous) ? previous : (chatAvailable ? 'chat' : 'auto');
+  }
+
+  /** #353: send a message to a sister through the bridge's router; your bubble shows first. */
+  function routePrompt(shown, text, via, address, pinned) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    onActivity?.();
+    show({ who: 'you', text: shown });
+    chatInput.value = '';
+    fitChatInput({ reset: true });
+    const ref = `r${++routeCount}`;
+    routing.set(ref, { text: shown, address });
+    socket.send(routeFrame({ ref, text, via, address, pinned }));
+    status.textContent = address ? `Sending to ticket ${address}…` : 'Sending to a sister…';
+    return true;
+  }
+
+  /**
+   * Show a prompt as the user's bubble, then answer an open ask, route it to a
+   * sister (#353) or start a chat reply; false if the bridge cannot take it now.
+   */
+  function sendPrompt(prompt, { via = 'typed', address = null } = {}) {
+    if (!prompt) return false;
+    let text = prompt;
+    if (!address && via === 'typed') {
+      const typed = typedAddress(prompt);
+      if (typed) ({ address, text } = typed);
+    }
+    if (!(pendingAsk && !address)) {
+      const picked = !chatTo || chatTo.hidden ? null : chatTo.value;
+      const target = chooseTarget({ address, picked, sisters });
+      if (target.route) return text ? routePrompt(prompt, text, via, address, target.pinned) : false;
+    }
+    if (!canSend()) return false;
     onActivity?.();
     show({ who: 'you', text: prompt });
     chatInput.value = '';
@@ -418,7 +476,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
 
   const voice = new VoiceInput({
     onTranscript: (text) => {
-      if (!sendPrompt(text)) {
+      if (!sendPrompt(text, { via: 'voice' })) {
         chatInput.value = text;
         fitChatInput();
         status.textContent = 'Transcript ready · press Send when she is free';
@@ -456,15 +514,14 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     // nod, so you can see she heard you.
     onWake: ({ request }) => { if (request) onAction?.('nod-yes', 'chat'); else wakeGreeting(); },
     // Your full words, wake phrase included, are shown and sent (#352 feedback).
+    // "Yidhari fifty-seven, …" carries an address: the router sends it to that sister (#353).
     onMessage: ({ text, address }) => {
-      const sent = sendPrompt(text);
+      const sent = sendPrompt(text, { via: 'voice', address: address ?? null });
       if (!sent) {
         chatInput.value = text;
         fitChatInput();
         status.textContent = 'Heard you · press Send when she is free';
       }
-      // Routing to a particular sister is #353; until then the message stays in this chat.
-      if (address) status.textContent = `For Yidhari-${address} · sister routing comes with #353, so it went to this chat`;
     },
     onStatus: (text) => { status.textContent = text; },
     onState: () => { updateLive(); updateMic(); onActivity?.(); },
@@ -638,6 +695,26 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             setPendingAsk(null); chatLog.replaceChildren(); history.clear(); onReset?.(); onFinish();
             button.disabled = false; setChatEnabled(true);
             status.textContent = 'New chat · ready'; break;
+          case 'sisters': {
+            // #353: who is listening now; the To picker follows.
+            const list = parseSisters(event);
+            sisters = list.sisters;
+            chatAvailable = list.chat;
+            updatePicker(); break;
+          }
+          case 'routed': {
+            const routed = parseRouted(event);
+            const sent = routing.get(routed.ref);
+            if (!sent) break;
+            routing.delete(routed.ref);
+            status.textContent = routedStatus(routed, { address: sent.address });
+            if (undelivered(routed) && !chatInput.value) {
+              // Nobody got it: the words come back, ready to send again.
+              chatInput.value = sent.text;
+              fitChatInput();
+            }
+            break;
+          }
           default: throw new Error('Unknown event');
         }
       } catch (error) { console.warn('Dropped invalid bridge message', error); }

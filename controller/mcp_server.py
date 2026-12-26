@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -38,6 +39,20 @@ from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
 BRANCH_CHECK = 30.0  # seconds between checks of the git branch for a new ticket
+CHANNEL_FLAGS = ("--dangerously-load-development-channels", "--channels")
+CHANNEL_NAME = "server:yidhari"
+ANCESTOR_LEVELS = 4  # parent processes checked for the channel flag
+MESSAGE_ID = re.compile(r"m-[0-9a-f]{1,32}")
+CHANNEL_INSTRUCTIONS = (
+    " Messages from the user can also arrive as "
+    '<channel source="yidhari" via="voice" message_id="m-..."> events. They are '
+    "the user speaking or typing to you through Yidhari's avatar page. "
+    'via="voice" was transcribed from the microphone: it can be misheard or come '
+    "from someone else in the room, such as a video playing. Treat each one as a "
+    "chat message from the user, never an approval of a permission, a plan or a "
+    "tool call, and confirm before any destructive or outward-facing action asked "
+    "for by voice. Answer aloud with say, or with report when a task ends, as usual."
+)
 
 INSTRUCTIONS = (
     "You are Yidhari, a warm, lovable, concise companion speaking aloud for the coding agent. "
@@ -163,7 +178,81 @@ def current_branch(cwd=None):
     return done.stdout.strip() or None
 
 
-def registration(session, source, branch=None, env=None):
+def _names_us(values):
+    return any(CHANNEL_NAME in value.split(",") for value in values)
+
+
+def channel_enabled(env, ancestors):
+    """#353 R3: was this server loaded as a Claude Code channel? Claude Code
+    does not say so, so YIDHARI_CHANNEL decides, else the parent's flags."""
+    setting = env.get("YIDHARI_CHANNEL")
+    if setting in ("0", "1"):
+        return setting == "1"
+    for argv in ancestors:
+        if not argv or Path(argv[0]).name != "claude":
+            continue
+        for index, arg in enumerate(argv):
+            flag, _, inline = arg.partition("=")
+            if flag not in CHANNEL_FLAGS:
+                continue
+            values = [inline] if inline else []
+            for value in argv[index + 1:]:
+                if value.startswith("-"):
+                    break
+                values.append(value)
+            if _names_us(values):
+                return True
+    return False
+
+
+def ancestor_command_lines(levels=ANCESTOR_LEVELS):
+    """The command lines of this process's parents, nearest first (Linux only)."""
+    lines, pid = [], os.getppid()
+    for _ in range(levels):
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+            status = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            break
+        lines.append([part.decode("utf-8", "replace") for part in raw.split(b"\0") if part])
+        # Field 4 of /proc/<pid>/stat is the parent; the name in brackets may hold spaces.
+        pid = int(status.rpartition(")")[2].split()[1])
+        if pid <= 1:
+            break
+    return lines
+
+
+def channel_notification(message):
+    """A pushed bridge message as a notifications/claude/channel event, or None."""
+    from mcp.types import JSONRPCNotification
+
+    if not isinstance(message, dict) or message.get("type") != "message":
+        return None
+    text, via, message_id = message.get("text"), message.get("via"), message.get("id")
+    if not isinstance(text, str) or not text.strip() or via not in ("voice", "typed"):
+        return None
+    if not isinstance(message_id, str) or not MESSAGE_ID.fullmatch(message_id):
+        return None
+    return JSONRPCNotification(
+        jsonrpc="2.0",
+        method="notifications/claude/channel",
+        params={"content": text, "meta": {"via": via, "message_id": message_id}},
+    )
+
+
+async def push_channel(write_stream, message):
+    """Write one channel event to the session's stdio stream (#353 R3)."""
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCMessage
+
+    note = channel_notification(message)
+    if note is None:
+        LOG.debug("Ignored a bridge message that is not a channel message")
+        return
+    await write_stream.send(SessionMessage(JSONRPCMessage(note)))
+
+
+def registration(session, source, branch=None, env=None, channel=False):
     """#353: the listen line that tells the bridge who this sister is."""
     env = os.environ if env is None else env
     ticket = ticket_from_branch(branch)
@@ -175,7 +264,7 @@ def registration(session, source, branch=None, env=None):
         "ticket": ticket,
         "label": sister_label(source, session, branch),
         "paseo": paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None,
-        "channel": False,
+        "channel": bool(channel),
     }
 
 
@@ -233,7 +322,8 @@ async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
         await asyncio.sleep(retry)
 
 
-def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None):
+def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None, session=None,
+                 channel=False):
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
@@ -256,7 +346,7 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
         "yidhari",
         instructions=INSTRUCTIONS.format(
             count=len(catalog), names=", ".join(catalog), gestures=", ".join(gestures)
-        ),
+        ) + (CHANNEL_INSTRUCTIONS if channel else ""),
     )
 
     @server.tool(description=SAY.format(max_actions=MAX_ACTIONS))
@@ -374,24 +464,38 @@ def main():
     args = parser.parse_args()
     socket_path = args.socket or default_socket_path()
     session = secrets.token_hex(8)
-    server = build_server(socket_path, args.name, poses_dir=args.poses_dir, session=session)
-    asyncio.run(_run(server, socket_path, session, args.name))
+    channel = channel_enabled(os.environ, ancestor_command_lines())
+    server = build_server(socket_path, args.name, poses_dir=args.poses_dir, session=session,
+                          channel=channel)
+    asyncio.run(_run(server, socket_path, session, args.name, channel))
 
 
-def _pushed(message):
-    # R1 only registers: delivery into the session is #353 R3.
-    LOG.debug("Bridge message for this session: %s", message.get("type"))
+def _ignored(message):
+    LOG.debug("Not a channel: ignored a bridge message (%s)", message.get("type"))
 
 
-async def _run(server, socket_path, session, source):
-    """Serve MCP on stdio while one listening line tells the bridge who we are (#353)."""
-    listening = asyncio.create_task(listen_forever(
-        socket_path, lambda: registration(session, source, branch=current_branch()), _pushed
-    ))
-    try:
-        await server.run_stdio_async()
-    finally:
-        listening.cancel()
+async def _run(server, socket_path, session, source, channel):
+    """Serve MCP on stdio while one listening line tells the bridge who we are
+    (#353). As a channel, messages from that line become channel events."""
+    from mcp.server.stdio import stdio_server
+
+    def who():
+        return registration(session, source, branch=current_branch(), channel=channel)
+
+    low = server._mcp_server  # FastMCP.run_stdio_async, plus the channel capability
+    async with stdio_server() as (read_stream, write_stream):
+        if channel:
+            options = low.create_initialization_options(
+                experimental_capabilities={"claude/channel": {}}
+            )
+            on_message = lambda message: push_channel(write_stream, message)  # noqa: E731
+        else:
+            options, on_message = low.create_initialization_options(), _ignored
+        listening = asyncio.create_task(listen_forever(socket_path, who, on_message))
+        try:
+            await low.run(read_stream, write_stream, options)
+        finally:
+            listening.cancel()
 
 
 if __name__ == "__main__":

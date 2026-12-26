@@ -62,7 +62,7 @@ def sister_label(source, session, branch=None):
     return label if len(label) <= MAX_LABEL else label[: MAX_LABEL - 1] + "…"
 
 
-def _clean(text):
+def clean(text):
     """Drop control and format characters, then collapse whitespace."""
     kept = "".join(char for char in text if not unicodedata.category(char).startswith("C"))
     return " ".join(kept.split())
@@ -81,7 +81,7 @@ def _label(value):
         return None
     if not isinstance(value, str):
         raise ValueError("label must be text")
-    label = _clean(value)
+    label = clean(value)
     if len(label) > MAX_LABEL:
         raise ValueError(f"label must be at most {MAX_LABEL} characters")
     return label or None
@@ -95,7 +95,7 @@ def clean_registration(request):
     source = request.get("source", DEFAULT_SOURCE)
     if not isinstance(source, str):
         raise ValueError("source must be text")
-    source = _clean(source)[:MAX_SOURCE] or DEFAULT_SOURCE
+    source = clean(source)[:MAX_SOURCE] or DEFAULT_SOURCE
     paseo = request.get("paseo")
     if paseo is not None:
         if not isinstance(paseo, str) or not PASEO_ID.fullmatch(paseo):

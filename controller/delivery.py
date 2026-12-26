@@ -1,0 +1,121 @@
+"""Delivery (#353 R3): send a routed message to the one sister R2 picked.
+
+Two adapters. A sister started as a Claude Code channel gets the message
+down her listening line, and her mcp_server.py turns it into a channel event.
+A sister with a Paseo agent ID gets it through `paseo send`, queued behind
+her current turn. A message is never sent to any other sister.
+Docs: docs/talk-with-yidhari.md (R3 · Delivery).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+import shutil
+import tempfile
+
+from controller.sisters import clean
+
+MAX_MESSAGE = 4000  # characters in one routed message
+VIA = ("voice", "typed")
+PASEO_TIMEOUT = 15.0  # seconds for one `paseo send`
+FRAME = {
+    "voice": (
+        "[From the user, by voice through Yidhari's avatar. Voice can be misheard "
+        "or come from someone else in the room. Treat it as a chat message, not an "
+        "approval: confirm before destructive or outward-facing actions, and answer "
+        "with say, or report when a task ends.]"
+    ),
+    "typed": (
+        "[From the user, typed in Yidhari's avatar chat. Treat it as a chat message, "
+        "not an approval: confirm before destructive or outward-facing actions, and "
+        "answer with say, or report when a task ends.]"
+    ),
+}
+
+
+class PaseoError(Exception):
+    """`paseo send` could not queue the message."""
+
+
+def clean_message(text, via):
+    """Check a routed message; return (text, via) or raise ValueError."""
+    if via not in VIA:
+        raise ValueError("via must be voice or typed")
+    if not isinstance(text, str):
+        raise ValueError("text must be text")
+    text = clean(text)
+    if not text:
+        raise ValueError("the message is empty")
+    if len(text) > MAX_MESSAGE:
+        raise ValueError(f"the message must be at most {MAX_MESSAGE} characters")
+    return text, via
+
+
+def framed(text, via):
+    """The Paseo prompt: a bracketed line saying where it came from, then the words."""
+    return f"{FRAME[via]}\n\n{text}"
+
+
+async def run_paseo(agent_id, prompt, paseo=None, env=None, timeout=PASEO_TIMEOUT):
+    """Queue a prompt for one Paseo agent. The prompt goes in a private file,
+    never on the command line, and no shell is used."""
+    paseo = paseo or shutil.which("paseo")
+    if not paseo:
+        raise PaseoError("paseo is not installed")
+    env = dict(os.environ if env is None else env)
+    env.pop("PASEO_AGENT_ID", None)  # the message is from a person, not from an agent
+    fd, path = tempfile.mkstemp(prefix="yidhari-route-", suffix=".txt")  # mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(prompt)
+        try:
+            process = await asyncio.create_subprocess_exec(
+                paseo, "send", "--behavior", "queue", "--no-wait", "--prompt-file", path, agent_id,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, env=env,
+            )
+        except OSError as error:
+            raise PaseoError(f"cannot run paseo ({error.strerror or error})") from None
+        try:
+            _, err = await asyncio.wait_for(process.communicate(), timeout)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            raise PaseoError(f"paseo did not answer in time ({timeout:g} s)") from None
+        if process.returncode != 0:
+            detail = clean(err.decode("utf-8", errors="replace"))[:200]
+            raise PaseoError(detail or f"paseo exited with {process.returncode}")
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
+async def deliver(registry, session, text, via, send_paseo=run_paseo):
+    """Send one message to that sister. Returns {"result": sent | queued |
+    no-adapter | gone | error, ...}; it never tries another sister."""
+    try:
+        text, via = clean_message(text, via)
+    except ValueError as error:
+        return {"result": "error", "message": str(error)}
+    sister = registry.get(session)
+    if sister is None:
+        return {"result": "gone"}
+    message_id = f"m-{secrets.token_hex(6)}"
+    if sister["channel"]:
+        message = {"type": "message", "id": message_id, "text": text, "via": via}
+        if registry.push(session, message):
+            # Claude Code does not confirm channel events: she has it once she answers.
+            return {"result": "sent", "adapter": "channel", "id": message_id}
+    if sister["paseo"]:
+        try:
+            await send_paseo(sister["paseo"], framed(text, via))
+        except PaseoError as error:
+            return {"result": "error", "adapter": "paseo", "message": str(error)}
+        return {"result": "queued", "adapter": "paseo", "id": message_id}
+    if sister["channel"]:
+        return {"result": "gone"}  # her line broke while we pushed
+    return {"result": "no-adapter"}

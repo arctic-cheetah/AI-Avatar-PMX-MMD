@@ -30,3 +30,35 @@ The contact is smaller for a matching shrug, shake or nod.
 
 Run `node --test tests/renderer/poke-motion.test.mjs` for all gesture pairs,
 both sides and the return to a moving pose.
+
+## Fixed speech and priority
+
+A page subscribes with `{"type":"pokes"}`. Readiness is false without a
+speech worker and during greeting or agent synthesis, including gaps.
+A request names a region and a positive integer reference. The bridge
+looks up the phrase and mood itself and returns only the reference and a
+cached clip ID, or null on failure. A normal turn can discard the request.
+No prompt, chat bubble, replay entry or model call is created.
+
+### Precompile before the first tap
+
+Run this once with the same voice flags as the bridge. It defaults to local
+Kokoro and leaves running bridges, chat history and replay files alone.
+
+```sh
+.venv/bin/python -m controller.prepare_pokes --tts kokoro --rvc-device cpu
+```
+
+The audio and matching viseme tracks stay under the ignored
+`assets/private/speech/pokes/` across restarts. A manifest per line keys on
+the phrase, mood, voice settings and model timestamps. It checks both files
+before reuse. Changing a weight alone costs no synthesis. Remove old cache
+files when retiring a voice. They are outside the chat replay cap.
+
+Without precompilation, local Kokoro prepares missing pairs one at a time
+after a page subscribes and yields to normal speech. The first tap on a
+cold region can take longer. Edge runs on demand unless explicitly selected
+with `--tts edge` during precompilation, which sends the fixed lines to Edge.
+
+Run `.venv/bin/python -m unittest tests.test_pokes tests.test_poke_cache` and
+`node --test tests/renderer/poke-bridge.test.mjs` for the protocol.

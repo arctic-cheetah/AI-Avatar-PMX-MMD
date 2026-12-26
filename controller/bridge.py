@@ -871,8 +871,14 @@ async def handle_connection(socket, args, catalog):
         system += TOOL_PROMPT
     conversation = None  # created on the first LLM request, once the window is known
 
+    from controller.pokes import Pokes
+
     async def send(event):
+        if event.get("type") == "agent" and event.get("kind") in ("ask", "say", "report"):
+            await pokes.status(False)
         await socket.send(json.dumps(event, ensure_ascii=False, allow_nan=False))
+
+    pokes = Pokes(send, worker)
 
     # Every connected page, so a speech buffering change reaches them all (#279 review).
     pages = vars(args).setdefault("connected_pages", set())
@@ -1033,9 +1039,22 @@ async def handle_connection(socket, args, catalog):
                 await asyncio.gather(speaker, return_exceptions=True)
             if stage is not None:
                 stage.chat_finished()
+            if pokes.subscribed and not (stage and stage.pending):
+                pokes.warm()
+
+    greeting_busy = False
+
+    async def agent_idle():
+        try:
+            await pokes.status(not greeting_busy)
+        except ConnectionClosed:
+            pass
 
     async def speak_greeting(segments):
+        nonlocal greeting_busy
+        greeting_busy = True
         try:
+            await pokes.status(False)
             queue = asyncio.Queue()
             for segment in segments:
                 queue.put_nowait(segment)
@@ -1047,6 +1066,9 @@ async def handle_connection(socket, args, catalog):
             raise
         except Exception:
             LOG.exception("Greeting speech failed")
+        finally:
+            greeting_busy = False
+            await pokes.status(not stage or not stage.pending)
 
     task = None
     greeting = None
@@ -1104,6 +1126,8 @@ async def handle_connection(socket, args, catalog):
                     "answer",
                     "greet",
                     "wake",
+                    "pokes",
+                    "poke",
                     "settings",
                     "voice",
                     "playback",
@@ -1112,6 +1136,16 @@ async def handle_connection(socket, args, catalog):
                     "route",
                 ):
                     raise ValueError("Unknown request")
+                if request["type"] in ("pokes", "poke"):
+                    idle = not ((greeting and not greeting.done()) or (stage and stage.pending))
+                    if request["type"] == "pokes":
+                        pokes.subscribed = True
+                        if stage:
+                            stage.on_idle = agent_idle
+                        await pokes.status(idle)
+                    else:
+                        await pokes.request(request, idle and (task is None or task.done()))
+                    continue
                 if request["type"] == "route":
                     # #353 R4: a voice or typed message for one sister, resolved and
                     # delivered without holding up this page's other frames.
@@ -1257,6 +1291,7 @@ async def handle_connection(socket, args, catalog):
             except (ValueError, TypeError):
                 LOG.warning("Dropped invalid browser request")
                 continue
+            pokes.cancel()
             if request["type"] == "start" and args.mode == "agent":
                 await send(
                     {
@@ -1288,6 +1323,8 @@ async def handle_connection(socket, args, catalog):
                     # #152: the cleared bubbles' audio can no longer be replayed.
                     await asyncio.to_thread(delete_turns, turns[:MAX_RESET_TURNS])
                 await send({"type": "reset"})
+                if pokes.subscribed:
+                    pokes.warm()
                 continue
             if task is not None and not task.done():
                 LOG.warning("Dropped start request while generation is active")
@@ -1299,7 +1336,8 @@ async def handle_connection(socket, args, catalog):
         pages.discard(send)
         if stop_watching is not None:
             stop_watching()
-        for pending in (task, greeting, *routing, *listing):
+        pokes.subscribed = False
+        for pending in (task, greeting, pokes.task, pokes.warmup, *routing, *listing):
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)

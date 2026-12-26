@@ -420,6 +420,7 @@ class Stage:
         self.asks = {}  # ask id -> future for the user's reply
         self.tracked = {}  # #57: utterance id -> its record, until it is final
         self.speaking = None  # the record of the item speaking now, if tracked
+        self.on_idle = None  # #391: tell subscribed pages when synthesis drains
         self.runner = asyncio.create_task(self._run())
 
     @property
@@ -505,6 +506,8 @@ class Stage:
 
     async def _run(self):
         while True:
+            if self.on_idle and self.items.empty():
+                await self.on_idle()
             epoch, item = await self.items.get()
             await self.chat_idle.wait()
             if epoch != self.epoch:

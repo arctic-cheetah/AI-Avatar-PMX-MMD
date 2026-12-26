@@ -137,6 +137,7 @@ export function agentEvent(event, catalog) {
  * and the chat stays disabled; the restored log is still shown.
  */
 export function connectBridge({ catalog, onStart, onFinish, onExpression, onText, onSpeak, onFiller, onReset, onAgentSay, onAgentMood, onAction, onTurn, greeting = null, onGreeting,
+  onPokeReady, onPokeClip, onPokeCancel,
   onActivity, onAskChange, onReplayTurn, onSettings, onConnected, onUtterance, onDisconnect, speechBuffering = () => null, questionPitchFill = () => null, onVoice, history = new ChatHistory(), win = globalThis, bridge = true,
   createLiveTalk = (deps) => new LiveTalk(deps), voiceAvailable = null }) {
   const button = document.querySelector('#bridge-start');
@@ -608,6 +609,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   }
 
   function startGeneration(prompt) {
+    onPokeCancel?.();
     busy = true;
     button.disabled = true;
     setChatEnabled(false);
@@ -640,8 +642,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
         onGreeting?.(greeting);
         socket.send(greetFrame(greeting));
       }
+      if (onPokeReady) socket.send(JSON.stringify({ type: 'pokes' }));
     };
     socket.onclose = () => {
+      onPokeReady?.(false);
       finishReply({ interrupted: true });
       // Do not reset the expression here: while the bridge is down this
       // close/reconnect cycle repeats and would keep forcing neutral.
@@ -660,6 +664,19 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       try {
         const event = JSON.parse(data);
         if (!event || typeof event !== 'object' || Array.isArray(event)) throw new Error('Invalid event');
+        // Poke control frames are not chat activity. A stale clip must not
+        // wake the model, interrupt a gesture, or enter history or replay.
+        if (event.type === 'pokes') {
+          onPokeReady?.(event.ready === true);
+          return;
+        }
+        if (event.type === 'poke') {
+          if (Number.isSafeInteger(event.ref) && event.ref > 0 &&
+              (event.id === null || (typeof event.id === 'string' && CLIP_ID.test(event.id)))) {
+            onPokeClip?.(event.ref, event.id);
+          }
+          return;
+        }
         onActivity?.();
         switch (event.type) {
           case 'start':
@@ -800,6 +817,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     }
   });
   chatNew.addEventListener('click', () => {
+    onPokeCancel?.();
     if (socket?.readyState === WebSocket.OPEN) socket.send(resetFrame(chatTurns()));
   });
   chatSave?.addEventListener?.('click', () => {
@@ -897,6 +915,13 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     status.textContent = 'Bridge off (test page)';
   }
   return {
+    // busy starts on submit, before the first response frame.
+    canPoke: () => !busy && socket?.readyState === WebSocket.OPEN,
+    requestPoke(region, ref) {
+      if (busy || socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: 'poke', region, ref }));
+      return true;
+    },
     /** #352: she started or stopped speaking; live talk mutes its microphone path meanwhile. */
     setSpeaking(speaking) {
       liveTalk.setSpeaking(speaking);

@@ -3,6 +3,9 @@
 "comparison" (15 Nov 2026): espeak's kəmpˈæɹɪsən has the vowel of "cat" and a 50 ms r, so
 the r sounded cut short. Of five candidates, kəmpˈɛɹːɪsən ("care" vowel, length mark) was just right.
 
+"Idhari" (#375, 26 Dec 2026): espeak's aɪdhˈɑːɹɹi was heard as "Eid Hari". Of four candidates,
+iːdhˈɑːɹɹi ("eedhari", like Yidhari without the y) was the best.
+
 Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words around it.
 """
 import importlib.util
@@ -11,6 +14,18 @@ import unittest
 from controller.kokoro_worker import (HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned, needs_respelling,
                                      respell_phonemes)
 import test_contours  # the module, not its TestCase class, so its tests do not run twice here
+
+
+# espeak's own phonemes (Kokoro's Tokenizer().phonemize, 26 Dec 2026) → with the table (#375).
+IDHARI_CASES = [
+    ("Hi, I'm Idhari.", 'hˈaɪ, aɪm aɪdhˈɑːɹɹi.', 'hˈaɪ, aɪm iːdhˈɑːɹɹi.'),
+    ('Idhari, are you there?', 'aɪdhˈɑːɹɹi, ɑːɹ juː ðˈɛɹ?', 'iːdhˈɑːɹɹi, ɑːɹ juː ðˈɛɹ?'),
+    ("Idhari's voice", 'aɪdhˈɑːɹɹiz vˈɔɪs', 'iːdhˈɑːɹɹiz vˈɔɪs'),
+    ('Idhari’s voice', 'aɪdhˈɑːɹɹiz vˈɔɪs', 'iːdhˈɑːɹɹiz vˈɔɪs'),
+    # espeak joins "in the"/"on the", so the phonemes have fewer words than the text
+    ('Idhari is in the chat.', 'aɪdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.', 'iːdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.'),
+    ('A comparison on the page.', 'ɐ kəmpˈæɹɪsən ɔnðə pˈeɪdʒ.', 'ɐ kəmpˈɛɹːɪsən ɔnðə pˈeɪdʒ.'),
+]
 
 
 class PronunciationTableTests(unittest.TestCase):
@@ -30,6 +45,7 @@ class PronunciationTableTests(unittest.TestCase):
     def test_listened_entries(self):
         self.assertEqual(PRONUNCIATIONS['comparison'], 'kəmpˈɛɹːɪsən')
         self.assertEqual(PRONUNCIATIONS['comparisons'], 'kəmpˈɛɹːɪsənz')
+        self.assertEqual(PRONUNCIATIONS['idhari'], 'iːdhˈɑːɹɹi')
         for word, phonemes in PRONUNCIATIONS.items():
             with self.subTest(word=word):
                 self.assertEqual(word, word.lower())
@@ -46,14 +62,28 @@ class PronunciationTableTests(unittest.TestCase):
                 self.assertTrue(needs_respelling(text))
                 self.assertEqual(respell_phonemes(text, phonemes), expected)
 
+    def test_the_nickname_is_said_eedhari(self):
+        for text, phonemes, expected in IDHARI_CASES:
+            with self.subTest(text=text):
+                self.assertTrue(needs_respelling(text))
+                self.assertEqual(respell_phonemes(text, phonemes), expected)
+
+    def test_a_misaligned_sentence_swaps_only_espeaks_own_misreading(self):
+        # espeak runs "in the" together, so words cannot be matched by position.
+        self.assertEqual(respell_phonemes('Idhari is in the chat.', 'ˈɪdɑːɹi ɪz ɪnðə tʃˈæt.'),
+                         'ˈɪdɑːɹi ɪz ɪnðə tʃˈæt.')
+        self.assertEqual(respell_phonemes('Idhari is in the chat.', 'aɪdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.', 'en-gb'),
+                         'aɪdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.')
+
     def test_only_for_american_voices(self):
         # The entries are American; British espeak has its own vowels.
         self.assertEqual(respell_phonemes('comparison', 'kəmpˈæɹɪsən', lang='en-gb'), 'kəmpˈæɹɪsən')
         self.assertFalse(needs_respelling('comparison', lang='en-gb'))
 
-    def test_other_words_and_misaligned_text_are_untouched(self):
+    def test_other_words_are_untouched(self):
         self.assertFalse(needs_respelling('Let us compare them.'))
-        self.assertEqual(respell_phonemes('comparison shopping', 'kəmpˈæɹɪsən'), 'kəmpˈæɹɪsən')
+        self.assertEqual(respell_phonemes('We compare in the shop.', 'wiː kəmpˈæɹɪsən ɪnðə ʃˈɑːp.'),
+                         'wiː kəmpˈæɹɪsən ɪnðə ʃˈɑːp.')
 
 
 class SynthesizePronunciationTests(unittest.TestCase):
@@ -197,7 +227,16 @@ class HeteronymTests(unittest.TestCase):
 
 
 @unittest.skipUnless(importlib.util.find_spec('kokoro_onnx'), 'kokoro_onnx is not installed (.venv-kokoro)')
-class RealEspeakHeteronymTests(unittest.TestCase):
+class RealEspeakTests(unittest.TestCase):
+    def test_the_nickname_with_real_espeak(self):
+        from kokoro_onnx.tokenizer import Tokenizer
+        tokenizer = Tokenizer()
+        for text, espeak, expected in IDHARI_CASES:
+            with self.subTest(text=text):
+                phonemes = tokenizer.phonemize(text, 'en-us')
+                self.assertEqual(phonemes, espeak)
+                self.assertEqual(respell_phonemes(text, phonemes), expected)
+
     def test_every_issue_row_with_real_espeak(self):
         from kokoro_onnx.tokenizer import Tokenizer
         tokenizer = Tokenizer()

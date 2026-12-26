@@ -12,12 +12,14 @@ and nothing in a registration can name another session or another host.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import unicodedata
 
 from controller.utterances import SESSION_ID
 
+LOG = logging.getLogger(__name__)
 MAX_SISTERS = 16  # listening lines held at once; a seventeenth is refused
 MAX_LABEL = 80  # characters in a sister's label, such as Yidhari-353
 MAX_SOURCE = 40  # characters of agent name, as on chat bubbles
@@ -151,10 +153,14 @@ class SisterRegistry:
 
     def _changed(self):
         for callback in list(self.watchers):
-            callback()
+            try:
+                callback()
+            except Exception:  # one page's trouble is not another's, nor the registry's
+                LOG.exception("A sister list watcher failed")
 
-    def register(self, info, push):
-        """Hold a cleaned registration; return the handle that removes it."""
+    def register(self, info, push, close=None):
+        """Hold a cleaned registration; return the handle that removes it.
+        close() ends this line when a newer line for the same session replaces it."""
         session = info["session"]
         if session not in self.sisters and len(self.sisters) >= MAX_SISTERS:
             raise ValueError(f"at most {MAX_SISTERS} sisters can listen at once")
@@ -163,11 +169,14 @@ class SisterRegistry:
         self.sisters[session] = {
             "info": {key: info[key] for key in FIELDS},
             "push": push,
+            "close": close,
             "handle": handle,
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
             "notes": set(),  # #372: the full notes she has had, by (via, approval)
         }
+        if previous and previous["close"] is not None:
+            previous["close"]()  # else it would stay open without counting towards the cap
         self._changed()
         return handle
 

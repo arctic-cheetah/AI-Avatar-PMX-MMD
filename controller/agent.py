@@ -62,7 +62,6 @@ FALLBACK = {  # spoken when no summariser is available or it fails
 }
 MAX_SOURCE = 40  # characters of agent name on chat bubbles
 MAX_QUEUED = 10  # agent items queued or speaking per renderer
-SPOKEN_TOOLS = ("say", "report")  # calls that make a sister the last to speak (#353)
 MAX_LINE = 262144  # bytes in one socket request (a 16 KiB report plus JSON escapes)
 MAX_SOCKET_PATH = 107  # bytes; Linux sun_path holds 108 including the final NUL
 MIN_INTERVAL = {
@@ -736,8 +735,6 @@ class AgentRouter:
                 raise AgentError("session must be 16 to 32 lowercase hex digits")
         except AgentError as error:
             return f"error: {error}"
-        if call["tool"] in SPOKEN_TOOLS:
-            self.sisters.spoke(session)  # #353: an unaddressed reply goes to her
         if call["tool"] == "get_utterance_status":
             return await self._status(session, call)
         if call["tool"] == "get_avatar_state":
@@ -807,6 +804,7 @@ class AgentRouter:
                 event["turn"] = turn
                 call = {**call, "turn": turn}
             await stage.send(event)
+            self.sisters.spoke(session)  # #353: her words are on the page, so a reply is hers
             # #57: the ID comes back at once; status follows through get_utterance_status.
             record = self.utterances.create(session, call["tool"])
             if getattr(stage, "worker", None) is None:
@@ -975,9 +973,16 @@ def _line(message):
 
 async def _listen(reader, writer, router, request, lines):
     """#353: hold a sister's listening line open until she or the bridge closes it."""
+
+    def push(message):
+        # A closing writer drops data without raising, and a full one buffers for ever.
+        if writer.is_closing() or writer.transport.get_write_buffer_size() > MAX_LINE:
+            raise ConnectionError("the listening line is closed or full")
+        writer.write(_line(message))
+
     try:
         info = clean_registration(request)
-        handle = router.sisters.register(info, lambda message: writer.write(_line(message)))
+        handle = router.sisters.register(info, push, writer.close)
     except ValueError as error:
         writer.write(_line({"result": f"error: {error}"}))
         await writer.drain()

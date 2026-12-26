@@ -28,6 +28,7 @@ if not __package__:
 
 from controller.agent import (
     CONFIDENCE_LEVELS,
+    MAX_LINE,
     REPORT_SPEECH_RULES,
     call_bridge,
     default_socket_path,
@@ -38,6 +39,7 @@ from controller.sisters import PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
+HANDSHAKE_TIMEOUT = 10.0  # seconds for the bridge to answer a new line
 REFUSED_RETRY = 60.0  # seconds before asking again after a bridge refused the line
 BRANCH_CHECK = 30.0  # seconds between checks of the git branch for a new ticket
 CHANNEL_FLAGS = ("--dangerously-load-development-channels", "--channels")
@@ -197,8 +199,10 @@ def agent_cwd(pid=None):
 
 
 def session_branch(read_cwd=agent_cwd):
-    """The branch of the agent's folder, else of the server's own folder."""
-    return current_branch(read_cwd())
+    """The branch of the agent's folder, else of the server's own folder: her
+    folder may be unreadable, deleted or outside any repository."""
+    folder = read_cwd()
+    return (current_branch(folder) if folder else None) or current_branch()
 
 
 def _names_us(values):
@@ -266,6 +270,7 @@ def channel_notification(message):
 
 async def push_channel(write_stream, message):
     """Write one channel event to the session's stdio stream (#353 R3)."""
+    import anyio
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCMessage
 
@@ -273,7 +278,10 @@ async def push_channel(write_stream, message):
     if note is None:
         LOG.debug("Ignored a bridge message that is not a channel message")
         return
-    await write_stream.send(SessionMessage(JSONRPCMessage(note)))
+    try:
+        await write_stream.send(SessionMessage(JSONRPCMessage(note)))
+    except (anyio.ClosedResourceError, anyio.BrokenResourceError):
+        LOG.debug("The session has ended: dropped a channel message")
 
 
 def registration(session, source, branch=None, env=None, channel=False):
@@ -297,12 +305,15 @@ async def _session_line(path, registration_fn, on_message, check_every):
     """One listening line: register, then read pushed messages until it closes.
     Returns False if the bridge refused the line (an older bridge, or a full one)."""
     sent = await asyncio.to_thread(registration_fn)
-    reader, writer = await asyncio.open_unix_connection(str(path))
+    reader, writer = await asyncio.open_unix_connection(str(path), limit=MAX_LINE)
     pending = None
     try:
         writer.write(json.dumps(sent, ensure_ascii=False).encode() + b"\n")
         await writer.drain()
-        reply = json.loads(await reader.readline() or b"null")
+        line = await asyncio.wait_for(reader.readline(), HANDSHAKE_TIMEOUT)
+        if not line:
+            return True  # the bridge went away, perhaps to restart: that is not a refusal
+        reply = json.loads(line)
         if not isinstance(reply, dict) or reply.get("result") != "listening":
             LOG.warning("The bridge refused this sister: %s", reply)
             return False
@@ -345,7 +356,7 @@ async def listen_forever(path, registration_fn, on_message, retry=LISTEN_RETRY,
             accepted = await _session_line(path, registration_fn, on_message, check_every)
         except asyncio.CancelledError:
             raise
-        except (OSError, ValueError, asyncio.IncompleteReadError):
+        except (OSError, ValueError, asyncio.TimeoutError):
             pass  # no bridge yet, or it went away: try again shortly
         await asyncio.sleep(retry if accepted is not False else refused_retry)
 
@@ -506,11 +517,23 @@ async def _run(server, socket_path, session, source, channel):
     """Serve MCP on stdio while one listening line tells the bridge who we are
     (#353). As a channel, messages from that line become channel events."""
     from mcp.server.stdio import stdio_server
+    from mcp.types import InitializedNotification
+
+    ready = asyncio.Event()
+
+    async def initialized(_):
+        ready.set()
+
+    async def listen():
+        # Until the session is initialised, a pushed event would break the handshake.
+        await ready.wait()
+        await listen_forever(socket_path, who, on_message)
 
     def who():
         return registration(session, source, branch=session_branch(), channel=channel)
 
     low = server._mcp_server  # FastMCP.run_stdio_async, plus the channel capability
+    low.notification_handlers[InitializedNotification] = initialized
     async with stdio_server() as (read_stream, write_stream):
         if channel:
             options = low.create_initialization_options(
@@ -519,11 +542,14 @@ async def _run(server, socket_path, session, source, channel):
             on_message = lambda message: push_channel(write_stream, message)  # noqa: E731
         else:
             options, on_message = low.create_initialization_options(), _ignored
-        listening = asyncio.create_task(listen_forever(socket_path, who, on_message))
+        listening = asyncio.create_task(listen())
         try:
             await low.run(read_stream, write_stream, options)
         finally:
             listening.cancel()
+            (ended,) = await asyncio.gather(listening, return_exceptions=True)
+            if isinstance(ended, Exception):
+                LOG.warning("The listening line had stopped early", exc_info=ended)
 
 
 if __name__ == "__main__":

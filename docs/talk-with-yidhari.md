@@ -76,19 +76,34 @@ off ──start──► starting ──mic open──► waiting ──wake phr
 - **Wake.** `onWake({ address, request })` asks the page to greet back. If the
   wake phrase carries a request ("Hi Yidhari, what's the time?"), it is sent at
   once as the message, with no listening window.
+- **No cancel window.** A request in the wake phrase is sent as soon as it is
+  transcribed, and she nods. A delay would slow every hands-free message, so
+  the safeguards are elsewhere: your bubble shows the words first, live talk is
+  off by default, and a sister is told that the message is by voice and "not an
+  approval" (approvals are off by default, #372). To stop a message, tell the
+  sister or stop her in her own session.
 - **Message.** `onMessage({ text, request, address })`: `text` is your full
   words, `request` the part after her name (the same as `text` for a
   follow-up), and `address` the ticket from the wake phrase.
-- **Follow-up window.** 15 s (`FOLLOW_UP_MS`), long enough to answer while driving or cleaning (8 s until 26 Dec 2026). It is paused while she speaks,
-  so it starts when her greeting ends. When it runs out, she goes back to
-  waiting, and the status line says so.
+- **Follow-up window.** 15 s (`FOLLOW_UP_MS`), long enough to answer while driving or cleaning (8 s until 26 Dec 2026). It starts when her greeting ends.
+  It is paused from your first word until your words are transcribed, so a
+  late follow-up is not cut off. A noise too short to be a word only pauses it.
+  If your words were not caught, you get at least 5 s (`REPEAT_MS`) to say them
+  again. When it runs out, she goes back to waiting, and the status line says so.
 - **Muted while she speaks.** `setSpeaking(true)` throws away any utterance in
   progress and ignores frames until `setSpeaking(false)`, so she never hears or
-  wakes herself.
-- **Audio.** Each utterance goes to `/stt` as 16 kHz WAV, whatever the
-  microphone's rate. Transcriptions run one at a time, in order.
+  wakes herself. For 300 ms after that (`ECHO_MS`), sound cannot start an
+  utterance, so the room's echo is not taken for speech. It is still kept as
+  pre-roll, so a quick answer keeps its first word.
+- **Audio.** Each utterance goes to `/stt` as 16 kHz WAV. A slower microphone,
+  such as an 8 kHz Bluetooth headset, keeps its own rate in the WAV.
+  Transcriptions run one at a time, in order.
+- **Suspended audio.** The audio context is made during the click, before the
+  permission prompt, and resumed if needed. If the browser still keeps it
+  suspended after 2 s, live talk turns off and the status line asks you to
+  click again.
 - **Stop.** Releases the microphone at once. Results that arrive after a stop
-  are ignored. A stop while the permission prompt is open releases the
+  are ignored, and utterances still waiting are not transcribed. A stop while the permission prompt is open releases the
   microphone as soon as it is granted.
 - **Errors.** A denied microphone uses the same messages as 🎤 Talk. A failed
   transcription is reported in the status line, and live talk keeps listening.
@@ -107,8 +122,8 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
   `🔴 Live · say “Hi Yidhari”` or `🔴 Live · listening`, with a red background
   and `aria-pressed="true"`, so colour is never the only cue. Clicking again,
   or a bridge disconnect, turns it off and releases the microphone.
-- **🎤 Talk is disabled while live talk is on**, so two recorders never share
-  the microphone.
+- **🎤 Talk is disabled while live talk is on**, and live talk while 🎤 Talk is
+  in use, so two recorders never share the microphone.
 - **The wake greeting** is one of four fixed lines, taking turns, each with a
   quiet mood and a speech-safe gesture (`WAKE_REPLIES` in
   [live-talk.js](../renderer/live-talk.js)). The page shows it like the
@@ -118,7 +133,7 @@ follow-up     ──► your bubble ──► the open ask's answer, or a chat p
     speech-safe gesture.
   - Unlike the page-open greeting, it may come again, but not over a chat
     reply, not over another greeting, and not within 1.5 s (`WAKE_INTERVAL`)
-    of the last one.
+    of the last one. During a chat reply she only nods.
 - **A request in the wake phrase skips the greeting.** "Hi Yidhari, what's the
   time?" goes straight to the chat path, and she gives a small nod
   (`nod-yes`) so you can see she heard you.
@@ -184,8 +199,8 @@ mic samples ──► levelDb (dBFS RMS) ──► UtteranceDetector ──► s
 
 How it behaves:
 
-- **Noise floor.** It falls at once when the room gets quieter and creeps up at
-  2 dB/s. A steady fan or hum at the start is learnt during calibration.
+- **Noise floor.** It falls at up to 20 dB/s when the room gets quieter and
+  creeps up at 2 dB/s, so one silent frame cannot wipe it. A steady fan or hum at the start is learnt during calibration.
 - **A hum that starts later** is first taken for speech and cut at the 30 s
   limit. Its level then becomes the floor, so it is not recorded again.
 - **Audio format.** 16 kHz, 16-bit mono WAV: 30 s is about 0.96 MB, within the
@@ -210,7 +225,9 @@ How it behaves:
   Japanese or Mandarin accent (added 26 Dec 2026). "Hidari" (左, left) and
   "Idharia" never match.
 - **Honorifics** are part of her name: "Hi Yidhari-chan!", "Ohayou, Yidhari-san."
-  A possessive ("Yidhari's voice") is not a call.
+  A possessive ("Yidhari's voice") is not a call, and nor is "Yidhari's." on
+  its own, which answers "whose?". After a greeting, a stray "'s" at the very
+  end still counts ("Hi Yidhari's.").
 - **Whole name only.** The match runs after the STT worker's name-spelling fix,
   so `Yidari` and `Yiddhari` arrive as "Yidhari". Real words such as
   "yet, hurry", "Yiddish" and "Yidharis" never match.
@@ -264,11 +281,13 @@ worker runs it. Each clip was padded like the live path (300 ms pre-roll and
 - **Wake clips:** 36 = 6 Kokoro voices × "Hi Yidhari!", "Hey Yidhari.",
   "Yidhari!", "Hi Yee-dah-ree!", "Ohayou, Yidhari!" and "Hi Yidhari, what's the
   time?".
-- **Controls:** 36 = 4 voices × "Hi there!", "Hey, I'm hungry.", "Hi Daria!",
-  "Turn left, hidari.", "Hello, how are you?" and "Hiya!", plus 3 s each of
-  silence, hiss, hum and clicks.
-- **Calls:** 4 clips of "Yidhari, can you run the tests?"; another 8 sentences
-  mention her name.
+- **Controls:** 36, none of which should wake her:
+  - 24 = 4 voices × "Hi there!", "Hey, I'm hungry.", "Hi Daria!", "Turn left,
+    hidari.", "Hello, how are you?" and "Hiya!";
+  - 8 = 4 voices × two mentions of her name: "Thanks Yidhari, that was helpful."
+    and "I think Yidhari is right about the logs.";
+  - 4 noise clips of 3 s: silence, hiss, hum and clicks.
+- **Calls:** 4 = 4 voices × "Yidhari, can you run the tests?".
 
 | Setting | Wake clips that wake her | Calls | False wakes on controls |
 | --- | ---: | ---: | ---: |
@@ -293,6 +312,11 @@ worker runs it. Each clip was padded like the live path (300 ms pre-roll and
   ("Hi Yidhari's.").
 - **Still missed:** "O.H.Yidhari." (one clip). Kokoro's English voices can't
   say "ohayou" well, so this clip is a weak test.
+- **An 8 kHz microphone** (27 Dec 2026, the 36 wake clips lowered to 8 kHz):
+  30 / 36 wake her when the WAV says 8 kHz, but only 16 / 36 when it wrongly
+  says 16 kHz, as it did before.
+- **Stray "'s".** In the same run, Whisper added it once, after a greeting
+  ("Hi Yidhari's."), and never to her name on its own.
 - **Not yet measured on a real microphone.** The user's own voice is the next
   check. If it still misses, try `--stt-model small.en`. It is about 2.5×
   slower and was not better on these clips.
@@ -689,6 +713,9 @@ does not break an old page.
   Its default is Chat in `--mode llm`, otherwise Auto. While it shows, the
   chat bar widens from 560 to 720 pixels, so the message box keeps its room.
   Long labels end in "…".
+- **A picked sister who leaves** stays picked, shown as "⚠️ Gone · …". Messages
+  to her come back with "That sister has gone", until you pick someone else or
+  she returns. They never go to another sister or to the chat.
 - **Addressing by name.**
   - Typing `@57 …` or `@OPS-57 …` sends the rest of the message to that
     ticket, whatever the picker says.
@@ -707,7 +734,7 @@ does not break an old page.
   | `sent` | Sent to Yidhari Claude Code · feat/353-registry · she'll answer when she sees it |
   | `queued` | Queued for … · after her current turn |
   | `answered` | Answer sent |
-  | `choose` | Which of me? Pick a sister in To and press Send |
+  | `choose` | Which of me? (the matching sisters' labels) · pick one in To and press Send |
   | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
@@ -716,6 +743,15 @@ does not break an old page.
 
   When a message was not delivered, its words go back into an empty chat box,
   so you can pick a sister and press Send again.
+  - When several sisters are on ticket 57, the one picked in To gets the
+    `@57 …` message. While an `ask` is open the address is sent as it is, since
+    the bridge would take a message without one as the answer.
+  - A spoken address comes back as `@57 …`, so sending it again cannot reach
+    someone else.
+- **Refused on the page.** The bridge drops a bad frame without a reply. So an
+  empty message, one over 4,000 characters or a bad ticket stays in the box,
+  and the status line says why.
+- **Disconnect or New chat** forgets messages still waiting for a result.
 - **Sisters' bubbles** show their label, for example
   "Yidhari Claude Code · feat/353-registry", instead of
   "Yidhari · for Claude Code".
@@ -728,7 +764,8 @@ one page session.
 
 - **The switch.** Under the chat box toolbar, shown while a sister is
   listening: ☑️ **Declare approval via voice and text**. It is off by default,
-  and it turns off again on page reload and on **New chat**. While it is on,
+  and it turns off again on page reload, on **New chat**, when the last sister
+  leaves and when the bridge disconnects. While it is on,
   the chat bar is outlined and the status line says so.
 - **Typed messages** may approve an action the sister proposed.
 - **Voice messages** may approve one only after a **read-back**:

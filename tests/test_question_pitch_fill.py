@@ -157,7 +157,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(calls[0], ('s.wav', 'o.wav', 0, QUESTION))
         self.assertEqual(calls[1], ('s.wav', 'o.wav', 0, QUESTION, [list(WORD)]))
         self.assertEqual(len(calls), 2)
-        self.assertFalse(replies[2]['ok'])
+        self.assertEqual({r['id']: r['ok'] for r in replies}, {1: True, 2: True, 3: False})
 
 
 class SettingTests(unittest.IsolatedAsyncioTestCase):

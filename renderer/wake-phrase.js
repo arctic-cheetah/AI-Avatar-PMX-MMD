@@ -14,22 +14,32 @@
 /** Greeting words that may start a wake phrase. */
 const GREETING = String.raw`(?:hi|hiya|hey|hello|konnichiwa|ohay(?:ou|o|ō)(?:\s+gozaimasu)?)`;
 /** Her whole name, with an optional honorific; a possessive ("Yidhari's") is not a call. */
-const NAME = String.raw`yidhari(?:[\s-]?(?:chan|san|sama|senpai))?(?![\p{L}\p{N}'’])`;
+const NAME = String.raw`yidhari(?:[\s\-–]?(?:chan|san|sama|senpai))?(?![\p{L}\p{N}'’])`;
 const GREETED = new RegExp(String.raw`^${GREETING}[\s,.!]+${NAME}`, 'iu');
 const BARE = new RegExp(String.raw`^${NAME}`, 'iu');
 /** After her name alone, a call ends or carries on after punctuation: "Yidhari!", "Yidhari, run the tests". */
 const CALL_END = /^(?:$|[,.!?…:;])/u;
-const DIGIT_ADDRESS = /^(?:\s*#\s*|[\s-]+)(\d{1,6})(?![\p{L}\p{N}]|[.,]\d)/u;
-const WORD = /[\s-]+([a-z]+)/iy;
-const REQUEST_START = /^[\s,.!?:;…—–-]+/u;
+/** A ticket number from 1 to 999999, not part of a time, percentage, fraction, range or decimal. */
+const DIGIT_ADDRESS = /^(?:\s*#\s*|[\s\-–]+)([1-9]\d{0,5})(?![\p{L}\p{N}:/%]|[.,\-–]\d)/u;
+/** One whole word: not followed by more letters or digits, or by a possessive ("ten's"). */
+const WORD = /[\s\-–]+([a-z]+)(?![\p{L}\p{N}]|['’]\p{L})/iuy;
+/** A spoken number joined to a word that is not a number ("twenty-first", "fifty-fifty"). */
+const HYPHENATED = /^[\-–]\p{L}/u;
+const REQUEST_START = /^[\s,.!?:;…—–\-"“”]+/u;
+/** Whisper sometimes wraps a transcript in quotes or starts it with an ellipsis. */
+const LEADING_NOISE = /^[\s"“”‘'….]+/u;
+const TRAILING_QUOTES = /["“”]+$/u;
 
-const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
-const TEENS = {
+// Maps, not plain objects: "constructor" must not find Object.prototype (#355 review).
+const UNITS = new Map(Object.entries({ one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 }));
+const TEENS = new Map(Object.entries({
   ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
   sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
-};
-const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
-const isNumberWord = (word) => word in UNITS || word in TEENS || word in TENS;
+}));
+const TENS = new Map(Object.entries({
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+}));
+const isNumberWord = (word) => UNITS.has(word) || TEENS.has(word) || TENS.has(word);
 
 /** The words at the start of text, each with the index just after it, joined only by spaces or hyphens. */
 function leadingWords(text, limit = 6) {
@@ -44,8 +54,9 @@ function leadingWords(text, limit = 6) {
 
 /**
  * Read a spoken number from 10 to 999 at the start of words ("fifty-seven",
- * "three hundred and fifty two"). A lone "one" to "nine" is left alone: it is
- * more likely the start of a request ("one more thing").
+ * "three hundred and fifty two", or "three fifty-two" as tickets are often
+ * said). A lone "one" to "nine" is left alone: it is more likely the start of
+ * a request ("one more thing").
  * @returns {{ value: number, used: number } | null}
  */
 function numberWords(words) {
@@ -53,23 +64,23 @@ function numberWords(words) {
   let i = 0;
   let value = 0;
   let large = false;
-  if (at(0) in UNITS && at(1) === 'hundred') {
-    value = UNITS[at(0)] * 100;
-    i = 2;
+  if (UNITS.has(at(0)) && (at(1) === 'hundred' || TEENS.has(at(1)) || TENS.has(at(1)))) {
+    value = UNITS.get(at(0)) * 100;
     large = true;
-    if (at(i) === 'and' && isNumberWord(at(i + 1))) i += 1;
+    i = at(1) === 'hundred' ? 2 : 1;
+    if (i === 2 && at(i) === 'and' && isNumberWord(at(i + 1))) i += 1;
   }
-  if (at(i) in TEENS) {
-    value += TEENS[at(i)];
+  if (TEENS.has(at(i))) {
+    value += TEENS.get(at(i));
     i += 1;
     large = true;
-  } else if (at(i) in TENS) {
-    value += TENS[at(i)];
+  } else if (TENS.has(at(i))) {
+    value += TENS.get(at(i));
     i += 1;
     large = true;
-    if (at(i) in UNITS) { value += UNITS[at(i)]; i += 1; }
-  } else if (at(i) in UNITS) {
-    value += UNITS[at(i)];
+    if (UNITS.has(at(i))) { value += UNITS.get(at(i)); i += 1; }
+  } else if (UNITS.has(at(i))) {
+    value += UNITS.get(at(i));
     i += 1;
   }
   return large ? { value, used: i } : null;
@@ -81,7 +92,10 @@ function readAddress(rest) {
   if (digits) return { address: String(Number(digits[1])), rest: rest.slice(digits[0].length) };
   const words = leadingWords(rest);
   const number = numberWords(words);
-  if (number) return { address: String(number.value), rest: rest.slice(words[number.used - 1].end) };
+  if (number) {
+    const after = rest.slice(words[number.used - 1].end);
+    if (!HYPHENATED.test(after)) return { address: String(number.value), rest: after };
+  }
   return { address: null, rest };
 }
 
@@ -94,7 +108,7 @@ function readAddress(rest) {
  */
 export function matchWake(transcript) {
   if (typeof transcript !== 'string') return null;
-  const text = transcript.replace(/\s+/g, ' ').trim();
+  const text = transcript.replace(/\s+/g, ' ').replace(LEADING_NOISE, '').replace(TRAILING_QUOTES, '').trim();
   const greeted = GREETED.exec(text);
   const wake = greeted ?? BARE.exec(text);
   if (!wake) return null;

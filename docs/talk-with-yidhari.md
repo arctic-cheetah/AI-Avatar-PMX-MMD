@@ -576,6 +576,22 @@ removed. `via` is `voice` or `typed`.
 
 Nothing calls `deliver()` yet. R4 connects it to the page.
 
+### R5 · End to end (delivery checked 2026-12-26)
+
+Both adapters were checked with real sessions. A scratch bridge on a private
+socket was used, so the user's running bridge was not touched.
+
+| Check | How | Result |
+| --- | --- | --- |
+| **Paseo** | This Paseo-run Claude Code session registered (`Yidhari Claude Code · feat/353-end-to-end`, with its Paseo ID). `resolve("353")` picked it, and `deliver()` returned `queued` | ✅ The prompt arrived as the session's next turn, after the running turn ended, with the bracketed note on its own first line. The sister answered aloud with `say` |
+| **Channel** | The user started `claude --strict-mcp-config --mcp-config <scratch config> --dangerously-load-development-channels server:yidhari` and accepted the prompt. No `YIDHARI_CHANNEL` was set | ✅ The server found the flag in its parent processes and registered with `channel: true`. `deliver()` returned `sent`, and her `say` reached the bridge **7.0 s** later |
+| **Voice and typed from the page** | Needs R4 | ⏳ |
+
+- **Channel detection works with no setup.** The parent-process check alone
+  found the flag.
+- **An older bridge refuses the listening line.** The server then asks again
+  only every 60 seconds, instead of logging a warning every 2 seconds.
+
 ### Try the spike yourself
 
 Start a Claude Code session that loads Yidhari's server as a channel:

@@ -12,7 +12,7 @@ import re
 import sys
 import threading
 import time
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from controller.applio_worker import protocol_stream, read_stdin
 
@@ -41,11 +41,22 @@ HMM_WORD = re.compile(r'hm{1,3}', re.IGNORECASE)
 MM_WORD = re.compile(r'm{2,3}', re.IGNORECASE)
 SWEET_HONEY = re.compile(r"(?<![\w-])sweet,\s+honey(?![\w'’-])", re.IGNORECASE)
 WORD_EDGES = '.,!?…;:"\'()[]—–-*“”‘’'
+
+
+class Pronunciation(NamedTuple):
+    """A word's exact reading by espeak, and the phonemes to say instead."""
+    espeak: str
+    said: str
+
+
 # Whole words espeak (en-us) gets wrong → phonemes chosen by listening (#188, docs/testing-kokoro.md §2i).
 PRONUNCIATIONS = {
-    # kəmpˈæɹɪsən: "cat" vowel and a 50 ms r, heard as cut short (15 Nov 2026)
-    'comparison': 'kəmpˈɛɹːɪsən',
-    'comparisons': 'kəmpˈɛɹːɪsənz',
+    # "cat" vowel and a 50 ms r, heard as cut short (15 Nov 2026)
+    'comparison': Pronunciation('kəmpˈæɹɪsən', 'kəmpˈɛɹːɪsən'),
+    'comparisons': Pronunciation('kəmpˈæɹɪsənz', 'kəmpˈɛɹːɪsənz'),
+    # The nickname, said like Yidhari without the y; espeak's was heard as "Eid Hari" (#375, 26 Dec 2026)
+    'idhari': Pronunciation('aɪdhˈɑːɹɹi', 'iːdhˈɑːɹɹi'),
+    "idhari's": Pronunciation('aɪdhˈɑːɹɹiz', 'iːdhˈɑːɹɹiz'),
 }
 SPAN_PUNCTUATION = frozenset(',.!?…;:—"\'()')
 CLAUSE_ENDS = tuple(',.!?…;:—–"“”()')  # a word ending in one of these ends its clause
@@ -255,8 +266,25 @@ def hum_phonemes(word: str) -> str | None:
     return 'm' * len(core) if MM_WORD.fullmatch(core) else None
 
 
+def _pronunciation(word: str, lang: str) -> Pronunciation | None:
+    return PRONUNCIATIONS.get(_core(word)) if lang == 'en-us' else None
+
+
 def _table_phonemes(word: str, lang: str) -> str | None:
-    return PRONUNCIATIONS.get(word.strip(WORD_EDGES).lower()) if lang == 'en-us' else None
+    entry = _pronunciation(word, lang)
+    return entry.said if entry else None
+
+
+def _swap_misreadings(text: str, phonemes: str, lang: str) -> str:
+    """Fix the table words of a text that does not line up, wherever espeak's exact reading of them appears.
+
+    espeak joins words such as "in the" (ɪnðə), so these words cannot be matched by position.
+    """
+    swaps = dict(entry for word in text.split() if (entry := _pronunciation(word, lang)))
+    if not swaps:
+        return phonemes
+    return ' '.join(token.replace(core, swaps[core]) if (core := token.strip(WORD_EDGES)) in swaps else token
+                    for token in phonemes.split(' '))
 
 
 def _heteronym(word: str, lang: str) -> Heteronym | None:
@@ -289,10 +317,11 @@ def respell_phonemes(text: str, phonemes: str, lang: str = 'en-us') -> str:
     "aw-wuh" for aww/awww becomes one long ɔːɔː, and a hum (hm, hmm, mm, mmm) is
     said like espeak's own "Hmm" (hm → həm) or as m sounds (mm, mmm), keeping the punctuation around it.
 
-    Only applied when the phoneme words line up with the text's spoken words.
+    Applied when the phoneme words line up with the text's spoken words. Otherwise only PRONUNCIATIONS
+    words are fixed, where espeak's exact reading of them appears.
     """
     if not aligned(text, phonemes):
-        return phonemes
+        return _swap_misreadings(text, phonemes, lang)
     # The comma pause can land before the /t/ release, making "honey" sound
     # like "tunny". Give Kokoro a stronger boundary without changing the words.
     if lang == 'en-us' and SWEET_HONEY.search(text):

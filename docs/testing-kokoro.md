@@ -687,15 +687,55 @@ whenever the phoneme words line up with the text, with or without other voice
 options (like the "Aww" and hum fixes, §2e and §2g). Entries are American, so
 British voices (`b…`) keep espeak's own phonemes.
 
+espeak sometimes joins small words ("in the" → `ɪnðə`), and then the words no
+longer line up. In those sentences the worker looks for espeak's exact reading
+of the entry, stored beside the new one, and swaps only that (#375). In 240 test
+sentences espeak never moved the stress inside an entry (27 December 2026). A
+word glued to another by a hyphen or slash ("Yidhari/Idhari") is not matched. A
+dash is fine when speaking live, where punctuation cadence (§2c) makes it a comma.
+
 | Word | espeak | Heard | Now |
 | --- | --- | --- | --- |
 | comparison(s) | `kəmpˈæɹɪsən` | r cut short ("cat" vowel; Kokoro gives `æ` and `ɹ` 2 frames each) | `kəmpˈɛɹːɪsən` |
+| Idhari('s) | `aɪdhˈɑːɹɹi` | "Eid Hari" ("eye" vowel) | `iːdhˈɑːɹɹi` |
 
 Listening (15 Nov 2026): of `kəmpˈæɹɪsən`, `kəmpˈɛɹɪsən`, `kəmpˈɛɹəsən`,
 `kəmpˈæɹːɪsən` and `kəmpˈɛɹːɪsən`, the last ("care" vowel and a length mark)
 was just right. Clips: `assets/private/speech/comparison/`. Other `æɹ` words
 ("carry", "marry", "garrison", "parish") have the same short r and are left
 for listening.
+
+**"Idhari" (26 December 2026, #375).** The nickname is said "eedhari", like
+Yidhari (`jɪdhˈɑːɹɹi`) without the y. Of `iːdhˈɑːɹɹi` (A), `ɪdhˈɑːɹɹi` (B),
+`iːdˈɑːɹi` (C) and `iːdˈɑːɹɹi` (D), the listener chose A as the best: it matches
+the pronunciation of the full name. Clips: `assets/private/speech/375/`.
+
+**"read" and "lead" (26 December 2026, #375, open).** The listener said both
+sound wrong, without saying how. No listening verdict on the clips yet. Found so far:
+
+- *Sense.* espeak does say `ɹˈɛd` after *have*, *I've* and *was*, but gives
+  `ɹˈiːd` for a plain past tense ("I read it, and I agree", "I read it
+  yesterday"). It says "It is read-only" as `ɹˈɛdˈoʊnli`, "red-only". "lead" is
+  always `lˈiːd`, so "a lead pipe" is wrong, but every saved spoken line using
+  "lead" in a sentence meant `lˈiːd`.
+- *RVC.* It moves `ɹ` part of the way towards `l`. A low third formant (F3) is
+  what makes an r. Its floor (20th percentile around the consonant, LPC) rose
+  in all four r clips, while l hardly moved:
+
+| Clip | Sound | Kokoro F3 | After RVC |
+| --- | --- | --- | --- |
+| "I'll read the action…" | ɹ | 2480 Hz | 2923 Hz |
+| "a reed to test" | ɹ | 2280 Hz | 2780 Hz |
+| "I read it" as *reed* | ɹ | 2318 Hz | 2927 Hz |
+| "I read it" as *red* | ɹ | 2280 Hz | 2809 Hz |
+| "I'll lead the action…" | l | 3110 Hz | 3135 Hz |
+| "a lead to test" | l | 3117 Hz | 3195 Hz |
+
+  Whisper (`small.en`) still told "read" and "lead" apart in every matched pair,
+  before and after RVC, so the r is softened rather than lost. An index rate of
+  0 or 0.3 (live: 0.7) or protect 0.2 (live: 0.5) did not bring F3 back down
+  (2694–3000 Hz), so there is no simple settings fix. This is one take per clip;
+  F3 is hard to measure in a high voice.
 
 ### Heteronyms (#313)
 

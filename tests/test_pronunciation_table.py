@@ -11,8 +11,8 @@ Heteronyms (#313): "live"/"lives" is lɪv(z) or laɪv(z) depending on the words 
 import importlib.util
 import unittest
 
-from controller.kokoro_worker import (ESPEAK_READINGS, HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned,
-                                     needs_respelling, respell_phonemes)
+from controller.kokoro_worker import (HETERONYMS, PRONUNCIATIONS, _clause, _live_sense, aligned, needs_respelling,
+                                     respell_phonemes)
 import test_contours  # the module, not its TestCase class, so its tests do not run twice here
 
 
@@ -43,14 +43,15 @@ class PronunciationTableTests(unittest.TestCase):
             self.assertEqual(respell_phonemes(line, original), original)
 
     def test_listened_entries(self):
-        self.assertEqual(PRONUNCIATIONS['comparison'], 'kəmpˈɛɹːɪsən')
-        self.assertEqual(PRONUNCIATIONS['comparisons'], 'kəmpˈɛɹːɪsənz')
-        self.assertEqual(PRONUNCIATIONS['idhari'], 'iːdhˈɑːɹɹi')
-        self.assertEqual(set(ESPEAK_READINGS), set(PRONUNCIATIONS))
-        for word, phonemes in PRONUNCIATIONS.items():
+        self.assertEqual(PRONUNCIATIONS['comparison'].said, 'kəmpˈɛɹːɪsən')
+        self.assertEqual(PRONUNCIATIONS['comparisons'].said, 'kəmpˈɛɹːɪsənz')
+        self.assertEqual(PRONUNCIATIONS['idhari'].said, 'iːdhˈɑːɹɹi')
+        self.assertEqual(PRONUNCIATIONS["idhari's"].said, 'iːdhˈɑːɹɹiz')
+        for word, (espeak, phonemes) in PRONUNCIATIONS.items():
             with self.subTest(word=word):
                 self.assertEqual(word, word.lower())
                 self.assertTrue(phonemes and ' ' not in phonemes)
+                self.assertNotEqual(phonemes, espeak)
 
     def test_words_are_replaced_keeping_case_and_punctuation(self):
         cases = [
@@ -100,6 +101,15 @@ class SynthesizePronunciationTests(unittest.TestCase):
         synthesizer.synthesize('A comparison.', 'out.wav')
         args, kwargs = synthesizer.model.create.call_args
         self.assertEqual((args[0], kwargs['is_phonemes']), ('ɐ kəmpˈɛɹːɪsən.', True))
+
+    def test_a_table_word_is_fixed_where_espeak_joins_words(self):
+        for options in ({}, {'spans': [0]}, {'emphasis': [0]}):  # timing options cannot apply here, the fix still does
+            with self.subTest(options=options):
+                synthesizer = test_contours.AwwPronunciationTests.synthesizer(self, 'aɪdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.')
+                synthesizer.synthesize('Idhari is in the chat.', 'out.wav', **options)
+                args, kwargs = synthesizer.model.create.call_args
+                self.assertEqual((args[0], kwargs['is_phonemes']), ('iːdhˈɑːɹɹi ɪz ɪnðə tʃˈæt.', True))
+                synthesizer.model.create_timed.assert_not_called()
 
     def test_a_british_voice_keeps_espeak(self):
         synthesizer = test_contours.AwwPronunciationTests.synthesizer(self, 'ɐ kəmpˈæɹɪsən.')
@@ -232,7 +242,9 @@ class RealEspeakTests(unittest.TestCase):
     def test_the_table_knows_espeaks_readings(self):
         from kokoro_onnx.tokenizer import Tokenizer
         tokenizer = Tokenizer()
-        self.assertEqual({word: tokenizer.phonemize(word, 'en-us') for word in ESPEAK_READINGS}, ESPEAK_READINGS)
+        for word, entry in PRONUNCIATIONS.items():
+            with self.subTest(word=word):
+                self.assertEqual(tokenizer.phonemize(word, 'en-us'), entry.espeak)
 
     def test_the_nickname_with_real_espeak(self):
         from kokoro_onnx.tokenizer import Tokenizer

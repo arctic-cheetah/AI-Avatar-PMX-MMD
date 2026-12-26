@@ -104,6 +104,19 @@ class FillTests(unittest.TestCase):
                 self.assertLessEqual(max(steps), FILL_MAX_STEP + 1e-6)
                 self.assertLessEqual(FILL_MAX_STEP, 1.)
 
+    def test_creak_at_the_word_start_does_not_drag_the_filled_rise_down(self):
+        def creak_then_lost(frame):  # 8 creaky frames an octave low, then the vowel lost
+            return 83. if 120 <= frame < 128 else word_lost(frame)
+        hz = self.convert(tone(.4, 200, .03), [list(WORD)], pitched=creak_then_lost, detector=Detector())
+        self.assertEqual(hz[120:128], self.convert(tone(.4, 200, .03), [], pitched=creak_then_lost)[120:128])
+        filled = [v for v in hz[128:160] if v]
+        self.assertGreater(min(filled), 180.)  # not pulled down to the creak
+        rise = 12 * math.log2(max(filled) / filled[0])
+        self.assertLessEqual(rise, FILL_MAX_RISE + 1e-6)
+        self.assertGreater(rise, 3.)
+        steps = [abs(12 * math.log2(b / a)) for a, b in zip(filled, filled[1:])]
+        self.assertLessEqual(max(steps), FILL_MAX_STEP + 1e-6)
+
     def test_the_cap_leaves_unfilled_questions_at_their_target(self):
         def pitched(frame):
             return word_lost(frame) or (200. if 120 <= frame < 160 else 0.)

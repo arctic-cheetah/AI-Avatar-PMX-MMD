@@ -77,8 +77,10 @@ def sister_label(source, session, branch=None, paseo=None):
 
 
 def clean(text):
-    """Drop control and format characters, then collapse whitespace."""
-    kept = "".join(char for char in text if not unicodedata.category(char).startswith("C"))
+    """Drop control and format characters, then collapse whitespace. Line breaks
+    and tabs are control characters too, but they separate words."""
+    kept = "".join(char for char in text
+                   if char.isspace() or not unicodedata.category(char).startswith("C"))
     return " ".join(kept.split())
 
 
@@ -173,7 +175,7 @@ class SisterRegistry:
             "handle": handle,
             "last_spoke": previous["last_spoke"] if previous else None,
             "since": self.clock(),
-            "notes": set(),  # #372: the full notes she has had, by (via, approval)
+            "notes": set(),  # #372: the full notes she has had, by (via, approval), for one approval
         }
         if previous and previous["close"] is not None:
             previous["close"]()  # else it would stay open without counting towards the cap
@@ -208,9 +210,11 @@ class SisterRegistry:
         return entry is not None and key in entry["notes"]
 
     def add_note(self, session, key):
+        """Remember it. Notes for the other approval setting are forgotten, so the
+        full note comes again each time the user changes the setting."""
         entry = self.sisters.get(session)
         if entry is not None:
-            entry["notes"].add(key)
+            entry["notes"] = {had for had in entry["notes"] if had[1] == key[1]} | {key}
 
     def spoke(self, session):
         """She just spoke or reported: the user's next unaddressed reply may be hers."""

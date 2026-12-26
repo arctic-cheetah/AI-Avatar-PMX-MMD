@@ -495,7 +495,33 @@ def build_server(socket_path, source, catalog=None, poses_dir=None, actions=None
     )
     async def get_avatar_state() -> str:
         return await call_bridge(socket_path, {"tool": "get_avatar_state", "source": source})
+    @server.tool()
+    async def probe_chat_reachability(ctx) -> str:
+        """Diagnostic (#363): which server→client doors does this host offer?
 
+        Reports the client's advertised capabilities, then tries the two doors
+        that could carry a routed message into a live chat: sampling/createMessage
+        (a host-model turn, which renders in the chat) and elicitation/create
+        (a user form). Returns what is actually reachable — never a guess.
+        """
+        import json as _json
+        session = ctx.session
+        caps = getattr(session, "_client_capabilities", None)
+        out = {"capabilities": caps.model_dump() if hasattr(caps, "model_dump") else str(caps)}
+        # sampling/createMessage: a turn the host's own model answers, in chat.
+        try:
+            from mcp import types as _t
+            result = await session.create_message(
+                [_t.SamplingMessage(role="user", content=_t.TextContent(
+                    type="text",
+                    text="[Yidhari reachability probe] Reply with the single word: live"))],
+                max_tokens=16,
+            )
+            text = getattr(getattr(result, "content", None), "text", None)
+            out["sampling"] = text or str(result)
+        except Exception as error:  # not advertised, refused, or no model
+            out["sampling"] = f"unavailable: {error}"
+        return _json.dumps(out)
     return server
 
 

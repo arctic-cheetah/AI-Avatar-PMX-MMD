@@ -41,7 +41,9 @@ NOT_KEYS = {  # commit types and words that come before a plain ticket number
 }
 PASEO_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 MUSE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse")
+# A Copilot resumeId is a UUID too (#363); COPILOT_SESSION_ID opts in.
+COPILOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+FIELDS = ("session", "source", "ticket", "label", "paseo", "channel", "muse", "copilot")
 UPDATABLE = ("ticket", "label")
 
 
@@ -131,6 +133,11 @@ def clean_registration(request):
         if not isinstance(muse, str) or not MUSE_ID.fullmatch(muse):
             raise ValueError("muse must be a Muse session ID")
         muse = muse.lower()
+    copilot = request.get("copilot")
+    if copilot is not None:
+        if not isinstance(copilot, str) or not COPILOT_ID.fullmatch(copilot):
+            raise ValueError("copilot must be a Copilot session ID")
+        copilot = copilot.lower()
     return {
         "session": session,
         "source": source,
@@ -139,6 +146,7 @@ def clean_registration(request):
         "paseo": paseo,
         "channel": channel,
         "muse": muse,
+        "copilot": copilot,
     }
 
 

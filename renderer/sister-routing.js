@@ -10,7 +10,7 @@ export const MAX_ROUTED_TEXT = 4000;
 const SESSION = /^[0-9a-f]{16,32}$/;
 const REF = /^[A-Za-z0-9_-]{1,32}$/;
 const TICKET = /^(?:[A-Za-z]{2,10}-)?[1-9]\d{0,5}$/;
-const ADAPTERS = new Set(['channel', 'paseo', 'muse', null]);
+const ADAPTERS = new Set(['channel', 'paseo', 'muse', 'copilot', null]);
 const RESULTS = new Set(['sent', 'queued', 'answered', 'choose', 'none', 'no-adapter', 'gone', 'error']);
 /** "@57 …", "@OPS-57: …": a ticket at the very start, then a space, a comma, a colon or the end. */
 const TYPED_ADDRESS = /^@((?:[A-Za-z]{2,10}-)?[1-9]\d{0,5})(?=$|[\s,:])[\s,:]*/u;
@@ -90,7 +90,7 @@ export function routedStatus(reply, { address = null } = {}) {
       return names ? `Which of me? ${names} · pick one in To and press Send`
         : 'Which of me? Pick a sister in To and press Send';
     }
-    case 'no-adapter': return `I can't reach ${who} · start her as a channel, through Paseo or in Muse`;
+    case 'no-adapter': return `I can't reach ${who} · start her as a channel, through Paseo, in Muse or with a Copilot session ID`;
     case 'gone': return 'That sister has gone · it stayed here';
     case 'error': return `Couldn't send: ${reply.message || 'unknown error'}`;
     default:

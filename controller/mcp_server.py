@@ -36,7 +36,7 @@ from controller.agent import (
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
-from controller.sisters import MUSE_ID, PASEO_ID, sister_label, ticket_from_branch
+from controller.sisters import COPILOT_ID, MUSE_ID, PASEO_ID, sister_label, ticket_from_branch
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -300,6 +300,10 @@ def registration(session, source, branch=None, env=None, channel=False):
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
     muse = env.get("MUSE_SESSION_ID")  # #363: Muse's exact session ID for this server
     muse = muse.lower() if isinstance(muse, str) and MUSE_ID.fullmatch(muse) else None
+    # #363: Copilot CLI does not export a session ID to its MCP servers, so the
+    # user (or a wrapper) opts in with COPILOT_SESSION_ID = the resumeId to reach.
+    copilot = env.get("COPILOT_SESSION_ID")
+    copilot = copilot.lower() if isinstance(copilot, str) and COPILOT_ID.fullmatch(copilot) else None
     return {
         "tool": "listen",
         "session": session,
@@ -309,6 +313,7 @@ def registration(session, source, branch=None, env=None, channel=False):
         "paseo": paseo,
         "channel": bool(channel),
         "muse": muse,
+        "copilot": copilot,
     }
 
 

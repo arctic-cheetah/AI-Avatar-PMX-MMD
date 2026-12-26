@@ -135,15 +135,16 @@ export class SpeechPlayer {
   /**
    * Start a clip from the beginning, replacing any clip already playing.
    * @param {SpeechClip} clip Loaded clip.
+   * @param {() => boolean} [canStart] Optional last check for disposable clips (#391).
    * @returns {Promise<boolean>} Whether playback started (false if cancelled during setup).
    */
-  async play(clip) {
+  async play(clip, canStart = () => true) {
     this.stop();
     const generation = this.generation;
     const context = this.audioContext();
     await context.resume();
     const output = await this.volume.connect(context);
-    if (generation !== this.generation) return false;
+    if (generation !== this.generation || !canStart()) return false;
     const source = context.createBufferSource();
     // Flush the limiter's delayed tail before onended advances the queue.
     // Keep the original clip and viseme timeline untouched.
@@ -167,8 +168,8 @@ export class SpeechPlayer {
     this.clip = clip;
     this.cueIndex = 0;
     this.startTime = context.currentTime;
-    this.source = source;
     source.start(this.startTime);
+    this.source = source;
     return true;
   }
 

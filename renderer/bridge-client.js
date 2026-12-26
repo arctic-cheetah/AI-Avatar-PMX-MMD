@@ -495,6 +495,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     chatInput.value = '';
     fitChatInput({ reset: true });
     const ref = `r${++routeCount}`;
+    onPokeCancel?.();
     routing.set(ref, { text: returnedText(shown, via, address), address });
     // A sister picked to settle "Which of me?" replaces the address, which the bridge would let win.
     socket.send(routeFrame({ ref, text, via, address: pinned ? null : address, pinned, approval: approving(),
@@ -916,9 +917,9 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
   }
   return {
     // busy starts on submit, before the first response frame.
-    canPoke: () => !busy && socket?.readyState === WebSocket.OPEN,
+    canPoke: () => !routing.size && canSend(),
     requestPoke(region, ref) {
-      if (busy || socket?.readyState !== WebSocket.OPEN) return false;
+      if (routing.size || !canSend()) return false;
       socket.send(JSON.stringify({ type: 'poke', region, ref }));
       return true;
     },

@@ -25,3 +25,17 @@ test("tap speech stays separate from chat, validates clip IDs and yields on subm
   assert.equal(bridge.requestPoke("arm", 4), false);
   assert.deepEqual(events, [true, [2, "0123456789abcdef"], [3, null], "cancel"]);
 });
+
+test("a routed chat message invalidates the current press until delivery resolves", t => {
+  const page = installPage(t);
+  let cancelled = 0;
+  const bridge = connectBridge({ catalog: {}, onPokeCancel: () => cancelled++ });
+  page.socket.onopen();
+  page.nodes.get("#chat-input").value = "@353 hi";
+  page.nodes.get("#chat-bar").emit("submit");
+  assert.equal(cancelled, 1);
+  assert.equal(bridge.canPoke(), false);
+  const { ref } = JSON.parse(page.sent.at(-1));
+  page.receive({ type: "routed", ref, result: "error", message: "offline" });
+  assert.equal(bridge.canPoke(), true);
+});

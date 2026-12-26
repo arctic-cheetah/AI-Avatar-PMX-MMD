@@ -83,3 +83,13 @@ test('a stopped source ending late cannot release a newer playing clip', async (
   assert.equal(h.player.playing, true);
   assert.equal(h.player.clip, latest);
 });
+
+test('a lower priority clip loses eligibility during output setup without starting audio', async () => {
+  const h = harness();
+  let idle = true;
+  const playing = h.player.play(h.clip, () => idle);
+  idle = false;
+  assert.equal(await playing, false);
+  assert.equal(h.sources.length, 0);
+  assert.equal(h.player.playing, false);
+});

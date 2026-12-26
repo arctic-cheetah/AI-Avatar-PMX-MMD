@@ -9,6 +9,9 @@ export const MAX_LABEL = 80;
 export const MAX_ROUTED_TEXT = 4000;
 const SESSION = /^[0-9a-f]{16,32}$/;
 const REF = /^[A-Za-z0-9_-]{1,32}$/;
+/** #387: a sister's stable ID from the bridge; anything else is left out. */
+const SISTER_ID = /^[0-9a-f]{16}$/;
+const sisterField = (value) => (typeof value === 'string' && SISTER_ID.test(value) ? { sister: value } : {});
 const TICKET = /^(?:[A-Za-z]{2,10}-)?[1-9]\d{0,5}$/;
 const ADAPTERS = new Set(['channel', 'paseo', 'muse', 'copilot', 'gemini', null]);
 const RESULTS = new Set(['sent', 'queued', 'answered', 'choose', 'none', 'no-adapter', 'gone', 'error', 'live']);
@@ -56,7 +59,7 @@ function sisterOf(entry) {
     throw new Error('Invalid sister');
   }
   return { session: entry.session, label: entry.label.slice(0, MAX_LABEL), ticket: entry.ticket ?? null,
-    source: entry.source.slice(0, MAX_LABEL), adapter: entry.adapter ?? null };
+    source: entry.source.slice(0, MAX_LABEL), adapter: entry.adapter ?? null, ...sisterField(entry.sister) };
 }
 
 /** The bridge's sister list: who is listening, and whether its chat LLM is there too. */
@@ -71,6 +74,7 @@ export function parseRouted(event) {
   return {
     ref: event.ref, result: event.result,
     ...(typeof event.label === 'string' ? { label: event.label.slice(0, MAX_LABEL) } : {}),
+    ...sisterField(event.sister),
     ...(typeof event.reason === 'string' ? { reason: event.reason } : {}),
     ...(typeof event.message === 'string' ? { message: event.message.slice(0, 200) } : {}),
     ...(event.result === 'choose' ? { sisters: (Array.isArray(event.sisters) ? event.sisters : []).map((entry) =>

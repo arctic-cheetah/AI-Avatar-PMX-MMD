@@ -14,6 +14,15 @@ import { confidenceOf } from './certainty-tell.js';
 export const CHAT_LOG_KEY = 'yidhari.chat-log.v1';
 export const MAX_ENTRIES = 200;
 export const MAX_CHARS = 1_000_000;
+/**
+ * #387: trimming spares each sister's newest entries up to this many, taking
+ * from bigger conversations first, so a chatty sister can't push a quiet one
+ * out. The count and character caps still win when every conversation is at it.
+ */
+export const SISTER_FLOOR = 40;
+/** #387: a sister's stable ID from the bridge, an opaque hash. */
+export const SISTER_ID = /^[0-9a-f]{16}$/;
+const MAX_SISTER_LABEL = 80;
 /** Raw JSON file accepted on import (#192); guards before parsing. */
 export const MAX_CHAT_FILE_CHARS = 2_000_000;
 
@@ -38,8 +47,10 @@ function storageOf(name) {
 /**
  * @typedef {{ who: 'you'|'yidhari'|'agent'|'tool', text: string, source?: string,
  *   kind?: 'say'|'ask'|'report', status?: 'progress'|'done'|'error', interrupted?: true,
- *   turn?: string, id?: string, confidence?: 'low'|'medium'|'high' }} ChatEntry turn names the spoken turn kept on disk for
- *   replay (#152); id is internal, for attaching that turn, and is not returned by load().
+ *   turn?: string, id?: string, confidence?: 'low'|'medium'|'high', sister?: string, sisterLabel?: string }} ChatEntry
+ *   turn names the spoken turn kept on disk for replay (#152); id is internal, for attaching that turn, and is
+ *   not returned by load(). sister files an agent entry, or your message once she got it, by sister (#387);
+ *   sisterLabel names her on your message, since her own entries already carry her label as source.
  */
 
 /** A copy of a well-formed entry with only the known fields, or null. */
@@ -56,6 +67,12 @@ function clean(entry) {
     // #327: only a known level is kept; an unset one stays unset.
     if ((entry.kind === 'say' || entry.kind === 'report') && confidenceOf(entry.confidence)) out.confidence = entry.confidence;
   }
+  if ((entry.who === 'agent' || entry.who === 'you') && typeof entry.sister === 'string' && SISTER_ID.test(entry.sister)) {
+    out.sister = entry.sister;
+    if (entry.who === 'you' && typeof entry.sisterLabel === 'string' && entry.sisterLabel.trim()) {
+      out.sisterLabel = entry.sisterLabel.slice(0, MAX_SISTER_LABEL);
+    }
+  }
   if (entry.interrupted === true) out.interrupted = true;
   if ((entry.who === 'yidhari' || entry.who === 'agent') && typeof entry.turn === 'string' && TURN_ID.test(entry.turn)) {
     out.turn = entry.turn;
@@ -68,14 +85,34 @@ function publicEntries(entries) {
   return entries.map(({ id, ...entry }) => entry);
 }
 
-/** Drop the oldest entries beyond the count and character limits. */
-function trimEntries(entries, maxEntries, maxChars) {
-  const kept = [...entries];
-  let chars = kept.reduce((sum, entry) => sum + entry.text.length, 0);
-  while (kept.length > maxEntries || (chars > maxChars && kept.length > 0)) {
-    chars -= kept.shift().text.length;
+/**
+ * Drop the oldest entries beyond the count and character limits (#387: first
+ * from conversations above the floor, then oldest first). Entries with no
+ * sister share one conversation. One pass each: an entry spared in the first
+ * pass stays spared, since counts only fall.
+ */
+function trimEntries(entries, maxEntries, maxChars, floor = SISTER_FLOOR) {
+  let count = entries.length;
+  let chars = entries.reduce((sum, entry) => sum + entry.text.length, 0);
+  const over = () => count > maxEntries || (chars > maxChars && count > 0);
+  if (!over()) return [...entries];
+  const sizes = new Map();
+  for (const entry of entries) sizes.set(entry.sister, (sizes.get(entry.sister) ?? 0) + 1);
+  const dropped = new Set();
+  const drop = (index) => {
+    const entry = entries[index];
+    dropped.add(index);
+    count -= 1;
+    chars -= entry.text.length;
+    sizes.set(entry.sister, sizes.get(entry.sister) - 1);
+  };
+  for (let index = 0; index < entries.length && over(); index += 1) {
+    if (sizes.get(entries[index].sister) > floor) drop(index);
   }
-  return kept;
+  for (let index = 0; index < entries.length && over(); index += 1) {
+    if (!dropped.has(index)) drop(index);
+  }
+  return entries.filter((_, index) => !dropped.has(index));
 }
 
 /**
@@ -91,7 +128,7 @@ export function chatFile(entries, exportedAt = new Date()) {
   });
 }
 
-function parseEntries(text, maxEntries, maxChars) {
+function parseEntries(text, maxEntries, maxChars, floor = SISTER_FLOOR) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('Chat file is empty.');
   if (text.length > MAX_CHAT_FILE_CHARS) throw new Error('Chat file is too large.');
   let saved;
@@ -102,7 +139,7 @@ function parseEntries(text, maxEntries, maxChars) {
   const entries = saved.entries
     .map((entry) => (entry && typeof entry === 'object' ? clean({ ...entry, id: undefined }) : null))
     .filter(Boolean);
-  return { entries: trimEntries(entries, maxEntries, maxChars), damaged: entries.length !== saved.entries.length };
+  return { entries: trimEntries(entries, maxEntries, maxChars, floor), damaged: entries.length !== saved.entries.length };
 }
 
 /**
@@ -121,13 +158,15 @@ export class ChatHistory {
    * none) is where earlier versions kept the log; it is moved over once.
    * @param {{ storage?: Storage, legacy?: Storage | null, key?: string, maxEntries?: number, maxChars?: number }} [options]
    */
-  constructor({ storage, legacy, key = CHAT_LOG_KEY, maxEntries = MAX_ENTRIES, maxChars = MAX_CHARS } = {}) {
+  constructor({ storage, legacy, key = CHAT_LOG_KEY, maxEntries = MAX_ENTRIES, maxChars = MAX_CHARS,
+    sisterFloor = SISTER_FLOOR } = {}) {
     this.storage = storage ?? storageOf('localStorage');
     this.legacy = legacy === undefined ? storageOf('sessionStorage') : legacy;
     if (this.legacy === this.storage) this.legacy = null;
     this.key = key;
     this.maxEntries = maxEntries;
     this.maxChars = maxChars;
+    this.sisterFloor = sisterFloor;
     /** @type {ChatEntry[]} */
     this.entries = [];
   }
@@ -197,6 +236,20 @@ export class ChatHistory {
     return this.save();
   }
 
+  /**
+   * #387: file your message with the sister who got it, once the bridge says so.
+   * False if the entry is gone, is not yours, or the ID is malformed.
+   */
+  setSister(id, sister, label) {
+    if (typeof sister !== 'string' || !SISTER_ID.test(sister)) return false;
+    this.sync();
+    const entry = this.entries.find((item) => item.id === id);
+    if (!entry || entry.who !== 'you') return false;
+    entry.sister = sister;
+    if (typeof label === 'string' && label.trim()) entry.sisterLabel = label.slice(0, MAX_SISTER_LABEL);
+    return this.save();
+  }
+
   /** The saved entry just added, so a later spoken turn can be attached to it (#152). */
   last() {
     return this.entries.at(-1) ?? null;
@@ -223,14 +276,14 @@ export class ChatHistory {
    * @returns {{ entries: object[], damaged: boolean, saved: boolean }}
    */
   importFile(text) {
-    const { entries, damaged } = parseEntries(text, this.maxEntries, this.maxChars);
+    const { entries, damaged } = parseEntries(text, this.maxEntries, this.maxChars, this.sisterFloor);
     this.entries = entries;
     return { entries: publicEntries(this.entries), damaged, saved: this.save() };
   }
 
   /** Drop the oldest entries beyond the count and character limits. */
   trim() {
-    this.entries = trimEntries(this.entries, this.maxEntries, this.maxChars);
+    this.entries = trimEntries(this.entries, this.maxEntries, this.maxChars, this.sisterFloor);
   }
 
   /** Write the log; on a quota error, drop the older half and try once more. */

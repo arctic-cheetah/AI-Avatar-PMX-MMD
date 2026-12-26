@@ -2,7 +2,7 @@
 import { VoiceInput, requestTranscript, voiceSupported } from './voice-input.js';
 import { LiveTalk, browserLiveMicrophone, liveTalkSupported, wakeReply } from './live-talk.js';
 import { renderMarkdown, plainText } from './markdown.js';
-import { ChatHistory } from './chat-history.js';
+import { ChatHistory, SISTER_ID } from './chat-history.js';
 import { confidenceOf, unsureMark } from './certainty-tell.js';
 import { ACTION_CATALOG, actionWordOf, parseActionRef } from './speech-actions.js';
 import { BUFFERING_MODES, connectFrame, settingsFrame } from './speech-buffering.js';
@@ -86,6 +86,9 @@ export function wakeFrame({ text, mood, weight, action }) {
   return JSON.stringify({ type: 'wake', text, mood, weight, action });
 }
 
+/** #387: a validated event's sister ID, for filing its entry; none when it has none. */
+const sisterIdOf = (event) => (event.sister ? { sister: event.sister } : {});
+
 /**
  * Validate a coding agent's event (#27): a say line or a full report for the chat log, or a rest mood.
  * @returns {{ kind: 'say', source: string, text: string } |
@@ -98,19 +101,21 @@ export function agentEvent(event, catalog) {
   // #353: a listening sister's bubble shows her label, such as "Yidhari Claude Code · feat/353-x".
   const source = typeof event.label === 'string' && event.label.trim()
     ? event.label.slice(0, MAX_LABEL) : event.source.slice(0, MAX_SOURCE);
+  // #387: her stable ID files the bubble in her conversation; a bad one is left out.
+  const sister = typeof event.sister === 'string' && SISTER_ID.test(event.sister) ? { sister: event.sister } : {};
   if (event.kind === 'say') {
     if (typeof event.text !== 'string') throw new Error('Invalid agent text');
-    return { kind: 'say', source, text: event.text.slice(0, MAX_REPLY), ...turnOf(event), ...confidenceField(event) };
+    return { kind: 'say', source, ...sister, text: event.text.slice(0, MAX_REPLY), ...turnOf(event), ...confidenceField(event) };
   }
   if (event.kind === 'ask' || event.kind === 'ask-closed') {
     if (typeof event.id !== 'string' || !ASK_ID.test(event.id)) throw new Error('Invalid ask id');
-    if (event.kind === 'ask-closed') return { kind: 'ask-closed', source, id: event.id };
+    if (event.kind === 'ask-closed') return { kind: 'ask-closed', source, ...sister, id: event.id };
     if (typeof event.text !== 'string') throw new Error('Invalid ask');
-    return { kind: 'ask', source, id: event.id, text: event.text.slice(0, MAX_REPLY), ...turnOf(event) };
+    return { kind: 'ask', source, ...sister, id: event.id, text: event.text.slice(0, MAX_REPLY), ...turnOf(event) };
   }
   if (event.kind === 'report') {
     if (typeof event.text !== 'string' || !REPORT_STATUS.has(event.status)) throw new Error('Invalid agent report');
-    return { kind: 'report', source, status: event.status, text: event.text.slice(0, MAX_REPLY), ...turnOf(event),
+    return { kind: 'report', source, ...sister, status: event.status, text: event.text.slice(0, MAX_REPLY), ...turnOf(event),
       ...confidenceField(event) };
   }
   if (event.kind === 'mood') {
@@ -347,6 +352,7 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     const line = renderEntry(entry);
     const saved = history.add(entry) ? history.last() : null;
     if (turn) bindTurn(turn, line, saved?.id ?? null);
+    return saved?.id ?? null;
   }
 
   /** Show an imported log (#192): display only, exactly like a refresh restore. */
@@ -490,11 +496,11 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
       return true;
     }
     onActivity?.();
-    show({ who: 'you', text: shown });
+    const entryId = show({ who: 'you', text: shown });
     chatInput.value = '';
     fitChatInput({ reset: true });
     const ref = `r${++routeCount}`;
-    routing.set(ref, { text: returnedText(shown, via, address), address });
+    routing.set(ref, { text: returnedText(shown, via, address), address, entryId });
     // A sister picked to settle "Which of me?" replaces the address, which the bridge would let win.
     socket.send(routeFrame({ ref, text, via, address: pinned ? null : address, pinned, approval: approving(),
       note: noteSelect?.value === 'every' ? 'every' : 'once' }));
@@ -520,7 +526,9 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
     }
     if (!canSend()) return false;
     onActivity?.();
-    show({ who: 'you', text: prompt });
+    // #387: an answer belongs to the conversation of the sister who asked.
+    const asker = pendingAsk?.sister ? { sister: pendingAsk.sister, sisterLabel: pendingAsk.source } : {};
+    show({ who: 'you', text: prompt, ...asker });
     chatInput.value = '';
     fitChatInput({ reset: true });
     if (pendingAsk) {
@@ -720,15 +728,16 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
           case 'agent': {
             const agent = agentEvent(event, catalog);
             if (agent.kind === 'say') {
-              show({ who: 'agent', kind: 'say', source: agent.source, text: agent.text, ...confidenceField(agent) }, agent.turn);
+              show({ who: 'agent', kind: 'say', source: agent.source, text: agent.text, ...sisterIdOf(agent),
+                ...confidenceField(agent) }, agent.turn);
               onAgentSay?.(busy);
             } else if (agent.kind === 'report') {
               show({ who: 'agent', kind: 'report', source: agent.source, status: agent.status, text: agent.text,
-                ...confidenceField(agent) }, agent.turn);
+                ...sisterIdOf(agent), ...confidenceField(agent) }, agent.turn);
               onAgentSay?.(busy);
             } else if (agent.kind === 'ask') {
-              show({ who: 'agent', kind: 'ask', source: agent.source, text: agent.text }, agent.turn);
-              setPendingAsk({ id: agent.id, source: agent.source });
+              show({ who: 'agent', kind: 'ask', source: agent.source, text: agent.text, ...sisterIdOf(agent) }, agent.turn);
+              setPendingAsk({ id: agent.id, source: agent.source, ...sisterIdOf(agent) });
               status.textContent = `${agent.source} is asking · your next message answers`;
               onAgentSay?.(busy);
             } else if (agent.kind === 'ask-closed') {
@@ -781,6 +790,10 @@ export function connectBridge({ catalog, onStart, onFinish, onExpression, onText
             const sent = routing.get(routed.ref);
             if (!sent) break;
             routing.delete(routed.ref);
+            // #387: once she has it, your message joins her conversation.
+            if (!undelivered(routed) && routed.sister && sent.entryId) {
+              history.setSister(sent.entryId, routed.sister, routed.label);
+            }
             status.textContent = routedStatus(routed, { address: sent.address });
             if (undelivered(routed) && !chatInput.value) {
               // Nobody got it: the words come back, ready to send again.

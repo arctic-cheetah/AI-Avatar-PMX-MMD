@@ -80,6 +80,18 @@ class NameFixTests(unittest.TestCase):
         for text in ('Good evening, yet, hurry.', 'Yet Hari, hi.', 'Yiddish', 'The yard.', 'Hari', 'Yidhari'):
             self.assertEqual(fix_names(text), text)
 
+    def test_a_greeting_glued_to_her_name_is_split(self):
+        # #352: base.en wrote "Hi Yidhari" as one word for Kokoro wake clips (measured 2026-12-26).
+        for heard, fixed in (('Hiidhari.', 'Hi Yidhari.'), ("Hiidhari, what's the time?", "Hi Yidhari, what's the time?"),
+                             ('Hiyedhari', 'Hi Yidhari'), ('Heyidhari!', 'Hey Yidhari!'), ('hiyidhari', 'hi Yidhari'),
+                             ('Hiyaidhari?', 'Hiya Yidhari?')):
+            self.assertEqual(fix_names(heard), fixed, heard)
+
+    def test_glued_look_alikes_are_left_alone(self):
+        # Hidari (left, in Japanese), names and real words keep their spelling.
+        for text in ('Turn left, hidari.', 'Hidaria.', 'Hi, Darya.', 'Haidaria.', 'Hire.', 'Hiya.', 'Hidden harry'):
+            self.assertEqual(fix_names(text), text)
+
     def test_clean_transcript_applies_the_fix(self):
         self.assertEqual(clean_transcript([segment(' Good evening, Yiddhari.')]), 'Good evening, Yidhari.')
 

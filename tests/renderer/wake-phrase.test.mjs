@@ -142,3 +142,22 @@ test('Whisper quotes, a leading ellipsis and an en dash do not hide the wake phr
   assert.deepEqual(woke('“Yidhari!”'), { address: null, request: '' });
   assert.deepEqual(woke('Hi Yidhari–57'), { address: '57', request: '' });
 });
+
+// #352 F5: what base.en wrote for Kokoro wake clips (2026-12-26).
+test('ohayou as Whisper writes it, and a leading "oh", still wake her', () => {
+  for (const text of ['Ohayu Yidhari.', 'Ohayu, Yidhari.', 'Ohaiyo Yidhari!', 'Oh hey Yidhari.', 'Oh, hey Yidhari.',
+    'Oh hi, Yidhari!', 'Oh, Yidhari.']) {
+    assert.deepEqual(woke(text), { address: null, request: '' }, text);
+  }
+});
+
+test('"oh" on its own is not a greeting for a mention', () => {
+  assert.equal(woke('Oh, Yidhari is sleeping'), null);
+  assert.equal(woke('Oh no'), null);
+});
+
+test('a stray possessive at the very end is still a call', () => {
+  assert.deepEqual(woke("Hi Yidhari's."), { address: null, request: '' });
+  assert.deepEqual(woke("Yidhari's!"), { address: null, request: '' });
+  assert.equal(woke("Hi Yidhari's back!"), null);
+});

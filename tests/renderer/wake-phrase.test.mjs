@@ -161,3 +161,18 @@ test('a stray possessive at the very end is still a call', () => {
   assert.deepEqual(woke("Yidhari's!"), { address: null, request: '' });
   assert.equal(woke("Hi Yidhari's back!"), null);
 });
+
+test('her nickname Idhari wakes her like her name, for accents that drop the "y"', () => {
+  for (const text of ['Hi Idhari!', 'hey idhari', 'Ohayou, Idhari.', 'Idhari!', 'Idhari-chan!']) {
+    assert.deepEqual(woke(text), { address: null, request: '' }, text);
+  }
+  assert.deepEqual(woke('Idhari, run the tests.'), { address: null, request: 'run the tests.' });
+  assert.deepEqual(woke('Hi Idhari fifty-three, status?'), { address: '53', request: 'status?' });
+  assert.deepEqual(woke('Idhari-57'), { address: '57', request: '' });
+});
+
+test('words near her nickname never wake her', () => {
+  for (const text of ['Hi Hidari!', 'Hidari.', 'Hi Idharia', 'Idhari is sleeping', 'Hi Iidhari', 'Hi Kidhari']) {
+    assert.equal(woke(text), null, text);
+  }
+});

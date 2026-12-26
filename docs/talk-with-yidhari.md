@@ -3,8 +3,8 @@
 > **Status:** step 1 (#352) is built through F4. The button, the wake phrase and
 > the follow-up are unit-tested, but not yet tried on a real microphone (F5).
 > Sister routing,
-> [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), is
-> still a design. Tracked in
+> [#353](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/353), has a
+> delivery route (Claude Code channels, checked on the server side) and a design. Tracked in
 > [#352](https://github.com/arctic-cheetah/AI-Avatar-PMX-MMD/issues/352).
 
 Today, voice input is push-to-talk: click **🎤 Talk**, speak, click **■ Stop**
@@ -24,7 +24,7 @@ The work is built one step at a time, in this order:
 | Step | Ticket | What it delivers |
 | --- | --- | --- |
 | 1 | #352 | Live mic button, speech detection, wake matcher, fixed greeting, follow-up window into today's chat path |
-| 2 | #353 spike | Find out how each host can receive a message while it is idle |
+| 2 | #353 spike | Find out how each host can receive a message while it is idle: **Claude Code channels** (done) |
 | 3 | #353 | Session registry, one router for spoken and typed input, sister picker |
 
 Step 1 is useful by itself and does not depend on how many sisters are running.
@@ -318,19 +318,80 @@ input  m  ──route(m)──────► exactly one s ∈ S, or nobody (an
 - **One router for every input.** Spoken follow-ups and the typed chat box go
   through the same resolver.
 
-### Delivering to an idle session
+### Delivering to an idle session (spike, 2026-12-26)
 
-Today a message reaches a sister only when she is waiting in `ask`. An idle
-session needs a way to receive a message. Candidates for the spike:
+Today a message reaches a sister only when she is waiting in `ask`. The spike
+checked how to reach an **idle** session.
 
-| Option | Notes |
+| Option | Result |
 | --- | --- |
-| Claude Code MCP channels (a server pushes a message into the session) | Not yet verified in the installed CLI. Check first |
-| Paseo `send_agent_prompt` | Already targets one agent by ID |
+| **Claude Code channels** | ✅ **Chosen.** An MCP server that declares the `claude/channel` capability can push `notifications/claude/channel` events into its own running session. Each sister already runs her own `mcp_server.py`, so this gives one route per session |
+| Paseo `send_agent_prompt` | Possible fallback for Paseo-managed agents only |
 | A tool that blocks while it waits | Rejected: it ties up the sister |
 
-For a host that cannot receive messages, she says "I can't reach that sister"
-instead of sending the message somewhere else.
+What was verified:
+
+- **The installed CLI supports it.** Claude Code 2.1.345 contains
+  `--dangerously-load-development-channels` and `notifications/claude/channel`.
+  The flag is hidden from `claude --help`.
+- **The Python SDK can do it** (`mcp` 1.30.0). A scratch FastMCP stdio server
+  passed `experimental_capabilities={"claude/channel": {}}` to
+  `create_initialization_options()`. A raw stdio client then saw
+  `capabilities.experimental == {"claude/channel": {}}` and received
+  `{"method": "notifications/claude/channel", "params": {"content": …, "meta": {…}}}`.
+  This worked both during a tool call and from a background task with no
+  request in flight. The background push writes straight to the stdio
+  `write` stream.
+- **Not yet verified:** a real Claude Code session receiving it. That needs a
+  session started by the user with the development flag (below).
+
+From the Claude Code channel docs (research preview, so the syntax may change):
+
+- A channel event arrives as `<channel source="yidhari" …>content</channel>`.
+  `meta` keys become attributes and may use only letters, digits and `_`.
+- Custom channels need
+  `claude --dangerously-load-development-channels server:yidhari`. This works
+  in interactive sessions only and asks for confirmation. Being listed in
+  `.mcp.json` alone is not enough.
+- Claude Code does not acknowledge events, and it drops events silently for a
+  server not loaded as a channel. So **delivery is not confirmed** until the
+  sister answers (with `say` or `report`).
+- "An ungated channel is a prompt injection vector": see the security notes.
+  Yidhari's channel will **not** declare `claude/channel/permission`, so voice
+  can never approve a tool.
+
+### Router design (from the spike)
+
+```text
+page (voice or typed) ──{"type":"route", text, request, address, via}──► bridge
+bridge: registry {session token → label, ticket, host, last seen}
+        resolve(address) → one session │ "which of me?" │ nobody (and why)
+   ──agent socket, a long-lived "listen" line per mcp_server.py──► that sister's mcp_server.py
+mcp_server.py ──notifications/claude/channel {content, meta: {via, message_id}}──► her Claude Code session
+her answer ──► say / report, as today
+```
+
+Built as a stack, one feature per PR, test first:
+
+| Feature | What it does |
+| --- | --- |
+| R1 · Registry | Each `mcp_server.py` keeps one listening connection to the bridge, with its session token and label. The label is the ticket from the session's git branch (`feat/353-…` → `353`) or a name it sets itself |
+| R2 · Resolver | A pure function for the routing table above: open `ask` first, address, active sister, ambiguity, gone |
+| R3 · Channel push | `mcp_server.py` declares `claude/channel` and turns routed messages into channel events, with instructions that voice may be misheard or come from someone else in the room |
+| R4 · Page | A `route` frame for voice and typed messages, `@57 …` to address a sister by typing, and the sister picker and status |
+| R5 · End to end | A real session started with the development flag, plus measurements and docs |
+
+### Try the spike yourself
+
+Start a Claude Code session that loads Yidhari's server as a channel:
+
+```bash
+claude --dangerously-load-development-channels server:yidhari
+```
+
+Until R3 lands, Yidhari's server does not push anything yet. This step only
+checks that the flag and its confirmation dialog work with your plan and
+settings.
 
 ## 🛡️ Security and privacy
 
@@ -341,6 +402,11 @@ instead of sending the message somewhere else.
   room can say "Hi Yidhari, push to master". A routed message is shown in the
   chat before it is delivered and is marked as voice or typed. It is only a chat
   message: it can never approve a permission prompt. See #76.
+- **The channel is gated.** Only the owner's renderer (same-origin WebSocket)
+  can route a message, and only through the owner-only agent socket. Channel
+  events are marked `via="voice"` or `via="typed"`. Yidhari's server never
+  declares permission relay, and the channel instructions tell the sister to
+  confirm before destructive or outward-facing actions asked for by voice.
 - **No misdelivery.** A message for one session is never delivered to another,
   and a reconnect never silently redirects it (#60).
 - **Out of scope:** speaker verification (telling your voice from someone else's).

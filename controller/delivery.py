@@ -21,7 +21,15 @@ import secrets
 import shutil
 import tempfile
 
-from controller.sisters import COPILOT_ID, MUSE_ID, PASEO_ID, TICKET, clean, resolve
+from controller.sisters import (
+    COPILOT_ID,
+    MUSE_ID,
+    PASEO_ID,
+    TICKET,
+    clean,
+    copilot_session_live,
+    resolve,
+)
 from controller.utterances import SESSION_ID
 
 MAX_MESSAGE = 4000  # characters in one routed message
@@ -223,6 +231,9 @@ async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILO
             raise
         if process.returncode != 0:
             detail = clean(err.decode("utf-8", errors="replace"))[:200]
+            if "SessionInUseError" in detail:
+                # A hold appeared after the page's live check: say what it means.
+                detail = "her Copilot chat is holding the session live"
             raise CopilotError(detail or f"copilot exited with {process.returncode}")
     finally:
         try:
@@ -232,13 +243,17 @@ async def run_copilot(session_id, prompt, copilot=None, env=None, timeout=COPILO
 
 
 async def _queued(registry, session, target, sender, error, adapter, text, via,
-                  approval, note, message_id):
-    """The Paseo approval flow (#372), shared by Paseo and Muse: the full
-    framed note once, then a short tag, one message at a time in order."""
+                  approval, note, message_id, live=None):
+    """The Paseo approval flow (#372), shared by Paseo, Muse and Copilot: the
+    full framed note once, then a short tag, one message at a time in order.
+    live (only Copilot passes one) says the session is held by a running host:
+    --resume cannot touch it, so the message stays undelivered but honestly."""
     key = (via, bool(approval))
     async with registry.lock(session):  # else a slow call is overtaken by the next
         if registry.get(session) is None:
             return {"result": "gone"}  # she left while this one waited
+        if live is not None and live(target):
+            return {"result": "live", "adapter": adapter, "id": message_id}
         full = note == "every" or not registry.has_note(session, key)
         prompt = framed(text, via, approval) if full else f"{note_tag(via, approval)}\n\n{text}"
         try:
@@ -251,11 +266,14 @@ async def _queued(registry, session, target, sender, error, adapter, text, via,
 
 
 async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=run_muse,
-                  send_copilot=run_copilot, approval=False, note="once"):
+                  send_copilot=run_copilot, approval=False, note="once",
+                  copilot_live=copilot_session_live):
     """Send one message to that sister. Returns {"result": sent | queued |
-    no-adapter | gone | error, ...}; it never tries another sister. approval
-    and note are #372: whether the user declared approval, and whether her full
-    note goes once (then a tag) or with every message."""
+    live | no-adapter | gone | error, ...}; it never tries another sister.
+    approval and note are #372: whether the user declared approval, and whether
+    her full note goes once (then a tag) or with every message. copilot_live
+    (#363) checks her session is not held by a running copilot-runtime:
+    --resume refuses a live session, so "live" answers without spawning one."""
     try:
         text, via = clean_message(text, via)
     except ValueError as error:
@@ -275,7 +293,8 @@ async def deliver(registry, session, text, via, send_paseo=run_paseo, send_muse=
                              "muse", text, via, approval, note, message_id)
     if sister.get("copilot"):
         return await _queued(registry, session, sister["copilot"], send_copilot, CopilotError,
-                             "copilot", text, via, approval, note, message_id)
+                             "copilot", text, via, approval, note, message_id,
+                             live=copilot_live)
     if sister["paseo"]:
         return await _queued(registry, session, sister["paseo"], send_paseo, PaseoError,
                              "paseo", text, via, approval, note, message_id)
@@ -304,7 +323,7 @@ def parse_route(request):
 
 
 async def route_message(request, registry, stage, send_paseo=run_paseo, send_muse=run_muse,
-                        send_copilot=run_copilot):
+                        send_copilot=run_copilot, copilot_live=copilot_session_live):
     """#353 R4: resolve a route frame to one sister and deliver it there.
     Returns the routed frame for the page; raises ValueError for a bad frame."""
     route = parse_route(request)
@@ -321,7 +340,7 @@ async def route_message(request, registry, stage, send_paseo=run_paseo, send_mus
         return {**reply, "result": "none", "reason": answer["reason"]}
     result = await deliver(registry, answer["session"], route["text"], route["via"],
                            send_paseo=send_paseo, send_muse=send_muse, send_copilot=send_copilot,
-                           approval=route["approval"], note=route["note"])
+                           approval=route["approval"], note=route["note"], copilot_live=copilot_live)
     return {**reply, **result, "session": answer["session"], "label": answer["label"]}
 
 

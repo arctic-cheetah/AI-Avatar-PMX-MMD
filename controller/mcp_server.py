@@ -36,7 +36,16 @@ from controller.agent import (
 from controller.actions import MAX_ACTIONS, POSES_DIR, list_poses, load_actions
 from controller.bridge import load_catalog
 from controller.delivery import clean_message
-from controller.sisters import COPILOT_ID, MUSE_ID, PASEO_ID, sister_label, ticket_from_branch
+from controller.sisters import (
+    COPILOT_ID,
+    COPILOT_SESSION_STATE,
+    INUSE_HOLD,
+    MUSE_ID,
+    PASEO_ID,
+    pid_alive,
+    sister_label,
+    ticket_from_branch,
+)
 
 LOG = logging.getLogger(__name__)
 LISTEN_RETRY = 2.0  # seconds between attempts to reach the bridge (#353)
@@ -214,23 +223,10 @@ def session_branch(read_cwd=agent_cwd):
 # the bridge cannot reach a Copilot sister unless one is supplied. When
 # COPILOT_SESSION_ID is not set, the server finds its own session by matching
 # the agent's folder to a live session under ~/.copilot/session-state/.
-COPILOT_SESSION_STATE = Path.home() / ".copilot" / "session-state"
-_INUSE_HOLD = re.compile(r"inuse\.(\d+)\.hold$")
+# COPILOT_SESSION_STATE, INUSE_HOLD and pid_alive live in controller.sisters:
+# delivery's live check shares them.
 _CWD_LINE = re.compile(r"^cwd:\s*(.+?)\s*$", re.M)
 _ID_LINE = re.compile(r"^id:\s*([0-9a-f-]{36})\s*$", re.M)
-
-
-def _pid_alive(pid):
-    """True while that process exists; a dead hold does not claim a session."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # owned by someone else: it exists
-    except OSError:
-        return False
-    return True
 
 
 def _self_ancestor_pids(levels=6):
@@ -270,13 +266,13 @@ def _holds_any(entry, pids):
     except OSError:
         return False
     for hold in holds:
-        match = _INUSE_HOLD.match(hold.name)
+        match = INUSE_HOLD.match(hold.name)
         if match and int(match.group(1)) in pids:
             return True
     return False
 
 
-def copilot_session_id(cwd=None, state_root=None, pid_alive=_pid_alive, self_pids=None):
+def copilot_session_id(cwd=None, state_root=None, pid_alive=pid_alive, self_pids=None):
     """#363: this server's own Copilot session (resume) ID, or None.
 
     Exact path first: a session whose inuse.<pid>.hold names one of this
@@ -322,7 +318,7 @@ def copilot_session_id(cwd=None, state_root=None, pid_alive=_pid_alive, self_pid
         except OSError:
             continue
         for hold in holds:
-            match = _INUSE_HOLD.match(hold.name)
+            match = INUSE_HOLD.match(hold.name)
             if match and pid_alive(int(match.group(1))):
                 live = True
                 break

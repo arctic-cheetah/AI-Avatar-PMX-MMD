@@ -688,11 +688,15 @@ say that only the first bracketed line is the avatar's.
   This is a **correctness lock, not a bug** — there is no flag to bypass it,
   `copilot sessions` has only `import`/`list`, and `--connect` targets remote
   (GitHub-hosted) sessions. Consequence: a Copilot sister is deliverable only
-  while her chat is closed or idle. A session held open in a live window —
-  including the very chat the user is typing in — returns
-  `{"result":"error","adapter":"copilot","message":"SessionInUseError …"}`.
-  For that live chat the inbound door is the VS Code host's own UI, which is
-  exactly what the user is already using.
+  while her chat is closed or idle. Delivery therefore checks the session's
+  `inuse.<pid>.hold` first (`copilot_session_live`, inside the per-session
+  lock so a hold that lands mid-queue is still caught): a live session answers
+  `{"result":"live","adapter":"copilot"}` without spawning a doomed
+  `--resume`, and the page says she is live in a Copilot chat — talk to her
+  there or wait until it closes. If a hold appears after the check, the
+  runtime's `SessionInUseError` is still translated into a live-chat message
+  rather than shown raw. For that live chat the inbound door is the VS Code
+  host's own UI, which is exactly what the user is already using.
 
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
@@ -784,7 +788,8 @@ bridge ──{"type":"sisters", chat, sisters:[…]}──► page   (on connect
 | `result` | Meaning | Also carries |
 | --- | --- | --- |
 | `sent` | Pushed to a channel sister (not confirmed by Claude Code) | `session`, `label`, `adapter`, `id` |
-| `queued` | Queued for a Paseo or Muse sister | `session`, `label`, `adapter`, `id` |
+| `queued` | Queued for a Paseo, Muse or idle Copilot sister | `session`, `label`, `adapter`, `id` |
+| `live` | Her Copilot session is held by a running chat — undeliverable now (#363) | `session`, `label`, `adapter`, `id` |
 | `answered` | It answered the open `ask` | |
 | `choose` | Two or more sisters fit: "Which of me?" | `sisters` |
 | `none` | Nobody fits | `reason`: `no-match`, `gone` or `no-sisters` |
@@ -845,6 +850,7 @@ does not break an old page.
   | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
   | `none` · `no-sisters` | No sister is listening · it stayed here |
   | `no-adapter` | I can't reach … · start her as a channel, through Paseo or in Muse |
+  | `live` | … is live in a Copilot chat · talk to her there, or wait until it closes · it stayed here |
   | `error` | Couldn't send: … |
 
   When a message was not delivered, its words go back into an empty chat box,

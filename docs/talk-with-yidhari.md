@@ -189,8 +189,9 @@ How it behaves:
 `null`, or `{ address, request }`.
 
 - **A greeting, or her name on its own.** A wake phrase starts with `hi`,
-  `hiya`, `hey`, `hello`, `konnichiwa`, or `ohayou` / `ohayo` / `ohayō`
-  (optionally followed by `gozaimasu`), then `Yidhari`. Calling **just her
+  `hiya`, `hey`, `hello`, `konnichiwa`, or `ohayou` / `ohayo` / `ohayō` /
+  `ohayu` / `ohaiyo` (optionally followed by `gozaimasu`), then `Yidhari`. A
+  leading "oh" is allowed ("Oh, hey Yidhari"). Calling **just her
   name** also wakes her, when punctuation or an address follows it:
   "Yidhari!", "Yidhari, run the tests", "Yidhari-57". A sentence that only
   mentions her ("Yidhari is sleeping", "Say hi to Yidhari") never does.
@@ -232,8 +233,54 @@ Known limits:
 - A lone "one" to "nine" is never an address, since it more often starts a
   request. Digits still work: "Hi Yidhari-5" addresses ticket 5.
 
-Still to measure (F5): false wakes on control clips and a few minutes of
-ordinary speech, and wake hits on Kokoro clips and the user's own voice.
+### Measurements (F5)
+
+**Why her name went missing.** On a first try with a real voice, "Hi Yidhari"
+seemed to lose the name. Kokoro clips showed why: base.en often **glues the
+greeting to the name**, writing "Hiidhari." or "Hiyedhari", so neither the
+name fix nor the matcher saw "Yidhari". Whisper's other spellings of
+"Ohayou" ("Ohayu", "Oh, hey") missed the greeting list as well.
+
+**Setup (2026-12-26).** base.en, CPU int8, the default prompt, VAD on, as the
+worker runs it. Each clip was padded like the live path (300 ms pre-roll and
+700 ms of trailing near-silence) at 16 kHz.
+
+- **Wake clips:** 36 = 6 Kokoro voices × "Hi Yidhari!", "Hey Yidhari.",
+  "Yidhari!", "Hi Yee-dah-ree!", "Ohayou, Yidhari!" and "Hi Yidhari, what's the
+  time?".
+- **Controls:** 36 = 4 voices × "Hi there!", "Hey, I'm hungry.", "Hi Daria!",
+  "Turn left, hidari.", "Hello, how are you?" and "Hiya!", plus 3 s each of
+  silence, hiss, hum and clicks.
+- **Calls:** 4 clips of "Yidhari, can you run the tests?"; another 8 sentences
+  mention her name.
+
+| Setting | Wake clips that wake her | Calls | False wakes on controls |
+| --- | ---: | ---: | ---: |
+| Before (prompt + name fix + F1 matcher)¹ | 26 / 36 | 4 / 4 | 0 / 36 |
+| Prompt with "Hi Yidhari! …" added | 30 / 36 | 4 / 4 | **1–2** ("Hiya!" → "Hi Yidhari!") |
+| **Now: glued-greeting fix + Whisper's ohayou spellings** | **35 / 36** | **4 / 4** | **0 / 36** |
+| small.en, default prompt (name found anywhere) | 32 / 36, 619 ms per clip | | |
+
+¹ The "before" and prompt rows used a Python copy of the matcher's rules. The
+"now" row ran the real `matchWake` on the worker's output.
+
+- **A prompt that says "Hi Yidhari" is not used.** It found more wake phrases,
+  but made Whisper invent the name: "Hiya!" → "Hi Yidhari!" and "Turn left,
+  hidari." → "Turn left, Yidhari." That would wake her by mistake.
+- **The glued-greeting fix** (`GLUED_GREETING` in
+  [stt_worker.py](../controller/stt_worker.py)) turns "Hiidhari",
+  "Hiyedhari" and "Heyidhari" into "Hi/Hey Yidhari". It needs an extra vowel
+  or "y" sound, so "hidari" (left, in Japanese), "Hidaria" and "Hiya" are left
+  alone. It runs for 🎤 Talk too.
+- **The matcher** also accepts "Ohayu", "Ohaiyo", a leading "oh"
+  ("Oh, hey Yidhari", "Oh, Yidhari."), and a stray "'s" at the very end
+  ("Hi Yidhari's.").
+- **Still missed:** "O.H.Yidhari." (one clip). Kokoro's English voices can't
+  say "ohayou" well, so this clip is a weak test.
+- **Not yet measured on a real microphone.** The user's own voice is the next
+  check. If it still misses, try `--stt-model small.en`. It is about 2.5×
+  slower and was not better on these clips.
+
 
 ## 2️⃣ Many sisters, one face (#353)
 

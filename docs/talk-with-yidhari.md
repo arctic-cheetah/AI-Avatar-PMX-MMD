@@ -445,14 +445,22 @@ line closes   → she is unregistered
   | `feat-353-registry`, `my-branch-353-x` | `353` (a commit type or a word in the middle is not a key) |
   | `master`, `feat/v2-router`, `release-2026.12` | none |
 
-- **Her label.** She is shown by provider plus branch, or by provider plus a
-  short session when she has no ticket. Labels are at most 80 characters; a
-  long branch is cut with `…`.
+- **Her label.** She is shown by provider plus branch, ending with a short
+  ID, so two sisters on the same branch never look alike. The ID is the first
+  6 characters of her Paseo agent ID, or of her session token when she has
+  none. A sister with no ticket is shown by provider plus a short session.
+  Labels are at most 80 characters; a long branch is cut with `…`, and the ID
+  at the end is always kept.
 
   ```text
-  Yidhari Claude Code · feat/353-registry
+  Yidhari Claude Code · feat/353-registry · ae9348   (Paseo agent ae9348bb-…)
+  Yidhari Claude Code · feat/353-registry · 3fa91c   (no Paseo: session 3fa91c…)
   Yidhari Codex · session 3fa91c
   ```
+
+  The Paseo prefix is the one `paseo send` and Paseo's agent list accept, so
+  you can match a bubble to its Paseo agent. Short IDs were added on
+  26 Dec 2026, after duplicate labels showed up in the To picker.
 
   The short spoken name stays "Yidhari fifty-seven". The label is for the
   screen; routing still uses the session token.

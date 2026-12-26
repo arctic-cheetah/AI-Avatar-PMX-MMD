@@ -451,8 +451,11 @@ systemctl --user stop yidhari-codex-363
   with a fresh client message ID and checks the acknowledgement. A failure
   triggers an error report and detaches the listener. Check the conversation
   before retrying if the acknowledgement was lost.
-- Each submission is text prefixed with the full untrusted-chat note, even
-  with page approvals on. The adapter ignores permission requests, never
+- Codex uses the same bracketed notes as Paseo (see #372 below). The
+  listener remembers each note only after Codex confirms the submission.
+  Older bridges omit the note preference, so Codex uses **Once, then a tag**
+  until the bridge supports the **Every message** override.
+  The adapter ignores permission requests, never
   resumes a thread and never redirects or retries a message. It sends no
   prompt on the command line. Codex still processes and stores a queued turn
   as normal conversation input.
@@ -641,13 +644,13 @@ notification path".
 
 - Channel: `<channel source="yidhari" via="voice" message_id="m-…">the words</channel>`.
   The server's instructions explain it (below).
-- Paseo: a normal prompt, with the same explanation in a first line in
-  brackets.
+- Paseo and standalone Codex CLI receive a normal prompt with the full
+  note or a short tag on the first line (see #372 below).
 
-Both say that the message came from the user through the avatar, that voice
-can be misheard or come from someone else in the room, that it is a chat
-message and never an approval, and that she should confirm before destructive
-or outward-facing actions and answer with `say` or `report`.
+By default, avatar messages are chat only. Voice can be misheard or come
+from someone else. Confirm destructive or outward-facing actions and answer
+with `say` or `report`. The optional declaration in #372 never answers a
+tool-permission prompt.
 
 **Safety of the Paseo call.**
 
@@ -791,12 +794,12 @@ one page session.
   (there is no permission relay). Only the owner's same-origin page can set
   the flag.
 
-**The note.** Each routed Paseo message carries a note in brackets. A second
-control picks how often it is sent in full:
+**The note.** Paseo and standalone Codex CLI messages carry a note in brackets.
+A second control picks how often it is sent in full.
 
 | Setting | What the sister gets |
 | --- | --- |
-| **Once, then a tag** (default) | The full note with the first message to her, and again whenever `via` or the approval state changes. Otherwise a tag such as `[Yidhari avatar · voice · approvals on]` |
+| **Once, then a tag** (default) | One full note per combination of input source and approval state in a listener session. Later messages with that combination carry a tag such as `[Yidhari avatar · voice · approvals on]` |
 | **Every message** | The full note every time |
 
 - **Why the tag still names the state.** A long session can lose the first
@@ -804,9 +807,9 @@ control picks how often it is sent in full:
   came from and whether approvals are on.
 - **Cost.** A full note is about 300 characters (roughly 70 tokens), and a
   tag about 40 (roughly 10).
-- **Resets.** The bridge remembers which notes it has sent to each sister. A
-  sister who registers again (a new session) gets the full note again.
-- **Channel sisters** get the rules once, in the server's instructions, so
+- **Resets.** The bridge tracks notes for Paseo. The Codex listener tracks
+  its own notes. A new registration starts fresh in both cases.
+- **Claude Code channel sisters** get the rules once, in the server's instructions, so
   their events carry only `via` and `approval` (`on` or `off`) in `meta`.
 
 **Checked live on 2026-12-26** (Paseo sister, bridge restarted on #373):

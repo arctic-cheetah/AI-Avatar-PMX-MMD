@@ -108,6 +108,7 @@ async def attach(bridge, socket, thread, branch=None):
     """Keep a single listener for the lifetime of this bridge and loaded thread."""
     await codex_request(socket, thread)
     session = secrets.token_hex(8)
+    sent_notes = set()  # per listener, just like the Paseo registry entry
 
     def who():
         return registration(session, SOURCE, branch or current_branch(), env={}, channel=True,
@@ -120,8 +121,11 @@ async def attach(bridge, socket, thread, branch=None):
             return
         try:
             text, via = clean_message(message.get("text"), message.get("via"))
-            # The page's approval switch never enables approval for this adapter.
-            await codex_request(socket, thread, framed(text, via))
+            approval = message.get("approval") is True
+            key = (via, approval)
+            short = message.get("note", "once") == "once" and key in sent_notes
+            await codex_request(socket, thread, framed(text, via, approval, short=short))
+            sent_notes.add(key)  # only after Codex confirms the submission
         except (CodexError, ValueError):
             # The bridge already acknowledged the channel write. Report the
             # separate failure without echoing, retrying or rerouting the prompt.

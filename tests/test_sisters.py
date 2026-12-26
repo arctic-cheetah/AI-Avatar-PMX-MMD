@@ -148,7 +148,7 @@ class RegistrationPayloadTests(unittest.TestCase):
         payload = registration(TOKEN_A, "Claude Code", branch="feat/353-registry",
                                env={"PASEO_AGENT_ID": PASEO_ID})
         self.assertEqual(payload, {"tool": "listen", "session": TOKEN_A, "source": "Claude Code",
-                                   "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry",
+                                   "ticket": "353", "label": "Yidhari Claude Code · feat/353-registry · ae9348",
                                    "paseo": PASEO_ID, "channel": False})
 
     def test_no_ticket_names_her_by_provider_and_session(self):
@@ -161,8 +161,23 @@ class RegistrationPayloadTests(unittest.TestCase):
         payload = registration(TOKEN_A, "Claude Code", branch=branch, env={})
         self.assertLessEqual(len(payload["label"]), 80)
         self.assertTrue(payload["label"].startswith("Yidhari Claude Code · alice/ops-1234-"))
-        self.assertTrue(payload["label"].endswith("…"))
+        self.assertTrue(payload["label"].endswith("… · aaaaaa"), payload["label"])
         self.assertEqual(clean_registration(payload)["label"], payload["label"])
+
+    def test_two_sisters_on_one_branch_get_different_labels(self):
+        one = registration(TOKEN_A, "Claude Code", branch="feat/353-registry", env={})
+        two = registration(TOKEN_B, "Claude Code", branch="feat/353-registry", env={})
+        self.assertEqual(one["label"], "Yidhari Claude Code · feat/353-registry · aaaaaa")
+        self.assertEqual(two["label"], "Yidhari Claude Code · feat/353-registry · bbbbbb")
+        paseo = registration(TOKEN_A, "Claude Code", branch="feat/353-registry",
+                             env={"PASEO_AGENT_ID": PASEO_ID.upper()})
+        self.assertTrue(paseo["label"].endswith(" · ae9348"), "the Paseo prefix, lower case")
+
+    def test_a_sister_without_a_ticket_is_not_given_the_id_twice(self):
+        payload = registration(TOKEN_A, "Codex", branch="master", env={"PASEO_AGENT_ID": PASEO_ID})
+        self.assertEqual(payload["label"], "Yidhari Codex · session aaaaaa · ae9348")
+        self.assertEqual(registration(TOKEN_A, "Codex", branch="master", env={})["label"],
+                         "Yidhari Codex · session aaaaaa")
 
     def test_a_malformed_paseo_id_is_left_out(self):
         payload = registration(TOKEN_A, "Codex", branch=None, env={"PASEO_AGENT_ID": "$(rm -rf ~)"})
@@ -250,7 +265,7 @@ class ListenSocketTests(unittest.IsolatedAsyncioTestCase):
         await self.eventually(lambda: [s["ticket"] for s in self.router.sisters.list()] == ["352"])
         branch[0] = "feat/353-registry"
         await self.eventually(lambda: [(s["ticket"], s["label"]) for s in self.router.sisters.list()]
-                              == [("353", "Yidhari Claude Code · feat/353-registry")])
+                              == [("353", "Yidhari Claude Code · feat/353-registry · aaaaaa")])
 
 
 class RefusedLineTests(unittest.IsolatedAsyncioTestCase):

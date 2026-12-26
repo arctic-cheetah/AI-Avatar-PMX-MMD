@@ -626,6 +626,48 @@ listening."
 **Older pages** log a frame type they don't know and drop it, so a new bridge
 does not break an old page.
 
+#### R4b · The page
+
+- **Who gets it.** A **To** picker sits beside the chat box. It appears once a
+  sister is listening and offers:
+  - 💬 Chat (only when the bridge has its chat LLM);
+  - 🧭 Auto: the sister who spoke last, or "Which of me?";
+  - each sister by label.
+
+  Its default is Chat in `--mode llm`, otherwise Auto. While it shows, the
+  chat bar widens from 560 to 720 pixels, so the message box keeps its room.
+  Long labels end in "…".
+- **Addressing by name.**
+  - Typing `@57 …` or `@OPS-57 …` sends the rest of the message to that
+    ticket, whatever the picker says.
+  - Saying "Yidhari fifty-seven, …" does the same for voice, and the full
+    words are sent.
+- **The order of checks.**
+  1. A message that names nobody while an `ask` is open answers it, as before.
+  2. An address, a picked sister, or Auto with sisters listening sends a
+     `route` frame.
+  3. Anything else is an ordinary chat message.
+- **The bubble.** Your bubble appears before the message is sent, as always.
+  The status line then shows the result:
+
+  | Result | Status |
+  | --- | --- |
+  | `sent` | Sent to Yidhari Claude Code · feat/353-registry · she'll answer when she sees it |
+  | `queued` | Queued for … · after her current turn |
+  | `answered` | Answer sent |
+  | `choose` | Which of me? Pick a sister in To and press Send |
+  | `none` · `no-match` | No sister on ticket 57 is listening · it stayed here |
+  | `none` · `gone`, or `gone` | That sister has gone · it stayed here |
+  | `none` · `no-sisters` | No sister is listening · it stayed here |
+  | `no-adapter` | I can't reach … · start her as a channel or through Paseo |
+  | `error` | Couldn't send: … |
+
+  When a message was not delivered, its words go back into an empty chat box,
+  so you can pick a sister and press Send again.
+- **Sisters' bubbles** show their label, for example
+  "Yidhari Claude Code · feat/353-registry", instead of
+  "Yidhari · for Claude Code".
+
 ### R5 · End to end (delivery checked 2026-12-26)
 
 Both adapters were checked with real sessions. A scratch bridge on a private
@@ -635,7 +677,8 @@ socket was used, so the user's running bridge was not touched.
 | --- | --- | --- |
 | **Paseo** | This Paseo-run Claude Code session registered (`Yidhari Claude Code · feat/353-end-to-end`, with its Paseo ID). `resolve("353")` picked it, and `deliver()` returned `queued` | ✅ The prompt arrived as the session's next turn, after the running turn ended, with the bracketed note on its own first line. The sister answered aloud with `say` |
 | **Channel** | The user started `claude --strict-mcp-config --mcp-config <scratch config> --dangerously-load-development-channels server:yidhari` and accepted the prompt. No `YIDHARI_CHANNEL` was set | ✅ The server found the flag in its parent processes and registered with `channel: true`. `deliver()` returned `sent`, and her `say` reached the bridge **7.0 s** later |
-| **Voice and typed from the page** | Needs R4 | ⏳ |
+| **Typed from the page** | The user typed a message in the chat box, with the page on Auto | ✅ It arrived as a queued Paseo prompt marked "typed in Yidhari's avatar chat" |
+| **Voice from the page** | With R4 built, the user said "Hi Yidhari, please do something cute." on the live mic. The page was on Auto with one sister listening (this Paseo-run session) | ✅ It arrived in the session as a queued Paseo prompt marked "by voice through Yidhari's avatar", and the sister answered aloud |
 
 - **Channel detection works with no setup.** The parent-process check alone
   found the flag.

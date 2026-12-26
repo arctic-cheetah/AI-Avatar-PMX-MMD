@@ -72,6 +72,11 @@ body.chat-input-resizing { cursor: ns-resize; user-select: none; }
 #chat-bar #chat-live { white-space: nowrap; }
 /* #352: live talk is on; the text also says so, so colour is never the only cue. */
 #chat-bar #chat-live.live { background: #8a2c4a; border-color: #d9608a; color: #fff; }
+/* #353: the To picker; [hidden] must win over the display set here. */
+#chat-bar:has(#chat-to:not([hidden])) { width: min(720px, calc(100% - 32px)); }
+#chat-bar #chat-to { max-width: 11em; min-width: 0; text-overflow: ellipsis; background: #241c2a;
+  color: inherit; border: 1px solid #413548; border-radius: 6px; padding: 4px 6px; font: inherit; }
+#chat-bar #chat-to[hidden] { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 #chat-box { position: relative; display: flex; flex-direction: column; margin: 10px 0;
   border: 1px solid #413548; border-radius: 10px; background: #1b1520; min-width: 220px; }

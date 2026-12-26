@@ -1,0 +1,11 @@
+{
+  "underarm": {"text": "It tickles!", "expression": "joyful", "gestures": {"shrug-both": 40, "hop": 30, "tilt-left": 15, "tilt-right": 15}},
+  "cheek": {"text": "Stop it!", "expression": "pout", "gestures": {"shake-no": 45, "shy-look-away": 25, "shrug-both": 20, "eyebrow-raise": 10}},
+  "nose": {"text": "Hey!", "expression": "surprised", "gestures": {"hop": 40, "eyebrow-raise": 30, "lean-in": 20, "glance": 10}},
+  "shoulder": {"text": "Hmm? Need me?", "expression": "attentive", "gestures": {"glance": 40, "eyebrow-raise": 25, "nod-yes": 20, "lean-in": 15}},
+  "hand": {"text": "High five!", "expression": "happy", "gestures": {"hop": 30, "wink-left": 25, "wink-right": 25, "nod-yes": 20}},
+  "arm": {"text": "Taking me somewhere?", "expression": "mischievous", "gestures": {"weight-shift": 35, "lean-in": 25, "tilt-left": 20, "tilt-right": 20}},
+  "chest": {"text": "Who, me?", "expression": "surprised", "gestures": {"eyebrow-raise": 35, "shy-look-away": 30, "tilt-left": 20, "tilt-right": 15}},
+  "crown": {"text": "Mm, that’s nice.", "expression": "tender", "gestures": {"lean-in": 40, "tilt-left": 25, "tilt-right": 25, "nod-yes": 10}},
+  "other": {"text": "Oh, you!", "expression": "mischievous", "gestures": {"wink-left": 30, "wink-right": 30, "tilt-left": 10, "tilt-right": 10, "hop": 20}}
+}

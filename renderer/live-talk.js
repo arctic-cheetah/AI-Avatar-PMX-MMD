@@ -81,7 +81,8 @@ export class LiveTalk {
    * @param {(onFrame: (samples: Float32Array, now: number) => void) => Promise<{ sampleRate: number, close: () => void }>} deps.openMicrophone
    * @param {(wav: Uint8Array) => Promise<string>} deps.transcribe
    * @param {(wake: { address: string | null, request: string }) => void} deps.onWake she should greet back
-   * @param {(message: { text: string, address: string | null }) => void} deps.onMessage the follow-up to send
+   * @param {(message: { text: string, request: string, address: string | null }) => void} deps.onMessage
+   *   the follow-up: text is your full words (shown and sent), request the part after her name
    */
   constructor({
     openMicrophone, transcribe, onWake, onMessage,
@@ -200,10 +201,10 @@ export class LiveTalk {
         this.listen();
         return;
       }
-      this.send(wake.request);
+      this.send(wake.request, text);
       return;
     }
-    if (this.state === 'listening') this.send(text);
+    if (this.state === 'listening') this.send(text, text);
   }
 
   listen() {
@@ -212,12 +213,12 @@ export class LiveTalk {
     this.openWindow();
   }
 
-  send(text) {
+  send(request, text) {
     const address = this.address;
     this.clearWindow();
     this.address = null;
     this.setState('waiting');
-    this.onMessage({ text, address });
+    this.onMessage({ text, request, address });
   }
 
   openWindow() {

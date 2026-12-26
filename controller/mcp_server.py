@@ -210,6 +210,84 @@ def session_branch(read_cwd=agent_cwd):
     return (current_branch(folder) if folder else None) or current_branch()
 
 
+# #363: Copilot CLI does not export its session (resume) ID to MCP servers, so
+# the bridge cannot reach a Copilot sister unless one is supplied. When
+# COPILOT_SESSION_ID is not set, the server finds its own session by matching
+# the agent's folder to a live session under ~/.copilot/session-state/.
+COPILOT_SESSION_STATE = Path.home() / ".copilot" / "session-state"
+_INUSE_HOLD = re.compile(r"inuse\.(\d+)\.hold$")
+_CWD_LINE = re.compile(r"^cwd:\s*(.+?)\s*$", re.M)
+_ID_LINE = re.compile(r"^id:\s*([0-9a-f-]{36})\s*$", re.M)
+
+
+def _pid_alive(pid):
+    """True while that process exists; a dead hold does not claim a session."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # owned by someone else: it exists
+    except OSError:
+        return False
+    return True
+
+
+def copilot_session_id(cwd=None, state_root=None, pid_alive=_pid_alive):
+    """#363: this server's own Copilot session (resume) ID, or None.
+
+    A session is claimed when its workspace.yaml cwd equals the agent's folder
+    and an inuse.<pid>.hold names a still-running process. The most recently
+    updated matching session wins, so a worktree's own chat beats a stale one.
+    """
+    if cwd is not None:
+        folder = cwd
+    else:
+        # The server's own folder is the chat's project; the parent (the agent
+        # host) may run from a different folder, so it is only a fallback.
+        folder = os.getcwd() or agent_cwd()
+    if not folder:
+        return None
+    folder = os.path.realpath(folder)
+    root = Path(state_root) if state_root is not None else COPILOT_SESSION_STATE
+    best = None  # (mtime, session_id)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        yaml_path = entry / "workspace.yaml"
+        try:
+            text = yaml_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cwd_match = _CWD_LINE.search(text)
+        if not cwd_match or os.path.realpath(cwd_match.group(1)) != folder:
+            continue
+        live = False
+        try:
+            holds = list(entry.iterdir())
+        except OSError:
+            continue
+        for hold in holds:
+            match = _INUSE_HOLD.match(hold.name)
+            if match and pid_alive(int(match.group(1))):
+                live = True
+                break
+        if not live:
+            continue
+        id_match = _ID_LINE.search(text)
+        if not id_match:
+            continue
+        try:
+            mtime = yaml_path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if best is None or mtime > best[0]:
+            best = (mtime, id_match.group(1).lower())
+    return best[1] if best else None
+
+
 def _names_us(values):
     return any(CHANNEL_NAME in value.split(",") for value in values)
 
@@ -292,9 +370,12 @@ async def push_channel(write_stream, message):
         LOG.debug("The session has ended: dropped a channel message")
 
 
-def registration(session, source, branch=None, env=None, channel=False):
+def registration(session, source, branch=None, env=None, channel=False, detect_copilot=True):
     """#353: the listen line that tells the bridge who this sister is."""
-    env = os.environ if env is None else env
+    if env is None:
+        env = os.environ
+    else:
+        detect_copilot = False  # an explicit env means the caller controls the fields
     ticket = ticket_from_branch(branch)
     paseo = env.get("PASEO_AGENT_ID")
     paseo = paseo.lower() if isinstance(paseo, str) and PASEO_ID.fullmatch(paseo) else None
@@ -304,6 +385,9 @@ def registration(session, source, branch=None, env=None, channel=False):
     # user (or a wrapper) opts in with COPILOT_SESSION_ID = the resumeId to reach.
     copilot = env.get("COPILOT_SESSION_ID")
     copilot = copilot.lower() if isinstance(copilot, str) and COPILOT_ID.fullmatch(copilot) else None
+    if copilot is None and detect_copilot:
+        # #363: nothing exported, so find this server's own live session instead.
+        copilot = copilot_session_id()
     return {
         "tool": "listen",
         "session": session,

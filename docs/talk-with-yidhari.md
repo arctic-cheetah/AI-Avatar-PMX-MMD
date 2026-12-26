@@ -406,7 +406,7 @@ in, so the router delivers through one **adapter per host**:
 | Any Paseo-managed sister (Claude, Codex, Copilot, Muse, Grok, Antigravity show as available here) | `paseo send <agent-id> <prompt>` | ✅ `paseo` CLI installed and providers listed; a send is not yet tried |
 | Muse Code 1.5.5 | `muse session-message send --target <session> --json < body`; `muse sessions --json` lists live sessions | ✅ spiked 2026-12-27: a send to a live session returned `status: accepted` (queued behind its current turn); a made-up target returned `target_gone`. Her `mcp_server.py` inherits `MUSE_SESSION_ID`, so the mapping is exact, never guessed |
 | Codex CLI 0.177.4 / ChatGPT app | app-server protocol has `turn/start` and `turn/steer` on a thread, through the daemon's control socket (`codex app-server proxy`) | 🟡 experimental; whether a TUI session sees the turn is unverified. `codex exec resume <id> <prompt>` starts a separate run, not the live session |
-| GitHub Copilot CLI 1.0.129 | `copilot --resume <id> -p @file` starts a headless run that appends the turn to that session | ✅ spiked 2026-12-27: the turn landed in the session's `events.jsonl`. No push into a live interactive session exists (`--acp` owns the process; the bundled VS Code host has no `claude/channel` handling). Opt-in only: `COPILOT_SESSION_ID` gives her `mcp_server.py` the resumeId |
+| GitHub Copilot CLI 1.0.129 | `copilot --resume <id> -p @file` starts a headless run that appends the turn to that session | ✅ spiked 2026-12-27: the turn landed in the session's `events.jsonl`. No push into a live interactive session exists (`--acp` owns the process; the bundled VS Code host has no `claude/channel` handling). The server self-registers its session from `~/.copilot/session-state/`; `COPILOT_SESSION_ID` overrides |
 | VS Code Copilot Chat | Nothing inbound. `probe_chat_reachability` against this host reports `capabilities: None` — no `sampling`, no `elicitation`, no channel | 🔴 a routed message cannot land in a live VS Code chat on this build; measured 2026-12-27 |
 | Devin | REST `POST /v1/sessions/{id}/message` (Bearer key; v1 is deprecated, no v3 equivalent found) | 🟡 cloud and outward-facing: needs an API key and explicit opt-in |
 | Kimi | The old CLI is archived in favour of Kimi Code CLI; it has ACP, `--wire` and `-p`, but no way into a running interactive session | 🔴 none found; Kimi Code CLI not yet checked |
@@ -466,9 +466,9 @@ line closes   → she is unregistered
   a valid Paseo agent ID. `muse` is `MUSE_SESSION_ID` when it is a valid Muse
   session ID: the exact session `muse session-message send --target` reaches,
   never a guess from the session list. `copilot` is `COPILOT_SESSION_ID` when
-  it is a valid session ID (#363): Copilot does not export one to its MCP
-  servers, so it is opt-in — the user or a wrapper passes the resumeId from
-  `copilot sessions list --json`. `channel` stays `false` until R3.
+  set to a valid session ID, else the session `mcp_server.py` finds itself in
+  `~/.copilot/session-state/` (live hold + matching `cwd`, newest wins — #363).
+  `channel` stays `false` until R3.
 - **Her branch.** The branch is read in the folder her agent works in, which
   is the working directory of the server's parent process. Hosts start MCP
   servers in the project root, not in the sister's worktree. So on 27 Dec 2026,
@@ -675,9 +675,9 @@ say that only the first bracketed line is the avatar's.
   the user's own choice on that session, not something a routed message can
   add.
 - **Not a live window.** `--resume` appends to the session's history; it does
-  not appear in a Copilot chat already open in VS Code. Registration is
-  opt-in through `COPILOT_SESSION_ID`, so a sister is only reachable when the
-  user (or a wrapper) named her resumeId.
+  not appear in a Copilot chat already open in VS Code. The server
+  self-registers its resumeId from `~/.copilot/session-state/` (matching
+  `cwd` + live hold); `COPILOT_SESSION_ID` overrides for detached sessions.
 **Limits.** A message is at most 4,000 characters. Line breaks and tabs become
 spaces, and other control characters are removed. `via` is `voice` or `typed`.
 Her `mcp_server.py` checks all of this again.
@@ -722,8 +722,11 @@ Her `mcp_server.py` checks all of this again.
   into a live interactive session exists: `--acp` hands the process to an ACP
   client, and neither the CLI binary nor the bundled VS Code Copilot host
   handles a channel notification. Copilot does not export a session ID to its
-  MCP servers, so registration is opt-in via `COPILOT_SESSION_ID`, never
-  guessed from the session list.
+  MCP servers, so `mcp_server.py` self-registers: it finds the live session
+  whose `workspace.yaml` `cwd` matches its own working folder under
+  `~/.copilot/session-state/` (most recently updated wins; the `inuse.<pid>`
+  hold must name a running process). `COPILOT_SESSION_ID` still takes
+  precedence when set explicitly (for example a detached or remote session).
 - **Adapter.** `deliver()` to a session through the real `copilot` CLI
   returned `{"result": "queued", "adapter": "copilot"}` with the framed
   (#372) prompt in the private file. "Queued" here means the headless turn
